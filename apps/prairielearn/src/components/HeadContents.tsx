@@ -68,15 +68,7 @@ export function HeadContents(titleOptions: TitleOptions) {
       href="${nodeModulesAssetPath('@fortawesome/fontawesome-free/css/all.min.css')}"
       rel="stylesheet"
     />
-    <link rel="preconnect" href="https://cdn.jsdelivr.net" />
-    <link
-      href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"
-      rel="stylesheet"
-    />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap"
-      rel="stylesheet"
-    />
+    <link href="${assetPath('fonts/fonts.css')}" rel="stylesheet" />
     <link href="${assetPath('stylesheets/smart-theme.css')}" rel="stylesheet" />
     ${
       titleOptions.isStudentSurface
