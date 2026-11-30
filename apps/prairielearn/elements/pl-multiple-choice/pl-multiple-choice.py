@@ -60,6 +60,49 @@ PLACEHOLDER_DEFAULT = "Select an option"
 SUBMITTED_ANSWER_BLANK = {"html": "No answer submitted"}
 
 MULTIPLE_CHOICE_MUSTACHE_TEMPLATE_NAME = "pl-multiple-choice.mustache"
+
+PERSIAN_OPTION_LETTERS = (
+    "الف",
+    "ب",
+    "ج",
+    "د",
+    "هـ",
+    "و",
+    "ز",
+    "ح",
+    "ط",
+    "ی",
+    "ک",
+    "ل",
+    "م",
+    "ن",
+    "س",
+    "ع",
+    "ف",
+    "ص",
+    "ق",
+    "ر",
+    "ش",
+    "ت",
+    "ث",
+    "خ",
+    "ذ",
+    "ض",
+    "ظ",
+    "غ",
+)
+
+_ASCII_TO_PERSIAN_KEY = {
+    pl.index2key(i): letter for i, letter in enumerate(PERSIAN_OPTION_LETTERS)
+}
+
+
+def _persian_display_key(key: str | None) -> str:
+    if key is None:
+        return ""
+    return _ASCII_TO_PERSIAN_KEY.get(key, key)
+
+
 SCHEMA_MANIFEST_PATH = pathlib.Path(__file__).parent / "schema.json"
 
 
@@ -552,6 +595,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
 
             answer_html = {
                 "key": answer["key"],
+                "display_key": _persian_display_key(answer["key"]),
                 "selected": is_submitted_answer,
                 "html": answer["html"],
                 "display_score_badge": should_display_badge and display_score,
@@ -620,6 +664,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
                 SUBMITTED_ANSWER_BLANK,
             )
             html_params["submitted_key"] = submitted_key
+            html_params["submitted_display_key"] = _persian_display_key(submitted_key)
             html_params["submitted_answer"] = submitted_answer
 
             partial_score = data["partial_scores"].get(name, {"score": None})
@@ -652,6 +697,7 @@ def render(element_html: str, data: pl.QuestionData) -> str:
             "answer": True,
             "answers": correct_answer,
             "key": correct_answer["key"],
+            "display_key": _persian_display_key(correct_answer["key"]),
             "html": correct_answer["html"],
             "inline": inline,
             "radio": display_radio,

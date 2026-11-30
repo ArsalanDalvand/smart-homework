@@ -18,7 +18,7 @@
             >
 
             <label class="form-check-label d-flex align-items-center" for="{{name}}-{{key}}">
-                {{^hide_letter_keys}}<div class="pl-multiple-choice-key-label">({{key}})</div>{{/hide_letter_keys}}
+                {{^hide_letter_keys}}<div class="pl-multiple-choice-key-label">({{display_key}})</div>{{/hide_letter_keys}}
                 <div class="ms-1 me-1 pl-multiple-choice-answer">{{{html}}}</div>
             </label>
 
@@ -90,7 +90,7 @@
             <option
                 value="{{key}}"
                 style="white-space:normal;"
-                data-content="{{^hide_letter_keys}}({{key}}){{/hide_letter_keys}} {{html}}"
+                data-content="{{^hide_letter_keys}}({{display_key}}){{/hide_letter_keys}} {{html}}"
                 {{#selected}}selected{{/selected}}
             ></option>
         {{/answers}}
@@ -142,7 +142,7 @@
 {{#inline}}<span class="py-1 d-inline align-items-center">{{/inline}}
 {{^inline}}<div class="py-1 d-inline-flex align-items-center">{{/inline}}
 
-    <span>{{^hide_letter_keys}}({{submitted_key}}){{/hide_letter_keys}} {{{submitted_answer.html}}}</span>
+    <span>{{^hide_letter_keys}}({{submitted_display_key}}){{/hide_letter_keys}} {{{submitted_answer.html}}}</span>
 
     {{#display_feedback}}
         <span class="d-inline pl-multiple-choice-feedback">
@@ -173,7 +173,7 @@
         {{^inline}}<div class="d-block"><ul class="list-unstyled mb-0">{{/inline}}
         {{#answers}}
             <li {{#inline}}class="list-inline-item"{{/inline}}>
-                {{^hide_letter_keys}}({{key}}){{/hide_letter_keys}} {{{html}}}
+                {{^hide_letter_keys}}({{display_key}}){{/hide_letter_keys}} {{{html}}}
             </li>
         {{/answers}}
         {{#inline}}</ul></span>{{/inline}}
@@ -181,7 +181,7 @@
     {{/radio}}
     {{^radio}}
         {{#answers}}
-        <span>{{^hide_letter_keys}}({{key}}){{/hide_letter_keys}} {{{html}}}</span>
+        <span>{{^hide_letter_keys}}({{display_key}}){{/hide_letter_keys}} {{{html}}}</span>
         {{/answers}}
     {{/radio}}
 {{/answer}}

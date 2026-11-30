@@ -37,7 +37,8 @@
 <div class="pl-matching-options">
 <ol>
 {{#options}}
-    <li class="pl-matching-option" style="--pl-matching-counter-type: {{counter_type}}">
+    <li class="pl-matching-option">
+        <span class="pl-matching-option-counter">{{counter}}.</span>
         <span id="pl-matching-{{uuid}}-option-{{counter}}-content">{{{html}}}</span>
     </li>
 {{/options}}

@@ -17,6 +17,37 @@ BLANK_ANSWER = " "
 NOTA_DEFAULT = False
 COUNTER_TYPE_DEFAULT = "lower-alpha"
 
+PERSIAN_OPTION_LETTERS = (
+    "الف",
+    "ب",
+    "ج",
+    "د",
+    "هـ",
+    "و",
+    "ز",
+    "ح",
+    "ط",
+    "ی",
+    "ک",
+    "ل",
+    "م",
+    "ن",
+    "س",
+    "ع",
+    "ف",
+    "ص",
+    "ق",
+    "ر",
+    "ش",
+    "ت",
+    "ث",
+    "خ",
+    "ذ",
+    "ض",
+    "ظ",
+    "غ",
+)
+
 
 class OptionsPlacementType(Enum):
     RIGHT = "right"
@@ -28,9 +59,14 @@ def get_form_name(answers_name: str, index: int) -> str:
 
 
 def get_counter(i: int, counter_type: str) -> str:
-    """Convert an integer counter to the specified CSS counter type"""
+    """Convert an integer counter to the specified counter label."""
     if counter_type == "lower-alpha":
-        return pl.index2key(i - 1)
+        idx = i - 1
+        return (
+            PERSIAN_OPTION_LETTERS[idx]
+            if 0 <= idx < len(PERSIAN_OPTION_LETTERS)
+            else pl.index2key(idx)
+        )
     elif counter_type == "upper-alpha":
         return pl.index2key(i - 1).upper()
     elif counter_type == "decimal":

@@ -26,7 +26,6 @@
   margin-top: 0.5rem;
   margin-bottom: 0;
   padding-inline-start: 0;
-  counter-reset: item;
   list-style: none;
 }
 
@@ -38,17 +37,13 @@
   padding: 0;
   text-indent: 0;
   list-style-type: none;
-  counter-increment: item;
 }
 
-.pl-matching-options ol > li:before {
-  content: counter(item, var(--pl-matching-counter-type)) '.';
-  direction: ltr;
-  unicode-bidi: isolate;
+.pl-matching-option-counter {
   display: inline-block;
-  min-width: 1.5em;
+  min-width: 1.75em;
   font-weight: 700;
-  text-align: end;
+  text-align: start;
   flex-shrink: 0;
 }
 
