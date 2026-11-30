@@ -237,7 +237,7 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
     a_sub = data["submitted_answers"].get(name)
 
     if a_sub is None:
-        data["format_errors"][name] = "No submitted answer."
+        data["format_errors"][name] = "پاسخی ارسال نشده است."
         data["submitted_answers"][name] = None
         return
 
@@ -252,7 +252,7 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
         else:
             opts = {
                 "format_error": True,
-                "format_error_message": "the submitted answer was blank.",
+                "format_error_message": "پاسخ ارسال‌شده خالی است.",
                 "base": base,
                 "default_base": base in (BASE_DEFAULT, 0),
                 "zero_base": base == 0,

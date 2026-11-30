@@ -1478,16 +1478,17 @@ html[data-surface='student'][data-bs-theme='dark'] .pl-order-blocks-header {
   color: var(--sh-ink) !important;
 }
 
-html[data-surface='student'][data-bs-theme='dark'] .pl-order-blocks-header .btn-light {
+html[data-surface='student'][data-bs-theme='dark'] .pl-order-blocks-header .btn-light,
+html[data-surface='student'][data-bs-theme='dark'] .pl-integer-input .btn-light {
   background-color: var(--sh-bg-subtle);
   border-color: var(--sh-border-strong);
   color: var(--sh-ink);
 }
 
 html[data-surface='student'][data-bs-theme='dark'] .pl-order-blocks-header .btn-light:hover,
-html[data-surface='student'][data-bs-theme='dark']
-  .pl-order-blocks-header
-  .btn-light:focus-visible {
+html[data-surface='student'][data-bs-theme='dark'] .pl-order-blocks-header .btn-light:focus-visible,
+html[data-surface='student'][data-bs-theme='dark'] .pl-integer-input .btn-light:hover,
+html[data-surface='student'][data-bs-theme='dark'] .pl-integer-input .btn-light:focus-visible {
   background-color: var(--sh-bg-hover);
   border-color: var(--sh-primary-border);
   color: var(--sh-ink);

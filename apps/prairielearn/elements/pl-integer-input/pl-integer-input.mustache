@@ -7,6 +7,7 @@
         <input
             name="{{name}}"
             type="text"
+            dir="ltr"
             inputmode="text"
             autocomplete="off"
             autocorrect="off"
@@ -25,7 +26,7 @@
         {{/suffix}}
 
         {{#show_info}}
-        <button type="button" class="btn btn-light border d-flex align-items-center" data-bs-toggle="popover" data-bs-html="true" title="Integer" data-bs-content="{{info}}" data-bs-placement="auto">
+        <button type="button" class="btn btn-light border d-flex align-items-center" data-bs-toggle="popover" data-bs-html="true" data-bs-custom-class="sh-rtl-popover" title="عدد صحیح" data-bs-content="{{info}}" data-bs-placement="auto">
             <i class="fas fa-question-circle" aria-hidden="true"></i>
         </button>
         {{/show_info}}
@@ -48,20 +49,21 @@
     {{#parse_error}}
         <span class="invalid-feedback d-block">
             <span class="badge text-bg-danger">
-                Invalid 
+                نامعتبر
                 <i class="fas fa-exclamation-triangle" aria-hidden="true"></i>
             </span>
-            <a 
+            <a
                 class="link-primary"
                 tabindex="0"
                 role="button"
-                data-bs-placement="auto" 
+                data-bs-placement="auto"
                 data-bs-toggle="popover"
                 data-bs-html="true"
-                title="Format error"
+                data-bs-custom-class="sh-rtl-popover"
+                title="خطای قالب"
                 data-bs-content="{{parse_error}}"
             >
-                More info…
+                اطلاعات بیشتر…
             </a>
         </span>
     {{/parse_error}}
@@ -79,7 +81,7 @@
     {{#raw_submitted_answer}}<code class="user-output-invalid">{{raw_submitted_answer}}</code>{{/raw_submitted_answer}}
     <span class="small" style="white-space: nowrap">
         <span class="badge text-bg-danger">
-            Invalid <i class="fas fa-exclamation-triangle" aria-hidden="true"></i>
+            نامعتبر <i class="fas fa-exclamation-triangle" aria-hidden="true"></i>
         </span>
         <a
             class="link-primary"
@@ -88,10 +90,11 @@
             data-bs-placement="auto"
             data-bs-toggle="popover"
             data-bs-html="true"
-            title="Format error"
+            data-bs-custom-class="sh-rtl-popover"
+            title="خطای قالب"
             data-bs-content="{{parse_error}}"
         >
-           More info…
+           اطلاعات بیشتر…
         </a>
     </span>
 {{/parse_error}}
@@ -99,20 +102,21 @@
     {{#label}}<span>{{{label}}}</span>{{/label}}
     <span class="small" style="white-space: nowrap">
         <span class="badge text-bg-dark border">
-            Missing input 
+            ورودی ناموجود
             <i class="fas fa-exclamation-triangle" aria-hidden="true"></i>
         </span>
-        <a 
+        <a
             class="link-primary"
             tabindex="0"
             role="button"
             data-bs-placement="auto"
             data-bs-toggle="popover"
             data-bs-html="true"
-            title="Missing input"
-            data-bs-content="There is no submitted value for this field.  This may have happened because the question was changed by course staff after the answer was submitted."
+            data-bs-custom-class="sh-rtl-popover"
+            title="ورودی ناموجود"
+            data-bs-content="هیچ مقداری برای این فیلد ارسال نشده است. ممکن است این موضوع به دلیل تغییر سوال توسط کادر آموزشی پس از ارسال پاسخ رخ داده باشد."
         >
-           More info…
+           اطلاعات بیشتر…
         </a>
     </span>
 {{/missing_input}}
@@ -141,27 +145,30 @@
 {{/answer}}
 
 {{#format}}
-<p>
-Your answer must be an integer{{^default_base}} in base {{base}}{{/default_base}}{{#zero_base}} in base 10. You may also use an integer in base 16 with the prefix <code>0x</code> (e.g., 0x1a), in base 2 with the prefix <code>0b</code> (e.g. 0b1101), or in base 8 with the prefix <code>0o</code> (e.g., 0o777){{/zero_base}}.
-It must not contain a decimal point, though it may contain underscores (which are ignored).
-No symbolic expressions (those that involve fractions, square roots, variables, etc.) will be accepted.
-Scientific notation is not accepted.
+<div dir="rtl" style="text-align: right;">
+<p class="mb-0">
+پاسخ شما باید یک عدد صحیح{{^default_base}} در مبنای <bdi dir="ltr">{{base}}</bdi>{{/default_base}}{{#zero_base}} در مبنای ۱۰ باشد. همچنین می‌توانید از عدد صحیح در مبنای ۱۶ با پیشوند <code dir="ltr">0x</code> (مثلاً <code dir="ltr">0x1a</code>)، در مبنای ۲ با پیشوند <code dir="ltr">0b</code> (مثلاً <code dir="ltr">0b1101</code>) یا در مبنای ۸ با پیشوند <code dir="ltr">0o</code> (مثلاً <code dir="ltr">0o777</code>) استفاده کنید{{/zero_base}} باشد.
+پاسخ نباید شامل نقطه اعشار باشد، اما می‌تواند شامل خط زیر (<code dir="ltr">_</code>) باشد که نادیده گرفته می‌شود.
+عبارت‌های نمادین (شامل کسر، رادیکال، متغیر و غیره) و نماد علمی پذیرفته نمی‌شوند.
 </p>
+</div>
 {{/format}}
 
 {{#format_error}}
-    <p> Invalid format:
+<div dir="rtl" style="text-align: right;">
+    <p> خطای قالب:
         {{#format_error_message}}
             {{{ format_error_message }}}
         {{/format_error_message}}
         {{^format_error_message}}
-            the submitted answer could not be interpreted as an integer{{^default_base}} in base {{base}}{{/default_base}}.  No symbolic input, fractions, or scientific notation are allowed.
+            پاسخ ارسال‌شده به‌عنوان یک عدد صحیح{{^default_base}} در مبنای <bdi dir="ltr">{{base}}</bdi>{{/default_base}} قابل تفسیر نیست. ورودی‌های نمادین، کسری یا نماد علمی مجاز نیستند.
         {{/format_error_message}}
     </p>
-    <p> Example <i>valid</i> inputs: <code class="me-2">1</code> <code class="me-2">-100</code>{{#zero_base}} <code class="me-2">0x1a</code> <code class="me-2">-0b0110</code>{{/zero_base}} </p>
-    <p> Example <i>invalid</i> inputs: <code class="me-2">6+9</code> <code class="me-2">3.7</code> <code class="me-2">3*pi</code> <code class="me-2">6e19</code>{{^zero_base}} <code class="me-2">0x1a</code> <code class="me-2">-0b0110</code>{{/zero_base}} </p>
+    <p> نمونه‌های <i>معتبر</i>: <code dir="ltr" class="me-2">1</code> <code dir="ltr" class="me-2">-100</code>{{#zero_base}} <code dir="ltr" class="me-2">0x1a</code> <code dir="ltr" class="me-2">-0b0110</code>{{/zero_base}} </p>
+    <p> نمونه‌های <i>نامعتبر</i>: <code dir="ltr" class="me-2">6+9</code> <code dir="ltr" class="me-2">3.7</code> <code dir="ltr" class="me-2">3*pi</code> <code dir="ltr" class="me-2">6e19</code>{{^zero_base}} <code dir="ltr" class="me-2">0x1a</code> <code dir="ltr" class="me-2">-0b0110</code>{{/zero_base}} </p>
     <hr>
     <small>
-        <p> The submitted answer must be formatted as an integer{{^default_base}} in base {{base}}{{/default_base}}. </p>
+        <p class="mb-0"> پاسخ ارسال‌شده باید در قالب یک عدد صحیح{{^default_base}} در مبنای <bdi dir="ltr">{{base}}</bdi>{{/default_base}} باشد. </p>
     </small>
+</div>
 {{/format_error}}

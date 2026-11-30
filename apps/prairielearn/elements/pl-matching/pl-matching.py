@@ -269,18 +269,14 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
             continue
         except KeyError:
             # This could happen if the input field is missing.
-            data["format_errors"][expected_html_name] = "No answer was submitted."
+            data["format_errors"][expected_html_name] = "پاسخی ارسال نشده است."
             continue
 
         # A blank is a valid submission from the HTML, but causes a format error.
         if student_answer == -1 and not allow_blank:
-            data["format_errors"][expected_html_name] = (
-                "The submitted answer was left blank."
-            )
+            data["format_errors"][expected_html_name] = "پاسخ این بخش خالی رها شده است."
         elif not legal_answer(student_answer, display_options):
-            data["format_errors"][expected_html_name] = (
-                "The submitted answer is invalid."
-            )
+            data["format_errors"][expected_html_name] = "پاسخ ارسال‌شده نامعتبر است."
 
 
 def render(element_html: str, data: pl.QuestionData) -> str:
