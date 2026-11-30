@@ -88,6 +88,23 @@ select {
   text-align: left !important;
 }
 
+.pl-integer-input-input,
+.pl-number-input-input,
+input.form-control[dir='ltr'],
+input[type='number'] {
+  direction: ltr !important;
+  text-align: left !important;
+  unicode-bidi: plaintext;
+}
+
+.pl-integer-input-input::placeholder,
+.pl-number-input-input::placeholder,
+input.form-control[dir='ltr']::placeholder,
+input[type='number']::placeholder {
+  direction: ltr !important;
+  text-align: left !important;
+}
+
 html[data-surface='student'] .form-select {
   appearance: none !important;
   -webkit-appearance: none !important;
