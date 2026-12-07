@@ -1,0 +1,150 @@
+import { z } from 'zod';
+
+import * as sqldb from '@prairielearn/postgres';
+import { DateFromISOString, IdSchema } from '@prairielearn/zod';
+
+import { type RepeatPairRow, RepeatPairRowSchema } from './assessment-integrity.js';
+
+const sql = sqldb.loadSqlEquiv(import.meta.url);
+
+const AssessmentOverviewDbSchema = z.object({
+  assessment_id: IdSchema,
+  tid: z.string().nullable(),
+  title: z.string().nullable(),
+  is_baseline: z.boolean(),
+  last_run_at: DateFromISOString.nullable(),
+  total_submissions: z.number().int(),
+  high_risk_count: z.number().int(),
+  medium_risk_count: z.number().int(),
+  flagged_pairs: z.number().int(),
+});
+
+export interface AssessmentOverviewRow {
+  assessment_id: string;
+  tid: string | null;
+  title: string | null;
+  is_baseline: boolean;
+  last_run_at: string | null;
+  total_submissions: number;
+  high_risk_count: number;
+  medium_risk_count: number;
+  flagged_pairs: number;
+}
+
+export const ChronicallyStrugglingRowSchema = z.object({
+  user_id: IdSchema,
+  uid: z.string(),
+  user_name: z.string().nullable(),
+  struggled_assessments: z.number().int(),
+  struggled_questions: z.number().int(),
+  total_attempts: z.number().int(),
+  assessment_tids: z.array(z.string()),
+});
+export type ChronicallyStrugglingRow = z.infer<typeof ChronicallyStrugglingRowSchema>;
+
+export const QuestionHealthRowSchema = z.object({
+  assessment_id: IdSchema,
+  assessment_tid: z.string().nullable(),
+  question_id: IdSchema,
+  qid: z.string(),
+  question_title: z.string().nullable(),
+  total_students: z.number().int(),
+  passed_students: z.number().int(),
+  avg_attempts: z.number(),
+  high_risk_count: z.number().int(),
+  avg_pasted_chars: z.number().int(),
+});
+export type QuestionHealthRow = z.infer<typeof QuestionHealthRowSchema>;
+
+export const CleanCodeLeaderRowSchema = z.object({
+  user_id: IdSchema,
+  uid: z.string(),
+  user_name: z.string().nullable(),
+  kudos_count: z.number().int(),
+});
+export type CleanCodeLeaderRow = z.infer<typeof CleanCodeLeaderRowSchema>;
+
+export const SnapshotStorageStatsSchema = z.object({
+  total_snapshots: z.number().int(),
+  total_bytes: z.coerce.number(),
+  prunable_candidates: z.number().int(),
+});
+export type SnapshotStorageStats = z.infer<typeof SnapshotStorageStatsSchema>;
+
+export async function loadCourseInstanceIntegrityOverview(
+  courseInstanceId: string,
+  retentionDays = 30,
+): Promise<{
+  assessments: AssessmentOverviewRow[];
+  repeatPairs: RepeatPairRow[];
+  chronicallyStruggling: ChronicallyStrugglingRow[];
+  questionHealth: QuestionHealthRow[];
+  cleanCodeLeaders: CleanCodeLeaderRow[];
+  storageStats: SnapshotStorageStats;
+}> {
+  const [
+    rawAssessments,
+    repeatPairs,
+    chronicallyStruggling,
+    questionHealth,
+    cleanCodeLeaders,
+    storageStats,
+  ] = await Promise.all([
+    sqldb.queryRows(
+      sql.select_assessment_integrity_overview,
+      { course_instance_id: courseInstanceId },
+      AssessmentOverviewDbSchema,
+    ),
+    sqldb.queryRows(
+      sql.select_course_instance_repeat_pairs,
+      { course_instance_id: courseInstanceId },
+      RepeatPairRowSchema,
+    ),
+    sqldb.queryRows(
+      sql.select_chronically_struggling_students,
+      { course_instance_id: courseInstanceId },
+      ChronicallyStrugglingRowSchema,
+    ),
+    sqldb.queryRows(
+      sql.select_question_health_diagnostics,
+      { course_instance_id: courseInstanceId },
+      QuestionHealthRowSchema,
+    ),
+    sqldb.queryRows(
+      sql.select_clean_code_leaderboard,
+      { course_instance_id: courseInstanceId },
+      CleanCodeLeaderRowSchema,
+    ),
+    sqldb.queryRow(
+      sql.select_snapshot_storage_stats,
+      { course_instance_id: courseInstanceId, retention_days: retentionDays },
+      SnapshotStorageStatsSchema,
+    ),
+  ]);
+
+  const assessments: AssessmentOverviewRow[] = rawAssessments.map((a) => ({
+    ...a,
+    last_run_at: a.last_run_at ? a.last_run_at.toISOString() : null,
+  }));
+
+  return {
+    assessments,
+    repeatPairs,
+    chronicallyStruggling,
+    questionHealth,
+    cleanCodeLeaders,
+    storageStats,
+  };
+}
+
+export async function pruneHealthyIntermediateSnapshots(
+  courseInstanceId: string,
+  retentionDays = 30,
+): Promise<number> {
+  const deleted = await sqldb.queryRows(
+    sql.prune_healthy_intermediate_snapshots,
+    { course_instance_id: courseInstanceId, retention_days: retentionDays },
+    z.object({ id: IdSchema }),
+  );
+  return deleted.length;
+}

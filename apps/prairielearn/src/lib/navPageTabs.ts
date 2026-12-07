@@ -52,6 +52,13 @@ export function getNavPageTabs() {
         tabLabel: 'انتشار و زمان‌بندی',
       },
       {
+        activeSubPage: 'integrity',
+        urlSuffix: '/instance_admin/integrity',
+        iconClasses: 'bi bi-shield-check',
+        tabLabel: 'یکپارچگی کل ترم',
+        renderCondition: (resLocals) => resLocals.authz_data.has_course_instance_permission_view,
+      },
+      {
         activeSubPage: 'ai_grading',
         urlSuffix: '/instance_admin/ai_grading',
         iconClasses: 'bi bi-stars',
@@ -184,6 +191,13 @@ export function getNavPageTabs() {
         urlSuffix: ({ assessment }) => `/assessment/${assessment.id}/statistics`,
         iconClasses: 'fas fa-chart-bar',
         tabLabel: 'آمار و تحلیل پاسخ‌ها',
+      },
+      {
+        activeSubPage: 'integrity',
+        urlSuffix: ({ assessment }) => `/assessment/${assessment.id}/integrity`,
+        iconClasses: 'fas fa-shield-alt',
+        tabLabel: 'یکپارچگی و ضدتقلب',
+        renderCondition: ({ authz_data }) => authz_data.has_course_instance_permission_view,
       },
       {
         activeSubPage: ['instances', 'assessment_instance'],

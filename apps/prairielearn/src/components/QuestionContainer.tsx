@@ -22,6 +22,11 @@ import type {
 } from '../lib/db-types.js';
 import { type GroupInfo, getRoleNamesForUser } from '../lib/groups.shared.js';
 import { idsEqual } from '../lib/id.js';
+import {
+  encodeUserWatermark,
+  encodeUserWatermarkBase64,
+  injectWatermarkIntoHtml,
+} from '../lib/integrity/watermark.js';
 import { issueMailtoLink } from '../lib/issues.shared.js';
 import { formatGregorianTooltip, formatJalaliFriendly, toPersianDigits } from '../lib/jalali.js';
 import type { IssueRenderData } from '../lib/question-render.types.js';
@@ -974,6 +979,23 @@ function QuestionPanel({
   questionCopyTargets?: CopyTarget[] | null;
 }) {
   const { question, questionHtml, course, instance_question_info } = resLocals;
+
+  // Inject invisible Persian-safe watermark strictly for real student views (never instructor preview/impersonation).
+  const isRealStudentView =
+    (questionContext === 'student_homework' || questionContext === 'student_exam') &&
+    questionRenderContext !== 'ai_grading' &&
+    !resLocals.authz_data?.authn_has_course_instance_permission_view &&
+    resLocals.authn_user?.id != null &&
+    resLocals.user?.id != null &&
+    idsEqual(resLocals.authn_user.id, resLocals.user.id);
+
+  const studentWatermark = isRealStudentView ? encodeUserWatermark(resLocals.authn_user.id) : '';
+  const renderedQuestionHtml = studentWatermark
+    ? injectWatermarkIntoHtml(questionHtml, studentWatermark)
+    : questionHtml;
+  const watermarkDataAttr = isRealStudentView
+    ? encodeUserWatermarkBase64(resLocals.authn_user.id)
+    : '';
   // Show even when questionCopyTargets is empty.
   // We'll show a CTA to request a course if the user isn't an editor of any course.
 
@@ -1063,11 +1085,14 @@ function QuestionPanel({
           </div>
         </div>
       </div>
-      <div class="card-body overflow-x-auto question-body">
+      <div
+        class="card-body overflow-x-auto question-body"
+        data-q-wm="${watermarkDataAttr || undefined}"
+      >
         ${
           questionRenderContext === 'ai_grading'
             ? AiGradingHtmlPreview(questionHtml)
-            : unsafeHtml(questionHtml)
+            : unsafeHtml(renderedQuestionHtml)
         }
       </div>
       ${

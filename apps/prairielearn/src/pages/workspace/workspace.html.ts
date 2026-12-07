@@ -79,6 +79,9 @@ export function Workspace({
   resLocals: UntypedResLocals;
 }) {
   const { workspace_id, urlPrefix, __csrf_token } = resLocals;
+  const showStudentIntegrityNotice =
+    resLocals.assessment != null &&
+    !resLocals.authz_data?.authn_has_course_instance_permission_view;
 
   return PageLayout({
     resLocals,
@@ -94,8 +97,10 @@ export function Workspace({
       dataAttributes: {
         'socket-token': socketToken,
         'workspace-id': workspace_id,
+        'csrf-token': __csrf_token,
         'heartbeat-interval-sec': heartbeatIntervalSec.toString(),
         'visibility-timeout-sec': visibilityTimeoutSec.toString(),
+        'integrity-notice': showStudentIntegrityNotice ? 'true' : 'false',
       },
       enableNavbar: false,
       contentPadding: false,
@@ -103,7 +108,9 @@ export function Workspace({
     headContent: html`
       <link href="${assetPath('stylesheets/workspace.css')}" rel="stylesheet" />
       ${compiledScriptTag('workspaceClient.ts')}
-      <script>${unsafeHtml(WORKSPACE_ENHANCER_SCRIPT)}</script>
+      <script>
+        ${unsafeHtml(WORKSPACE_ENHANCER_SCRIPT)};
+      </script>
       ${
         resLocals.assessment?.type === 'Exam' && resLocals.assessment_instance_remaining_ms
           ? html`${compiledScriptTag('examTimeLimitCountdown.ts')}
@@ -156,7 +163,10 @@ export function Workspace({
           <div class="d-none d-xl-flex align-items-center mx-auto">
             <div class="ws-save-tip">
               <i class="fas fa-circle-info text-info" aria-hidden="true"></i>
-              <span>ذخیره با <kbd dir="ltr">Ctrl+S</kbd> ← سپس در تب سوال <strong>«ارسال و تصحیح خودکار»</strong> را بزنید</span>
+              <span
+                >ذخیره با <kbd dir="ltr">Ctrl+S</kbd> ← سپس در تب سوال
+                <strong>«ارسال و تصحیح خودکار»</strong> را بزنید</span
+              >
             </div>
           </div>
 
@@ -252,6 +262,51 @@ export function Workspace({
           </div>
         </div>
       </nav>
+      ${
+        showStudentIntegrityNotice
+          ? html`
+              <div
+                id="ws-integrity-banner"
+                class="ws-integrity-banner d-none"
+                dir="rtl"
+                role="note"
+              >
+                <div class="d-flex align-items-center gap-2">
+                  <i class="fas fa-shield-halved text-info" aria-hidden="true"></i>
+                  <span>
+                    برای بهبود کیفیت آموزش و تأیید اصالت کار، تاریخچه ذخیره‌سازی کد و آمار کلی ویرایش
+                    (بدون ذخیره متن کلیپ‌بورد) ثبت می‌شود.
+                  </span>
+                </div>
+                <button type="button" id="ws-integrity-banner-dismiss" class="ws-integrity-dismiss">
+                  متوجه شدم
+                </button>
+              </div>
+              <div
+                id="ws-paste-nudge"
+                class="ws-paste-nudge d-none"
+                dir="rtl"
+                role="status"
+                aria-live="polite"
+              >
+                <div class="d-flex align-items-start gap-2">
+                  <i class="fas fa-circle-info text-warning mt-1" aria-hidden="true"></i>
+                  <div class="flex-grow-1">
+                    <div id="ws-paste-nudge-text" class="small"></div>
+                  </div>
+                  <button
+                    type="button"
+                    id="ws-paste-nudge-close"
+                    class="ws-paste-nudge-close"
+                    aria-label="بستن"
+                  >
+                    &times;
+                  </button>
+                </div>
+              </div>
+            `
+          : ''
+      }
     `,
     content: html`
       <div
@@ -276,7 +331,8 @@ export function Workspace({
           <i class="fas fa-moon fa-3x text-warning mb-3" aria-hidden="true"></i>
           <h2 class="h5 fw-bold text-white mb-2">محیط کاری ابری به دلیل عدم فعالیت متوقف شد</h2>
           <p class="small text-secondary mb-3">
-            فایل‌ها و تغییرات شما به‌صورت خودکار ذخیره شده‌اند. برای ادامه کدنویسی، روی دکمه زیر کلیک کنید.
+            فایل‌ها و تغییرات شما به‌صورت خودکار ذخیره شده‌اند. برای ادامه کدنویسی، روی دکمه زیر کلیک
+            کنید.
           </p>
           <button id="reload" class="btn btn-primary px-4">
             <i class="fas fa-play me-1" aria-hidden="true"></i>
@@ -326,7 +382,9 @@ function ResetModal({ __csrf_token }: { __csrf_token: string }) {
             به فایل‌های اولیه تمرین برمی‌گردد.
           </li>
           <li>
-            <span class="fa-li"><i class="fas fa-window-restore text-primary" aria-hidden="true"></i></span>
+            <span class="fa-li"
+              ><i class="fas fa-window-restore text-primary" aria-hidden="true"></i
+            ></span>
             بازنشانی در همین زبانه انجام می‌شود.
           </li>
         </ul>
@@ -352,11 +410,15 @@ function RebootModal({ __csrf_token }: { __csrf_token: string }) {
         <p class="fw-semibold">آیا از راه‌اندازی مجدد محیط کاری مطمئن هستید؟</p>
         <ul class="fa-ul me-4 ms-0">
           <li class="mb-2">
-            <span class="fa-li"><i class="fas fa-shield-halved text-success" aria-hidden="true"></i></span>
+            <span class="fa-li"
+              ><i class="fas fa-shield-halved text-success" aria-hidden="true"></i
+            ></span>
             فایل‌ها و کدهای ذخیره‌شده شما <strong>کاملاً محفوظ</strong> باقی می‌مانند.
           </li>
           <li>
-            <span class="fa-li"><i class="fas fa-window-restore text-primary" aria-hidden="true"></i></span>
+            <span class="fa-li"
+              ><i class="fas fa-window-restore text-primary" aria-hidden="true"></i
+            ></span>
             محیط کاری ابری در همین زبانه مجدداً راه‌اندازی می‌شود.
           </li>
         </ul>
@@ -379,20 +441,29 @@ function HelpButtonContents() {
       <li class="list-group-item p-2">
         <div class="fw-bold mb-1">۱. ذخیره و ارسال برای داوری</div>
         <div class="text-secondary">
-          پس از ویرایش کد در VS Code، فایل را با <code>Ctrl+S</code> ذخیره کنید، سپس به تب صفحه سوال برگردید و دکمه
-          <span class="badge text-bg-primary">ارسال و تصحیح خودکار</span> را بزنید.
+          پس از ویرایش کد در VS Code، فایل را با <code>Ctrl+S</code> ذخیره کنید، سپس به تب صفحه سوال
+          برگردید و دکمه <span class="badge text-bg-primary">ارسال و تصحیح خودکار</span> را بزنید.
         </div>
       </li>
       <li class="list-group-item p-2">
         <div class="fw-bold mb-1">۲. راه‌اندازی مجدد</div>
         <div class="text-secondary">
-          اگر محیط کند شد یا ترمینال هنگ کرد، دکمه <strong>راه‌اندازی مجدد</strong> را بزنید؛ فایل‌های ذخیره‌شده شما پاک نمی‌شوند.
+          اگر محیط کند شد یا ترمینال هنگ کرد، دکمه <strong>راه‌اندازی مجدد</strong> را بزنید؛ فایل‌های
+          ذخیره‌شده شما پاک نمی‌شوند.
         </div>
       </li>
       <li class="list-group-item p-2">
         <div class="fw-bold mb-1">۳. بازنشانی (Reset)</div>
         <div class="text-secondary">
-          فایل‌ها را به نسخه اولیه تمرین برمی‌گرداند و <strong>تمامی تغییرات شما را حذف می‌کند</strong>.
+          فایل‌ها را به نسخه اولیه تمرین برمی‌گرداند و
+          <strong>تمامی تغییرات شما را حذف می‌کند</strong>.
+        </div>
+      </li>
+      <li class="list-group-item p-2">
+        <div class="fw-bold mb-1">۴. حفظ اصالت و حریم خصوصی</div>
+        <div class="text-secondary">
+          تنها تاریخچه ذخیره‌سازی کد و آمار کلی ویرایش (تعداد کاراکترها، بدون ذخیره متن کلیپ‌بورد)
+          برای تحلیل آموزشی و تأیید اصالت ثبت می‌شود.
         </div>
       </li>
     </ul>

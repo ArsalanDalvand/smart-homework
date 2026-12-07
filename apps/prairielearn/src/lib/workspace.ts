@@ -30,8 +30,14 @@ import {
   WorkspaceHostSchema,
   WorkspaceSchema,
 } from './db-types.js';
+import { encodeUserWatermark, injectWatermarkIntoPythonStarter } from './integrity/watermark.js';
 import * as issues from './issues.js';
 import * as socketServer from './socket-server.js';
+import {
+  captureWorkspaceSnapshotsFromDisk,
+  recordWorkspaceTelemetryEvent,
+  sweepRunningWorkspaceSnapshots,
+} from './workspace-integrity.js';
 import * as workspaceHostUtils from './workspaceHost.js';
 
 const debug = debugfn('prairielearn:workspace');
@@ -42,6 +48,7 @@ const WorkspaceDataSchema = z.object({
   variant: VariantSchema,
   question: QuestionSchema,
   course: CourseSchema,
+  should_watermark_starter: z.boolean().default(false),
 });
 
 const WorkspaceVersionAndGradedFilesSchema = z.object({
@@ -95,14 +102,25 @@ export class SubmissionFormatError extends Error {
 }
 
 const pendingStartups = new Set<Promise<void>>();
+let snapshotSweepInterval: NodeJS.Timeout | null = null;
 
 export async function stop() {
+  if (snapshotSweepInterval !== null) {
+    clearInterval(snapshotSweepInterval);
+    snapshotSweepInterval = null;
+  }
   await Promise.allSettled(pendingStartups);
 }
 
 export function init(): void {
   assert(socketServer.io);
   workspaceUtils.init(socketServer.io);
+  if (snapshotSweepInterval === null) {
+    snapshotSweepInterval = setInterval(() => {
+      void sweepRunningWorkspaceSnapshots();
+    }, 25_000);
+    snapshotSweepInterval.unref();
+  }
   socketServer.io
     .of(workspaceUtils.WORKSPACE_SOCKET_NAMESPACE)
     .use((socket, next) => {
@@ -164,6 +182,7 @@ function connection(socket: Socket) {
 
   socket.on('heartbeat', (callback?: (result: any) => void) => {
     // TODO: remove the callback parameter in the future once all clients have been updated.
+    void captureWorkspaceSnapshotsFromDisk(workspace_id, 'heartbeat');
     sqldb
       .queryScalar(sql.update_workspace_heartbeat_at_now, { workspace_id }, DateFromISOString)
       .then(
@@ -173,6 +192,14 @@ function connection(socket: Socket) {
           Sentry.captureException(err);
         },
       );
+  });
+
+  socket.on('telemetry', (payload: unknown) => {
+    void recordWorkspaceTelemetryEvent(workspace_id, payload);
+  });
+
+  socket.on('disconnect', () => {
+    void captureWorkspaceSnapshotsFromDisk(workspace_id, 'stop', { bypassThrottle: true });
   });
 }
 
@@ -340,6 +367,7 @@ async function startup(workspace_id: string): Promise<void> {
           overwrite: true,
         });
         movedInitializeFiles = true;
+        void captureWorkspaceSnapshotsFromDisk(workspace_id, 'initial', { bypassThrottle: true });
 
         await workspaceUtils.updateWorkspaceState(
           workspace_id,
@@ -416,7 +444,7 @@ async function startup(workspace_id: string): Promise<void> {
  * are not atomic.
  */
 async function initialize(workspace_id: string): Promise<InitializeResult> {
-  const { workspace, variant, question, course } = await sqldb.queryRow(
+  const { workspace, variant, question, course, should_watermark_starter } = await sqldb.queryRow(
     sql.select_workspace_data,
     { workspace_id },
     WorkspaceDataSchema,
@@ -449,6 +477,33 @@ async function initialize(workspace_id: string): Promise<InitializeResult> {
     correctAnswers: variant.true_answer,
     targetPath: sourcePath,
   });
+
+  if (should_watermark_starter && variant.user_id) {
+    const wm = encodeUserWatermark(variant.user_id);
+    if (wm) {
+      const candidatePyFiles = new Set<string>(
+        (question.workspace_graded_files ?? []).filter((f) => f.endsWith('.py')),
+      );
+      if (candidatePyFiles.size === 0) {
+        candidatePyFiles.add('vscode_solution.py');
+      }
+      const resolvedSourceRoot = path.resolve(sourcePath);
+      for (const relName of candidatePyFiles) {
+        const targetFile = path.resolve(sourcePath, relName);
+        if (!targetFile.startsWith(`${resolvedSourceRoot}${path.sep}`)) continue;
+        try {
+          const stat = await fsPromises.stat(targetFile);
+          if (!stat.isFile() || stat.size > 256 * 1024) continue;
+          const buf = await fsPromises.readFile(targetFile);
+          if (buf.includes(0)) continue;
+          const updated = injectWatermarkIntoPythonStarter(buf.toString('utf8'), wm);
+          await fsPromises.writeFile(targetFile, updated, 'utf8');
+        } catch {
+          // Starter file may not exist yet; skip silently.
+        }
+      }
+    }
+  }
 
   // Update permissions so that the directory and all contents are owned by the workspace user
   for await (const file of klaw(sourcePath)) {

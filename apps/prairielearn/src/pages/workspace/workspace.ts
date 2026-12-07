@@ -7,6 +7,10 @@ import { generateSignedToken } from '@prairielearn/signed-token';
 import * as workspaceUtils from '@prairielearn/workspace-utils';
 
 import { config } from '../../lib/config.js';
+import {
+  captureWorkspaceSnapshotsFromDisk,
+  recordWorkspaceTelemetryBatch,
+} from '../../lib/workspace-integrity.js';
 import { selectVariantIdForWorkspace } from '../../models/workspace.js';
 
 import { Workspace } from './workspace.html.js';
@@ -82,6 +86,7 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
       const workspace_id = res.locals.workspace_id;
 
       if (req.body.__action === 'reboot') {
+        await captureWorkspaceSnapshotsFromDisk(workspace_id, 'stop', { bypassThrottle: true });
         await workspaceUtils.updateWorkspaceState(
           workspace_id,
           'stopped',
@@ -92,6 +97,7 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
         });
         res.redirect(req.originalUrl);
       } else if (req.body.__action === 'reset') {
+        await captureWorkspaceSnapshotsFromDisk(workspace_id, 'stop', { bypassThrottle: true });
         await sqldb.runInTransactionAsync(async () => {
           await workspaceUtils.updateWorkspaceState(
             workspace_id,
@@ -101,6 +107,10 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
           await sqldb.execute(sql.increment_workspace_version, { workspace_id });
         });
         res.redirect(req.originalUrl);
+      } else if (req.body.__action === 'telemetry') {
+        const events = Array.isArray(req.body.events) ? req.body.events : [req.body];
+        await recordWorkspaceTelemetryBatch(workspace_id, events);
+        res.status(204).end();
       } else {
         return next(new error.HttpStatusError(400, `unknown __action: ${req.body.__action}`));
       }

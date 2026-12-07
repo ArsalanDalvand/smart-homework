@@ -1,0 +1,579 @@
+import { useState } from 'react';
+import { Alert, Badge, Button, Form, Tab, Tabs } from 'react-bootstrap';
+
+import type { RepeatPairRow } from '../../lib/assessment-integrity.js';
+import type {
+  AssessmentOverviewRow,
+  ChronicallyStrugglingRow,
+  CleanCodeLeaderRow,
+  QuestionHealthRow,
+  SnapshotStorageStats,
+} from '../../lib/course-instance-integrity.js';
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function AssessmentRiskTrendChart({ assessments }: { assessments: AssessmentOverviewRow[] }) {
+  const analyzed = assessments.filter((a) => a.last_run_at !== null);
+  if (analyzed.length === 0) {
+    return (
+      <div className="text-muted small py-3 text-center">
+        هنوز تحلیل یکپارچگی برای تکالیف این ترم اجرا نشده است.
+      </div>
+    );
+  }
+
+  const width = 760;
+  const height = 160;
+  const padX = 28;
+  const padTop = 18;
+  const padBottom = 34;
+  const plotW = width - padX * 2;
+  const plotH = height - padTop - padBottom;
+  const maxVal = Math.max(
+    1,
+    ...analyzed.map((a) => Math.max(a.high_risk_count + a.medium_risk_count, a.flagged_pairs)),
+  );
+  const step = plotW / analyzed.length;
+  const barW = Math.max(12, Math.min(34, step * 0.55));
+
+  return (
+    <div>
+      <div className="d-flex justify-content-between align-items-center small text-muted mb-2">
+        <span>روند پرونده‌های ریسک‌دار در طول تکالیف ترم</span>
+        <span className="d-flex gap-3">
+          <span>
+            <span className="text-danger">■</span> ریسک بالا
+          </span>
+          <span>
+            <span className="text-warning">■</span> ریسک متوسط
+          </span>
+        </span>
+      </div>
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-100"
+        style={{ height: '160px', display: 'block' }}
+        role="img"
+        aria-label="نمودار روند ریسک در طول ترم"
+      >
+        <line
+          x1={padX}
+          y1={padTop + plotH}
+          x2={width - padX}
+          y2={padTop + plotH}
+          stroke="#dee2e6"
+        />
+        {analyzed.map((a, idx) => {
+          const x = padX + idx * step + (step - barW) / 2;
+          const highH = (a.high_risk_count / maxVal) * plotH;
+          const medH = (a.medium_risk_count / maxVal) * plotH;
+          const label = (a.tid ?? a.title ?? `#${a.assessment_id}`).slice(0, 14);
+          return (
+            <g key={a.assessment_id}>
+              <rect
+                x={x}
+                y={padTop + plotH - highH - medH}
+                width={barW}
+                height={medH}
+                rx={2}
+                fill="#ffc107"
+              >
+                <title>
+                  {a.title ?? a.tid}: {a.medium_risk_count} ریسک متوسط
+                </title>
+              </rect>
+              <rect
+                x={x}
+                y={padTop + plotH - highH}
+                width={barW}
+                height={highH}
+                rx={2}
+                fill="#dc3545"
+              >
+                <title>
+                  {a.title ?? a.tid}: {a.high_risk_count} ریسک بالا / {a.flagged_pairs} جفت مشابه
+                </title>
+              </rect>
+              <text
+                x={x + barW / 2}
+                y={height - 10}
+                textAnchor="middle"
+                fontSize="10"
+                fill="#495057"
+              >
+                {label}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+export function InstructorInstanceAdminIntegrity({
+  courseInstanceName,
+  urlPrefix,
+  csrfToken,
+  canEdit,
+  assessments,
+  repeatPairs,
+  chronicallyStruggling,
+  questionHealth,
+  cleanCodeLeaders,
+  storageStats,
+}: {
+  courseInstanceName: string;
+  urlPrefix: string;
+  csrfToken: string;
+  canEdit: boolean;
+  assessments: AssessmentOverviewRow[];
+  repeatPairs: RepeatPairRow[];
+  chronicallyStruggling: ChronicallyStrugglingRow[];
+  questionHealth: QuestionHealthRow[];
+  cleanCodeLeaders: CleanCodeLeaderRow[];
+  storageStats: SnapshotStorageStats;
+}) {
+  const [retentionDays, setRetentionDays] = useState(30);
+
+  const totalHighRisk = assessments.reduce((sum, a) => sum + a.high_risk_count, 0);
+  const totalPairs = assessments.reduce((sum, a) => sum + a.flagged_pairs, 0);
+  const baselineCount = assessments.filter((a) => a.is_baseline).length;
+
+  return (
+    <div dir="rtl">
+      <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+        <div>
+          <h1 className="h4 mb-1">داشبورد کلان یکپارچگی و رصد آموزشی کل ترم</h1>
+          <div className="text-muted small">
+            {courseInstanceName} — نمای تجمیعی تکالیف، شبکه‌های تکراری، رادار افت تحصیلی و سلامت سوالات
+          </div>
+        </div>
+        <Badge bg="light" text="dark" className="border p-2 fw-normal">
+          <i className="bi bi-geo-alt text-success me-1" aria-hidden="true" />
+          تعداد تکالیف لنگر کلاسی (Baseline): <strong>{baselineCount}</strong>
+        </Badge>
+      </div>
+
+      {/* Summary Cards */}
+      <div className="row g-3 mb-4">
+        <div className="col-6 col-md-3">
+          <div className="card border-danger border-opacity-50 shadow-sm h-100">
+            <div className="card-body">
+              <div className="text-danger small">کل موارد ریسک بالا در ترم</div>
+              <div className="fs-3 fw-bold text-danger">{totalHighRisk}</div>
+            </div>
+          </div>
+        </div>
+        <div className="col-6 col-md-3">
+          <div className="card border-warning border-opacity-50 shadow-sm h-100">
+            <div className="card-body">
+              <div className="text-warning-emphasis small">جفت‌های تکراری (۲+ تکلیف)</div>
+              <div className="fs-3 fw-bold text-warning-emphasis">{repeatPairs.length}</div>
+            </div>
+          </div>
+        </div>
+        <div className="col-6 col-md-3">
+          <div className="card border-0 shadow-sm h-100">
+            <div className="card-body">
+              <div className="text-muted small">دانشجویان در معرض افت (۲+ تکلیف)</div>
+              <div className="fs-3 fw-bold">{chronicallyStruggling.length}</div>
+            </div>
+          </div>
+        </div>
+        <div className="col-6 col-md-3">
+          <div className="card border-0 shadow-sm h-100">
+            <div className="card-body">
+              <div className="text-muted small">جفت‌های مشابه شناسایی‌شده</div>
+              <div className="fs-3 fw-bold">{totalPairs}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <Tabs defaultActiveKey="overview" className="mb-3">
+        <Tab eventKey="overview" title={`روند تکالیف (${assessments.length})`}>
+          <div className="card mb-4">
+            <div className="card-body">
+              <AssessmentRiskTrendChart assessments={assessments} />
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="card-header fw-semibold">وضعیت تحلیل یکپارچگی به تفکیک تکالیف ترم</div>
+            <div className="table-responsive">
+              <table className="table table-sm table-hover align-middle mb-0">
+                <thead>
+                  <tr>
+                    <th>تکلیف</th>
+                    <th>نقش</th>
+                    <th>ارسال‌های تحلیل‌شده</th>
+                    <th>ریسک بالا</th>
+                    <th>ریسک متوسط</th>
+                    <th>جفت‌های مشابه</th>
+                    <th>آخرین تحلیل</th>
+                    <th>داشبورد</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {assessments.map((a) => (
+                    <tr key={a.assessment_id}>
+                      <td>
+                        <div className="fw-semibold">{a.title ?? a.tid}</div>
+                        {a.tid && <code className="small">{a.tid}</code>}
+                      </td>
+                      <td>
+                        {a.is_baseline ? (
+                          <Badge bg="success">لنگر کلاسی (Baseline)</Badge>
+                        ) : (
+                          <span className="text-muted small">تکلیف عادی</span>
+                        )}
+                      </td>
+                      <td>{a.last_run_at ? a.total_submissions : '—'}</td>
+                      <td>
+                        {a.high_risk_count > 0 ? (
+                          <Badge bg="danger">{a.high_risk_count}</Badge>
+                        ) : (
+                          '۰'
+                        )}
+                      </td>
+                      <td>
+                        {a.medium_risk_count > 0 ? (
+                          <Badge bg="warning" text="dark">
+                            {a.medium_risk_count}
+                          </Badge>
+                        ) : (
+                          '۰'
+                        )}
+                      </td>
+                      <td>{a.flagged_pairs}</td>
+                      <td className="small text-muted">
+                        {a.last_run_at
+                          ? new Date(a.last_run_at).toLocaleString('fa-IR')
+                          : 'اجرا نشده'}
+                      </td>
+                      <td>
+                        <a
+                          href={`${urlPrefix}/assessment/${a.assessment_id}/integrity`}
+                          className="btn btn-sm btn-outline-primary"
+                        >
+                          مشاهده داشبورد
+                        </a>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </Tab>
+
+        <Tab eventKey="repeat" title={`شبکه تکرار کل ترم (${repeatPairs.length})`}>
+          <div className="card">
+            <div className="card-header fw-semibold">
+              جفت‌های دارای تشابه تکراری در ۲ تکلیف یا بیشتر (بدون جفت‌های Whitelistشده)
+            </div>
+            <div className="table-responsive">
+              <table className="table table-sm table-hover align-middle mb-0">
+                <thead>
+                  <tr>
+                    <th>دانشجوی اول</th>
+                    <th>دانشجوی دوم</th>
+                    <th>تعداد تکالیف مشابه</th>
+                    <th>میانگین تشابه AST</th>
+                    <th>تکالیف مشترک</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {repeatPairs.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="text-center text-muted py-4">
+                        جفت تکراری در طول ترم ثبت نشده است.
+                      </td>
+                    </tr>
+                  ) : (
+                    repeatPairs.map((rp) => (
+                      <tr key={`${rp.user_id_a}-${rp.user_id_b}`}>
+                        <td>
+                          <div className="fw-semibold">{rp.name_a ?? rp.uid_a}</div>
+                          <div className="small text-muted">{rp.uid_a}</div>
+                        </td>
+                        <td>
+                          <div className="fw-semibold">{rp.name_b ?? rp.uid_b}</div>
+                          <div className="small text-muted">{rp.uid_b}</div>
+                        </td>
+                        <td>
+                          <Badge bg="danger">{rp.assessment_count} تکلیف</Badge>
+                        </td>
+                        <td>{rp.avg_similarity}٪</td>
+                        <td>
+                          <div className="d-flex flex-wrap gap-1">
+                            {rp.assessment_tids.map((tid) => (
+                              <Badge key={tid} bg="light" text="dark" className="border">
+                                {tid}
+                              </Badge>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </Tab>
+
+        <Tab eventKey="health" title={`شاخص سلامت سوالات (${questionHealth.length})`}>
+          <div className="card">
+            <div className="card-header fw-semibold">
+              تشخیص خودکار سوالات مبهم یا بدتنظیم در کل ترم (مرتب‌شده از کمترین نرخ قبولی)
+            </div>
+            <div className="table-responsive">
+              <table className="table table-sm table-hover align-middle mb-0">
+                <thead>
+                  <tr>
+                    <th>تکلیف / سوال</th>
+                    <th>تعداد دانشجو</th>
+                    <th>نرخ قبولی</th>
+                    <th>میانگین تلاش</th>
+                    <th>ریسک بالا</th>
+                    <th>میانگین Paste</th>
+                    <th>تشخیص سلامت سوال</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {questionHealth.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="text-center text-muted py-4">
+                        داده کافی (حداقل ۳ دانشجو در هر سوال) هنوز ثبت نشده است.
+                      </td>
+                    </tr>
+                  ) : (
+                    questionHealth.map((q) => {
+                      const passPct =
+                        q.total_students > 0
+                          ? Math.round((q.passed_students / q.total_students) * 100)
+                          : 0;
+                      const highRiskPct =
+                        q.total_students > 0
+                          ? Math.round((q.high_risk_count / q.total_students) * 100)
+                          : 0;
+                      const flags: string[] = [];
+                      if (passPct < 50) flags.push('نرخ قبولی پایین');
+                      if (q.avg_attempts >= 5) flags.push('تلاش بالا — احتمال ابهام');
+                      if (highRiskPct >= 30 || q.avg_pasted_chars >= 180) {
+                        flags.push('جهش ریسک/Paste');
+                      }
+                      return (
+                        <tr key={`${q.assessment_id}-${q.question_id}`}>
+                          <td>
+                            <div className="fw-semibold">{q.question_title ?? q.qid}</div>
+                            <div className="small text-muted">
+                              <code>{q.assessment_tid}</code> / <code>{q.qid}</code>
+                            </div>
+                          </td>
+                          <td>{q.total_students}</td>
+                          <td>
+                            <Badge
+                              bg={passPct < 50 ? 'danger' : passPct < 75 ? 'warning' : 'success'}
+                              text={passPct >= 50 && passPct < 75 ? 'dark' : undefined}
+                            >
+                              {passPct}٪
+                            </Badge>
+                          </td>
+                          <td>{q.avg_attempts}</td>
+                          <td>{q.high_risk_count}</td>
+                          <td>{q.avg_pasted_chars}</td>
+                          <td>
+                            <div className="d-flex flex-wrap gap-1">
+                              {flags.length === 0 ? (
+                                <Badge bg="success">سالم</Badge>
+                              ) : (
+                                flags.map((f) => (
+                                  <Badge key={f} bg="warning" text="dark">
+                                    {f}
+                                  </Badge>
+                                ))
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </Tab>
+
+        <Tab eventKey="at-risk" title={`رادار افت تحصیلی (${chronicallyStruggling.length})`}>
+          <div className="card">
+            <div className="card-header fw-semibold">
+              دانشجویانی که در ۲ تکلیف یا بیشتر دچار گیر افتادن (۴+ تلاش بدون نمره کامل) شده‌اند
+            </div>
+            <div className="table-responsive">
+              <table className="table table-sm table-hover align-middle mb-0">
+                <thead>
+                  <tr>
+                    <th>دانشجو</th>
+                    <th>تعداد تکالیف چالش‌دار</th>
+                    <th>تعداد سوالات گیرکرده</th>
+                    <th>کل تلاش‌ها</th>
+                    <th>تکالیف</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {chronicallyStruggling.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="text-center text-muted py-4">
+                        در حال حاضر دانشجوی در معرض افت تحصیلی پیوسته شناسایی نشده است.
+                      </td>
+                    </tr>
+                  ) : (
+                    chronicallyStruggling.map((st) => (
+                      <tr key={st.user_id}>
+                        <td>
+                          <div className="fw-semibold">{st.user_name ?? st.uid}</div>
+                          <div className="small text-muted">{st.uid}</div>
+                        </td>
+                        <td>
+                          <Badge bg="danger">{st.struggled_assessments} تکلیف</Badge>
+                        </td>
+                        <td>{st.struggled_questions} سوال</td>
+                        <td>{st.total_attempts}</td>
+                        <td>
+                          <div className="d-flex flex-wrap gap-1">
+                            {st.assessment_tids.map((tid) => (
+                              <Badge key={tid} bg="light" text="dark" className="border">
+                                {tid}
+                              </Badge>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </Tab>
+
+        <Tab eventKey="kudos" title={`تابلوی افتخار کد اصیل (${cleanCodeLeaders.length})`}>
+          <div className="card">
+            <div className="card-header fw-semibold">
+              دانشجویان برتر از نظر دریافت نشان تشویق (Clean Code Kudos) در این ترم
+            </div>
+            <div className="table-responsive">
+              <table className="table table-sm table-hover align-middle mb-0">
+                <thead>
+                  <tr>
+                    <th>رتبه</th>
+                    <th>دانشجو</th>
+                    <th>تعداد تشویق (Kudos)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cleanCodeLeaders.length === 0 ? (
+                    <tr>
+                      <td colSpan={3} className="text-center text-muted py-4">
+                        هنوز نشان تشویقی در این ترم ثبت نشده است.
+                      </td>
+                    </tr>
+                  ) : (
+                    cleanCodeLeaders.map((st, idx) => (
+                      <tr key={st.user_id}>
+                        <td className="fw-bold">{idx + 1}</td>
+                        <td>
+                          <div className="fw-semibold">{st.user_name ?? st.uid}</div>
+                          <div className="small text-muted">{st.uid}</div>
+                        </td>
+                        <td>
+                          <Badge bg="success">
+                            <i className="bi bi-award me-1" aria-hidden="true" />
+                            {st.kudos_count}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </Tab>
+
+        <Tab eventKey="retention" title="نگهداری و فشرده‌سازی داده">
+          <div className="card">
+            <div className="card-header fw-semibold">
+              مدیریت حجم اسنپ‌شات‌های Workspace (Snapshot Retention Policy)
+            </div>
+            <div className="card-body">
+              <div className="row g-3 mb-3">
+                <div className="col-md-4">
+                  <div className="border rounded p-3">
+                    <div className="small text-muted">تعداد کل اسنپ‌شات‌های ذخیره‌شده</div>
+                    <div className="fs-4 fw-bold">{storageStats.total_snapshots}</div>
+                  </div>
+                </div>
+                <div className="col-md-4">
+                  <div className="border rounded p-3">
+                    <div className="small text-muted">حجم تقریبی متن اسنپ‌شات‌ها</div>
+                    <div className="fs-4 fw-bold">{formatBytes(storageStats.total_bytes)}</div>
+                  </div>
+                </div>
+                <div className="col-md-4">
+                  <div className="border rounded p-3">
+                    <div className="small text-muted">اسنپ‌شات‌های میانی قدیمی‌تر از ۳۰ روز</div>
+                    <div className="fs-4 fw-bold">{storageStats.prunable_candidates}</div>
+                  </div>
+                </div>
+              </div>
+
+              <Alert variant="info" className="small">
+                پاک‌سازی هوشمند <strong>تنها اسنپ‌شات‌های میانی (heartbeat)</strong> مربوط به
+                Workspaceهای سالم را حذف می‌کند و <strong>اولین و آخرین (submit) اسنپ‌شات</strong> و
+                همچنین <strong>تمامی مدارک پرونده‌های مشکوک/پرریسک</strong> را به‌طور کامل حفظ می‌کند.
+              </Alert>
+
+              {canEdit && (
+                <form method="POST" className="d-flex flex-wrap align-items-center gap-2">
+                  <input type="hidden" name="__csrf_token" value={csrfToken} />
+                  <input type="hidden" name="__action" value="prune_snapshots" />
+                  <Form.Label htmlFor="retention-days" className="mb-0 small">
+                    پاک‌سازی اسنپ‌شات‌های میانی سالم قدیمی‌تر از:
+                  </Form.Label>
+                  <Form.Select
+                    id="retention-days"
+                    name="retention_days"
+                    size="sm"
+                    style={{ width: 'auto' }}
+                    value={retentionDays}
+                    onChange={(e) => setRetentionDays(Number(e.target.value))}
+                  >
+                    <option value={14}>۱۴ روز</option>
+                    <option value={30}>۳۰ روز (پیشنهادی)</option>
+                    <option value={60}>۶۰ روز</option>
+                    <option value={90}>۹۰ روز</option>
+                  </Form.Select>
+                  <Button type="submit" size="sm" variant="outline-danger">
+                    <i className="bi bi-trash me-1" aria-hidden="true" />
+                    اجرای پاک‌سازی ایمن
+                  </Button>
+                </form>
+              )}
+            </div>
+          </div>
+        </Tab>
+      </Tabs>
+    </div>
+  );
+}
+
+InstructorInstanceAdminIntegrity.displayName = 'InstructorInstanceAdminIntegrity';

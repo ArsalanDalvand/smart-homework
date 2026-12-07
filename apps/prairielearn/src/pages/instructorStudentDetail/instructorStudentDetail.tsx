@@ -3,17 +3,20 @@ import asyncHandler from 'express-async-handler';
 import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
+import { flash } from '@prairielearn/flash';
 import { loadSqlEquiv, queryOptionalRow } from '@prairielearn/postgres';
 import { Hydrate } from '@prairielearn/react/server';
 import { run } from '@prairielearn/run';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 
 import { PageLayout } from '../../components/PageLayout.js';
+import { loadStudentStylometryHistory } from '../../lib/assessment-integrity.js';
 import { extractPageContext } from '../../lib/client/page-context.js';
 import { StaffAuditEventSchema, StaffStudentLabelSchema } from '../../lib/client/safe-db-types.js';
 import { getCourseInstanceBaseUrl } from '../../lib/client/url.js';
 import { config } from '../../lib/config.js';
 import { getGradebookRows } from '../../lib/gradebook.js';
+import { setUserPassword } from '../../lib/local-auth.js';
 import { selectAuditEventsByEnrollmentId } from '../../models/audit-event.js';
 import {
   deleteEnrollment,
@@ -79,6 +82,9 @@ router.get(
           auth: 'instructor',
         })
       : [];
+    const stylometryHistory = student.user?.id
+      ? await loadStudentStylometryHistory(student.user.id, courseInstance.id)
+      : [];
     const studentLabels = await selectStudentLabelsForEnrollment(student.enrollment);
     const availableStudentLabels = await selectStudentLabelsInCourseInstance(courseInstance);
     const rawAuditEvents = await selectAuditEventsByEnrollmentId({
@@ -109,6 +115,7 @@ router.get(
             <InstructorStudentDetail
               auditEvents={auditEvents}
               gradebookRows={gradebookRows}
+              stylometryHistory={stylometryHistory}
               student={student}
               studentLabels={z.array(StaffStudentLabelSchema).parse(studentLabels)}
               availableStudentLabels={z
@@ -224,6 +231,23 @@ router.post(
           authzData,
           requiredRole: ['Student Data Editor'],
         });
+        res.redirect(req.originalUrl);
+        break;
+      }
+      case 'reset_password': {
+        const newPassword = req.body.new_password;
+        if (typeof newPassword !== 'string' || newPassword.length < 6) {
+          flash('error', 'رمز عبور باید حداقل ۶ کاراکتر باشد.');
+          res.redirect(req.originalUrl);
+          break;
+        }
+
+        if (!enrollment.user_id) {
+          throw new HttpStatusError(400, 'این دانشجو هنوز حساب کاربری فعال ندارد.');
+        }
+
+        await setUserPassword(enrollment.user_id, newPassword);
+        flash('success', `رمز عبور با موفقیت به «${newPassword}» تغییر یافت.`);
         res.redirect(req.originalUrl);
         break;
       }

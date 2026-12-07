@@ -32,6 +32,7 @@ import { writeCourseIssues } from './issues.js';
 import * as ltiOutcomes from './ltiOutcomes.js';
 import { updateInstanceQuestionStats } from './question-points.js';
 import { getQuestionCourse } from './question-variant.js';
+import { captureWorkspaceSnapshotsFromFiles } from './workspace-integrity.js';
 import * as workspaceHelper from './workspace.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
@@ -238,6 +239,13 @@ export async function saveSubmission(
             submission.submitted_answer._files.push({ name, contents });
           }
           await fs.promises.unlink(zipPath);
+
+          void captureWorkspaceSnapshotsFromFiles({
+            workspaceId: workspace_id,
+            variantId: variant.id,
+            userId: variant.user_id,
+            files: submission.submitted_answer._files,
+          });
         }
       } catch (err) {
         if (err instanceof workspaceHelper.SubmissionFormatError) {

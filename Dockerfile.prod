@@ -3,6 +3,7 @@ FROM prairielearn/prairielearn:latest
 WORKDIR /PrairieLearn
 
 COPY apps/prairielearn/src/ /PrairieLearn/apps/prairielearn/src/
+COPY apps/prairielearn/assets/ /PrairieLearn/apps/prairielearn/assets/
 COPY apps/prairielearn/public/ /PrairieLearn/apps/prairielearn/public/
 COPY apps/prairielearn/elements/ /PrairieLearn/apps/prairielearn/elements/
 COPY templateCourse/ /PrairieLearn/templateCourse/

@@ -29,7 +29,13 @@ SELECT
   to_jsonb(w.*) AS workspace,
   to_jsonb(v.*) AS variant,
   to_jsonb(q.*) AS question,
-  to_jsonb(c.*) AS course
+  to_jsonb(c.*) AS course,
+  (
+    v.instance_question_id IS NOT NULL
+    AND v.user_id IS NOT NULL
+    AND v.course_instance_id IS NOT NULL
+    AND NOT users_is_instructor_in_course_instance (v.user_id, v.course_instance_id)
+  ) AS should_watermark_starter
 FROM
   workspaces AS w
   JOIN variants AS v ON (v.workspace_id = w.id)

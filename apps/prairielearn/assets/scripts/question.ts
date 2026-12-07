@@ -41,6 +41,7 @@ onDocumentReady(() => {
     initialize(container) {
       void mathjaxTypeset([container]);
       setupDisableOnSubmit(container);
+      setupQuestionCopyWatermark(container);
 
       if (container.dataset.gradingMethod === 'External') {
         const externalGrading = initializeExternalGrading({ container });
@@ -497,5 +498,49 @@ function setupDisableOnSubmit(container: HTMLElement): void {
         element.style.display = 'none';
       });
     }
+  });
+}
+
+function decodeBase64Utf8(b64: string): string {
+  const binary = window.atob(b64);
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+function isInsideCodeOrInput(node: Node | null): boolean {
+  const el = node instanceof Element ? node : node?.parentElement;
+  return Boolean(el?.closest('pre, code, kbd, input, textarea'));
+}
+
+function setupQuestionCopyWatermark(container: HTMLElement): void {
+  const body = container.querySelector<HTMLElement>('.question-body[data-q-wm]');
+  const encodedWm = body?.dataset.qWm;
+  if (!body || !encodedWm) return;
+
+  let watermark = '';
+  try {
+    watermark = decodeBase64Utf8(encodedWm);
+  } catch {
+    return;
+  }
+  if (!watermark) return;
+
+  body.addEventListener('copy', (event) => {
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed) return;
+    const text = selection.toString();
+    if (text.length < 25) return;
+
+    // Never watermark selections copied strictly from sample code / input blocks
+    if (isInsideCodeOrInput(selection.anchorNode) && isInsideCodeOrInput(selection.focusNode)) {
+      return;
+    }
+
+    if (!event.clipboardData) return;
+    const nlIdx = text.indexOf('\n');
+    const watermarked =
+      nlIdx > 0 ? `${text.slice(0, nlIdx)}${watermark}${text.slice(nlIdx)}` : `${text}${watermark}`;
+    event.clipboardData.setData('text/plain', watermarked);
+    event.preventDefault();
   });
 }
