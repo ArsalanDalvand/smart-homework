@@ -5,6 +5,7 @@ import asyncHandler from 'express-async-handler';
 import z from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
+import { flash } from '@prairielearn/flash';
 import { callScalar, runInTransactionAsync } from '@prairielearn/postgres';
 import { Hydrate } from '@prairielearn/react/server';
 import * as Sentry from '@prairielearn/sentry';
@@ -22,6 +23,7 @@ import { config } from '../../lib/config.js';
 import { getCourseOwners } from '../../lib/course.js';
 import type { CourseInstance, StudentLabel } from '../../lib/db-types.js';
 import { getOriginalHash } from '../../lib/editorUtil.js';
+import { setUserPassword } from '../../lib/local-auth.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { type ServerJobLogger, createServerJob } from '../../lib/server-jobs.js';
 import { applyStudentSyncLabels, parseStudentSyncCsv } from '../../lib/student-sync.js';
@@ -33,6 +35,7 @@ import {
   reenrollEnrollmentFromSync,
   removeEnrollmentFromSync,
   selectOptionalEnrollmentByUid,
+  selectOptionalEnrollmentByUserId,
   selectUsersAndEnrollmentsForCourseInstance,
 } from '../../models/enrollment.js';
 import {
@@ -116,7 +119,17 @@ const SyncStudentsBodySchema = z.object({
   toRemove: z.array(z.email()).max(5000),
 });
 
-const BodySchema = z.discriminatedUnion('__action', [InviteUidsBodySchema, SyncStudentsBodySchema]);
+const ResetPasswordBodySchema = z.object({
+  __action: z.literal('reset_password'),
+  user_id: IdSchema,
+  new_password: z.string().min(6),
+});
+
+const BodySchema = z.discriminatedUnion('__action', [
+  InviteUidsBodySchema,
+  SyncStudentsBodySchema,
+  ResetPasswordBodySchema,
+]);
 
 interface InviteCounts {
   labeledExisting: number;
@@ -575,6 +588,29 @@ router.post(
         });
 
         res.json({ job_sequence_id: serverJob.jobSequenceId });
+        break;
+      }
+      case 'reset_password': {
+        const enrollment = await selectOptionalEnrollmentByUserId({
+          userId: body.user_id,
+          courseInstance,
+          authzData,
+          requiredRole: ['Student Data Editor'],
+        });
+        if (!enrollment) {
+          throw new HttpStatusError(404, 'دانشجو در این ترم یافت نشد.');
+        }
+
+        await setUserPassword(body.user_id, body.new_password);
+        if (req.accepts('json')) {
+          res.json({
+            success: true,
+            message: `رمز عبور با موفقیت به «${body.new_password}» تغییر یافت.`,
+          });
+        } else {
+          flash('success', `رمز عبور با موفقیت به «${body.new_password}» تغییر یافت.`);
+          res.redirect(req.originalUrl);
+        }
         break;
       }
       default: {

@@ -1,15 +1,12 @@
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
+
 import { z } from 'zod';
 
 import * as sqldb from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
-import {
-  type IustUinValidation,
-  normalizeDigits,
-  validateIustUin,
-} from './iust-student-id.js';
+import { type IustUinValidation, normalizeDigits, validateIustUin } from './iust-student-id.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 const scryptAsync = promisify(crypto.scrypt);
@@ -72,7 +69,11 @@ export async function findUserByIdentifier(identifier: string): Promise<UserWith
  */
 export async function checkUserExists(identifier: string): Promise<boolean> {
   const clean = identifier.trim().toLowerCase();
-  const res = await sqldb.queryOptionalScalar(sql.check_user_exists, { identifier: clean }, IdSchema);
+  const res = await sqldb.queryOptionalScalar(
+    sql.check_user_exists,
+    { identifier: clean },
+    IdSchema,
+  );
   return res !== null;
 }
 
@@ -106,9 +107,7 @@ export async function registerLocalUser(
 ): Promise<{ user_id: string; uid: string }> {
   const email = params.email.trim().toLowerCase();
   const name = params.name.trim();
-  const uinCheck = params.uin
-    ? validateIustUin(params.uin, { isStaff: params.isStaff })
-    : null;
+  const uinCheck = params.uin ? validateIustUin(params.uin, { isStaff: params.isStaff }) : null;
   if (uinCheck && !uinCheck.ok) throw new Error('UIN_INVALID');
   const uin = uinCheck?.ok ? uinCheck.uin : null;
 
@@ -173,4 +172,18 @@ export async function verifyLocalCredentials(
     uid: user.uid,
     name: user.name,
   };
+}
+
+/**
+ * Sets or updates the local password for a user.
+ */
+export async function setUserPassword(userId: string, newPassword: string): Promise<void> {
+  if (!newPassword || newPassword.length < 6) {
+    throw new Error('PASSWORD_TOO_SHORT');
+  }
+  const passwordHash = await hashPassword(newPassword);
+  await sqldb.execute(sql.insert_password, {
+    user_id: userId,
+    password_hash: passwordHash,
+  });
 }

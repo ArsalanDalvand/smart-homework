@@ -37,7 +37,7 @@ import { EnrollmentStatusIcon } from '../../components/EnrollmentStatusIcon.js';
 import { FriendlyDate } from '../../components/FriendlyDate.js';
 import { StudentLabelBadge } from '../../components/StudentLabelBadge.js';
 import type { PageContext } from '../../lib/client/page-context.js';
-import type { StaffStudentLabel } from '../../lib/client/safe-db-types.js';
+import type { StaffStudentLabel, StaffUser } from '../../lib/client/safe-db-types.js';
 import {
   getCourseInstanceJobSequenceUrl,
   getCourseInstanceStudentLabelsUrl,
@@ -52,6 +52,7 @@ import { createCourseInstanceTrpcClient } from '../../trpc/courseInstance/client
 import { TRPCProvider } from '../../trpc/courseInstance/context.js';
 import { MAX_LABEL_UIDS } from '../instructorStudentsLabels/instructorStudentsLabels.types.js';
 
+import { ResetPasswordModal } from '../../components/ResetPasswordModal.js';
 import { InviteStudentsModal } from './components/InviteStudentsModal.js';
 import { SyncStudentsModal } from './components/SyncStudentsModal.js';
 import {
@@ -291,6 +292,7 @@ function StudentsCard({
 
   const [showInvite, setShowInvite] = useState(false);
   const [showSync, setShowSync] = useState(false);
+  const [studentForPasswordReset, setStudentForPasswordReset] = useState<StaffUser | null>(null);
 
   const syncStudents = async (
     toInvite: string[],
@@ -364,9 +366,7 @@ function StudentsCard({
       return await trpcClient.studentLabels.batchAdd.mutate({ enrollmentIds, labelId });
     },
     onSuccess: async (result, { labelName }) => {
-      const parts: string[] = [
-        `برچسب «${labelName}» به ${result.added} دانشجو اضافه شد.`,
-      ];
+      const parts: string[] = [`برچسب «${labelName}» به ${result.added} دانشجو اضافه شد.`];
       if (result.alreadyHaveLabel > 0) {
         parts.push(`${result.alreadyHaveLabel} نفر از قبل برچسب «${labelName}» را داشتند.`);
       }
@@ -392,9 +392,7 @@ function StudentsCard({
       return await trpcClient.studentLabels.batchRemove.mutate({ enrollmentIds, labelId });
     },
     onSuccess: async (result, { labelName }) => {
-      const parts: string[] = [
-        `برچسب «${labelName}» از ${result.removed} دانشجو حذف شد.`,
-      ];
+      const parts: string[] = [`برچسب «${labelName}» از ${result.removed} دانشجو حذف شد.`];
       if (result.didNotHaveLabel > 0) {
         parts.push(`${result.didNotHaveLabel} نفر این برچسب را نداشتند.`);
       }
@@ -520,8 +518,34 @@ function StudentsCard({
             return <FriendlyDate date={date} timezone={timezone} options={{ includeTz: false }} />;
           },
         }),
+        ...(authzData.has_course_instance_permission_edit
+          ? [
+              columnHelper.display({
+                id: 'actions',
+                header: 'عملیات',
+                cell: ({ row }) => {
+                  const studentUser = row.original.user;
+                  if (!studentUser) return null;
+                  return (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-warning py-0 px-2 d-inline-flex align-items-center gap-1"
+                      title="تغییر رمز عبور"
+                      onClick={() => setStudentForPasswordReset(studentUser)}
+                    >
+                      <i className="fas fa-key small" aria-hidden="true" />
+                      <span className="small">تغییر رمز</span>
+                    </button>
+                  );
+                },
+                size: 90,
+                minSize: 80,
+                maxSize: 110,
+              }),
+            ]
+          : []),
       ]),
-    [timezone, courseInstance.id, studentLabels],
+    [timezone, courseInstance.id, studentLabels, authzData.has_course_instance_permission_edit],
   );
 
   const allColumnIds = useMemo(
@@ -863,6 +887,15 @@ function StudentsCard({
           onSubmit={syncStudents}
         />
       </TRPCProvider>
+      {studentForPasswordReset && (
+        <ResetPasswordModal
+          key={studentForPasswordReset.id}
+          show={true}
+          user={studentForPasswordReset}
+          csrfToken={csrfToken}
+          onHide={() => setStudentForPasswordReset(null)}
+        />
+      )}
     </>
   );
 }

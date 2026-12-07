@@ -10,6 +10,7 @@ import { generateSignedToken, getCheckedSignedTokenData } from '@prairielearn/si
 import { IdSchema } from '@prairielearn/zod';
 
 import { StaffUserSchema } from '../../lib/client/safe-db-types.js';
+import { setUserPassword } from '../../lib/local-auth.js';
 import { config } from '../../lib/config.js';
 import {
   COURSE_STAFF_CSV_MAX_BYTES,
@@ -553,6 +554,34 @@ const exportCsv = t.procedure
     };
   });
 
+const resetStaffPassword = t.procedure
+  .use(requireCoursePermissionOwn)
+  .input(
+    z.object({
+      userId: IdSchema,
+      newPassword: z.string().min(6),
+    }),
+  )
+  .mutation(async ({ input, ctx }) => {
+    const coursePermission = await selectCoursePermissionForUser({
+      course_id: ctx.course.id,
+      user_id: input.userId,
+    });
+    if (
+      !coursePermission &&
+      !ctx.authz_data.is_administrator &&
+      !ctx.authz_data.is_institution_administrator
+    ) {
+      throw new TRPCError({
+        code: 'NOT_FOUND',
+        message: 'کاربر در کادر آموزشی این درس یافت نشد.',
+      });
+    }
+
+    await setUserPassword(input.userId, input.newPassword);
+    return { success: true };
+  });
+
 export const courseStaffRouter = t.router({
   list,
   updateCourseRole,
@@ -564,4 +593,5 @@ export const courseStaffRouter = t.router({
   preview,
   sync,
   export: exportCsv,
+  resetStaffPassword,
 });

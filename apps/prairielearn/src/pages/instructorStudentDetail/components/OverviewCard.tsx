@@ -88,70 +88,85 @@ export function OverviewCard({
               <EnrollmentStatusIcon type="badge" className="ms-2 fs-6" status={enrollment.status} />
             )}
           </h2>
-          {hasCourseInstancePermissionEdit && hasModernPublishing && (
+          {hasCourseInstancePermissionEdit && (
             <div className="d-flex gap-2 align-items-center">
-              {enrollment.status === 'joined' && (
-                <form method="POST">
-                  <input type="hidden" name="__csrf_token" value={csrfToken} />
-                  <input type="hidden" name="__action" value="block_student" />
-                  <button
-                    type="submit"
-                    className="btn btn-sm btn-outline-danger d-flex flex-row align-items-center gap-1"
-                  >
-                    <i className="fas fa-user-slash" aria-hidden="true" />
-                    <span>مسدود کردن دانشجو</span>
-                  </button>
-                </form>
-              )}
-              {(enrollment.status === 'invited' || enrollment.status === 'rejected') && (
+              {user && (
                 <button
                   type="button"
-                  className="btn btn-sm btn-outline-secondary d-flex flex-row align-items-center gap-1"
+                  className="btn btn-sm btn-outline-warning d-flex flex-row align-items-center gap-1"
                   data-bs-toggle="modal"
-                  data-bs-target="#cancelInvitationModal"
+                  data-bs-target="#resetPasswordModal"
                 >
-                  <i className="fas fa-times" aria-hidden="true" />
-                  <span>لغو دعوت‌نامه</span>
+                  <i className="fas fa-key" aria-hidden="true" />
+                  <span>تغییر رمز عبور</span>
                 </button>
               )}
-              {enrollment.status === 'left' && (
-                <form method="POST">
-                  <input type="hidden" name="__csrf_token" value={csrfToken} />
-                  <input type="hidden" name="__action" value="invite_student" />
-                  <button
-                    type="submit"
-                    className="btn btn-sm btn-outline-primary d-flex flex-row align-items-center gap-1"
-                  >
-                    <i className="fas fa-user-plus" aria-hidden="true" />
-                    <span>دعوت دانشجو</span>
-                  </button>
-                </form>
-              )}
-              {enrollment.status === 'rejected' && (
-                <form method="POST">
-                  <input type="hidden" name="__csrf_token" value={csrfToken} />
-                  <input type="hidden" name="__action" value="invite_student" />
-                  <button
-                    type="submit"
-                    className="btn btn-sm btn-outline-primary d-flex flex-row align-items-center gap-1"
-                  >
-                    <i className="fas fa-user-plus" aria-hidden="true" />
-                    <span>دعوت مجدد دانشجو</span>
-                  </button>
-                </form>
-              )}
-              {(enrollment.status === 'removed' || enrollment.status === 'blocked') && (
-                <form method="POST">
-                  <input type="hidden" name="__csrf_token" value={csrfToken} />
-                  <input type="hidden" name="__action" value="reenroll_student" />
-                  <button
-                    type="submit"
-                    className="btn btn-sm btn-outline-primary d-flex flex-row align-items-center gap-1"
-                  >
-                    <i className="fas fa-user-plus" aria-hidden="true" />
-                    <span>ثبت‌نام مجدد دانشجو</span>
-                  </button>
-                </form>
+              {hasModernPublishing && (
+                <>
+                  {enrollment.status === 'joined' && (
+                    <form method="POST">
+                      <input type="hidden" name="__csrf_token" value={csrfToken} />
+                      <input type="hidden" name="__action" value="block_student" />
+                      <button
+                        type="submit"
+                        className="btn btn-sm btn-outline-danger d-flex flex-row align-items-center gap-1"
+                      >
+                        <i className="fas fa-user-slash" aria-hidden="true" />
+                        <span>مسدود کردن دانشجو</span>
+                      </button>
+                    </form>
+                  )}
+                  {(enrollment.status === 'invited' || enrollment.status === 'rejected') && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-secondary d-flex flex-row align-items-center gap-1"
+                      data-bs-toggle="modal"
+                      data-bs-target="#cancelInvitationModal"
+                    >
+                      <i className="fas fa-times" aria-hidden="true" />
+                      <span>لغو دعوت‌نامه</span>
+                    </button>
+                  )}
+                  {enrollment.status === 'left' && (
+                    <form method="POST">
+                      <input type="hidden" name="__csrf_token" value={csrfToken} />
+                      <input type="hidden" name="__action" value="invite_student" />
+                      <button
+                        type="submit"
+                        className="btn btn-sm btn-outline-primary d-flex flex-row align-items-center gap-1"
+                      >
+                        <i className="fas fa-user-plus" aria-hidden="true" />
+                        <span>دعوت دانشجو</span>
+                      </button>
+                    </form>
+                  )}
+                  {enrollment.status === 'rejected' && (
+                    <form method="POST">
+                      <input type="hidden" name="__csrf_token" value={csrfToken} />
+                      <input type="hidden" name="__action" value="invite_student" />
+                      <button
+                        type="submit"
+                        className="btn btn-sm btn-outline-primary d-flex flex-row align-items-center gap-1"
+                      >
+                        <i className="fas fa-user-plus" aria-hidden="true" />
+                        <span>دعوت مجدد دانشجو</span>
+                      </button>
+                    </form>
+                  )}
+                  {(enrollment.status === 'removed' || enrollment.status === 'blocked') && (
+                    <form method="POST">
+                      <input type="hidden" name="__csrf_token" value={csrfToken} />
+                      <input type="hidden" name="__action" value="reenroll_student" />
+                      <button
+                        type="submit"
+                        className="btn btn-sm btn-outline-primary d-flex flex-row align-items-center gap-1"
+                      >
+                        <i className="fas fa-user-plus" aria-hidden="true" />
+                        <span>ثبت‌نام مجدد دانشجو</span>
+                      </button>
+                    </form>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -175,8 +190,8 @@ export function OverviewCard({
           <>
             <div className="d-flex">
               <div className="me-1">
-                <i className="bi bi-exclamation-triangle" aria-hidden="true" />{' '}
-                در صورتی که دانشجو دعوت‌نامه را نپذیرفته باشد، اطلاعات کاربری در دسترس نیست.
+                <i className="bi bi-exclamation-triangle" aria-hidden="true" /> در صورتی که دانشجو
+                دعوت‌نامه را نپذیرفته باشد، اطلاعات کاربری در دسترس نیست.
               </div>
             </div>
           </>
@@ -312,6 +327,84 @@ export function OverviewCard({
           </div>
         </div>
       </div>
+
+      {user && (
+        <div
+          className="modal fade"
+          id="resetPasswordModal"
+          tabIndex={-1}
+          role="dialog"
+          aria-labelledby="resetPasswordModalLabel"
+        >
+          <div className="modal-dialog" role="document">
+            <div className="modal-content">
+              <form method="POST">
+                <input type="hidden" name="__csrf_token" value={csrfToken} />
+                <input type="hidden" name="__action" value="reset_password" />
+                <div className="modal-header">
+                  <h2 className="modal-title h4" id="resetPasswordModalLabel">
+                    تغییر رمز عبور دانشجو
+                  </h2>
+                  <button
+                    type="button"
+                    className="btn-close"
+                    data-bs-dismiss="modal"
+                    aria-label="بستن"
+                  />
+                </div>
+                <div className="modal-body">
+                  <p>
+                    تغییر رمز عبور برای <strong>{user.name ?? user.uid}</strong> ({user.uid})
+                  </p>
+                  <div className="mb-3">
+                    <label className="form-label" htmlFor="new_password">
+                      رمز عبور جدید:
+                    </label>
+                    <input
+                      type="text"
+                      className="form-control font-monospace"
+                      id="new_password"
+                      name="new_password"
+                      minLength={6}
+                      placeholder="حداقل ۶ کاراکتر"
+                      required
+                    />
+                  </div>
+                  {user.uin && (
+                    <div className="mb-3">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-outline-secondary"
+                        onClick={() => {
+                          const input = document.getElementById(
+                            'new_password',
+                          ) as HTMLInputElement | null;
+                          if (input && user.uin) {
+                            input.value = user.uin;
+                          }
+                        }}
+                      >
+                        تنظیم به شماره دانشجویی ({user.uin})
+                      </button>
+                    </div>
+                  )}
+                  <div className="text-muted small">
+                    رمز عبور بلافاصله تغییر کرده و دانشجو می‌تواند با این رمز وارد سامانه شود.
+                  </div>
+                </div>
+                <div className="modal-footer">
+                  <button type="button" className="btn btn-secondary" data-bs-dismiss="modal">
+                    انصراف
+                  </button>
+                  <button type="submit" className="btn btn-primary">
+                    ثبت رمز جدید
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
