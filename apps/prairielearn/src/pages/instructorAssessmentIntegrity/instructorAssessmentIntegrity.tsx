@@ -4,25 +4,32 @@ import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
 import { flash } from '@prairielearn/flash';
+import { formatDate } from '@prairielearn/formatter';
 import { html } from '@prairielearn/html';
 import { Hydrate } from '@prairielearn/react/server';
 import { IdSchema } from '@prairielearn/zod';
 
 import { PageLayout } from '../../components/PageLayout.js';
 import {
+  addQuestionReference,
   awardCleanCodeKudos,
   buildIntegrityCsv,
   decodeWatermarkUsers,
+  deleteQuestionReference,
   generateOralDefenseForSubmission,
+  getIntegrityRunStatus,
   loadAssessmentIntegrityDashboard,
   loadClusterTimelineData,
   loadPairDiffData,
   loadSubmissionReferenceDiff,
   loadWorkspaceReplayData,
   removeWhitelistedIntegrityPair,
-  runAssessmentIntegrityAnalysis,
+  saveAssessmentIntegritySettings,
   setAssessmentBaselineFlag,
+  setStudentExperienceFlag,
+  startAssessmentIntegrityAnalysis,
   updateSimilarityPairReview,
+  updateStudentSignalReview,
   whitelistIntegrityPair,
 } from '../../lib/assessment-integrity.js';
 import { extractPageContext } from '../../lib/client/page-context.js';
@@ -36,6 +43,34 @@ const ReviewPairBodySchema = z.object({
   pair_id: IdSchema,
   review_status: z.enum(['unreviewed', 'suspicious', 'confirmed', 'cleared']),
   reviewer_notes: z.string().max(2000).optional(),
+});
+
+const ReviewSignalBodySchema = z.object({
+  __action: z.literal('review_signal'),
+  signal_id: IdSchema,
+  review_status: z.enum(['unreviewed', 'oral_invited', 'suspicious', 'confirmed', 'cleared']),
+  reviewer_notes: z.string().max(2000).optional(),
+});
+
+const SaveSettingsBodySchema = z.object({
+  __action: z.literal('save_assessment_integrity_settings'),
+  is_baseline: z.boolean(),
+  scoring_preset: z.enum([
+    'standard_homework',
+    'local_ide_allowed',
+    'week1_short_code',
+    'ai_assisted_allowed',
+  ]),
+  allowed_constructs: z.array(z.string().max(64)).max(30).default([]),
+  disallowed_constructs: z.array(z.string().max(64)).max(30).default([]),
+});
+
+const SaveQuestionRefBodySchema = z.object({
+  __action: z.literal('save_question_reference'),
+  question_id: IdSchema,
+  kind: z.enum(['solution', 'ai_canary']),
+  label: z.string().trim().min(1).max(120),
+  code_text: z.string().trim().min(1).max(65_536),
 });
 
 router.get(
@@ -74,6 +109,10 @@ router.get(
               csrfToken={csrfToken}
               canEdit={pageContext.authz_data.has_course_instance_permission_edit}
               isBaseline={dashboard.isBaseline}
+              scoringPreset={dashboard.scoringPreset}
+              allowedConstructs={dashboard.allowedConstructs}
+              disallowedConstructs={dashboard.disallowedConstructs}
+              baselineStatus={dashboard.baselineStatus}
               latestRun={
                 dashboard.latestRun
                   ? {
@@ -81,12 +120,19 @@ router.get(
                       threshold_pct: dashboard.latestRun.threshold_pct,
                       summary_json: dashboard.latestRun.summary_json,
                       created_at: dashboard.latestRun.created_at.toISOString(),
+                      completed_at: dashboard.latestRun.completed_at
+                        ? dashboard.latestRun.completed_at.toISOString()
+                        : null,
                     }
                   : null
               }
+              activeRun={dashboard.activeRun}
               studentSignals={dashboard.studentSignals}
               similarityPairs={dashboard.similarityPairs}
               patientZeroByCluster={dashboard.patientZeroByCluster}
+              canaryFreeAiClusters={dashboard.canaryFreeAiClusters}
+              questionOptions={dashboard.questionOptions}
+              questionReferences={dashboard.questionReferences}
               errorHeatmap={dashboard.errorHeatmap}
               testCaseBreakdown={dashboard.testCaseBreakdown}
               strugglingStudents={dashboard.strugglingStudents}
@@ -98,6 +144,22 @@ router.get(
         ),
       }),
     );
+  }),
+);
+
+router.get(
+  '/run/:run_id(\\d+)/status.json',
+  asyncHandler(async (req, res) => {
+    const pageContext = extractPageContext(res.locals, {
+      pageType: 'assessment',
+      accessType: 'instructor',
+    });
+    if (!pageContext.authz_data.has_course_instance_permission_view) {
+      throw new HttpStatusError(403, 'Access denied');
+    }
+    const status = await getIntegrityRunStatus(req.params.run_id, pageContext.assessment.id);
+    if (!status) throw new HttpStatusError(404, 'Run not found');
+    res.json(status);
   }),
 );
 
@@ -152,6 +214,7 @@ router.get(
     const data = await generateOralDefenseForSubmission(
       req.params.submission_id,
       pageContext.assessment.id,
+      pageContext.course.path,
     );
     if (!data) throw new HttpStatusError(404, 'Submission not found');
     res.json(data);
@@ -171,6 +234,8 @@ router.get(
     const data = await loadPairDiffData(req.params.pair_id, pageContext.assessment.id);
     if (!data) throw new HttpStatusError(404, 'Pair not found');
 
+    const tz =
+      pageContext.course_instance.display_timezone || pageContext.course.display_timezone || 'UTC';
     const renderLines = (code: string, matched: number[]) => {
       const mSet = new Set(matched);
       return code.split(/\r\n|\r|\n/).map((ln, i) => {
@@ -197,6 +262,14 @@ router.get(
               border: 1px solid #dee2e6;
               padding: 12px;
               border-radius: 8px;
+              margin-bottom: 16px;
+            }
+            .disclaimer {
+              background: #fff8e1;
+              border: 1px solid #ffe082;
+              padding: 8px 12px;
+              border-radius: 6px;
+              font-size: 12px;
               margin-bottom: 16px;
             }
             .grid {
@@ -226,10 +299,15 @@ router.get(
             <button onclick="window.print()">چاپ / ذخیره PDF</button>
           </div>
           <h2>گزارش مستند تشابه‌سنجی AST — ${data.qid}</h2>
+          <div class="disclaimer">
+            توجه آموزشی: شاخص‌های خودکار تشابه و سبک کدنویسی به تنهایی سند قطعی تقلب نیستند و باید در
+            کنار تاریخچه نگارش و گفت‌وگوی شفاهی بررسی شوند.
+          </div>
           <div class="meta">
             <div>
               <strong>تشابه AST:</strong> ${data.ast_similarity}% |
               <strong>Containment:</strong> ${data.containment}% |
+              <strong>اثرانگشت مشترک:</strong> ${data.shared_fp_count} |
               <strong>وضعیت بررسی:</strong> ${data.review_status}
             </div>
             <div><strong>یادداشت کادر آموزشی:</strong> ${data.reviewer_notes || '—'}</div>
@@ -238,14 +316,14 @@ router.get(
             <div>
               <h4>${data.name_a ?? data.uid_a} (${data.uid_a})</h4>
               <div style="font-size:12px;color:#6c757d;margin-bottom:6px;">
-                ${data.file_name_a} — ${data.submitted_at_a}
+                ${data.file_name_a} — ${formatDate(new Date(data.submitted_at_a), tz)}
               </div>
               <pre>${renderLines(data.code_a, data.matched_lines.a)}</pre>
             </div>
             <div>
               <h4>${data.name_b ?? data.uid_b} (${data.uid_b})</h4>
               <div style="font-size:12px;color:#6c757d;margin-bottom:6px;">
-                ${data.file_name_b} — ${data.submitted_at_b}
+                ${data.file_name_b} — ${formatDate(new Date(data.submitted_at_b), tz)}
               </div>
               <pre>${renderLines(data.code_b, data.matched_lines.b)}</pre>
             </div>
@@ -315,6 +393,9 @@ router.get(
     );
     if (!data) throw new HttpStatusError(404, 'Cluster not found');
 
+    const tz =
+      pageContext.course_instance.display_timezone || pageContext.course.display_timezone || 'UTC';
+
     const htmlReport = html`<!doctype html>
       <html lang="fa" dir="rtl">
         <head>
@@ -325,6 +406,14 @@ router.get(
               font-family: Tahoma, sans-serif;
               margin: 24px;
               color: #212529;
+            }
+            .disclaimer {
+              background: #fff8e1;
+              border: 1px solid #ffe082;
+              padding: 8px 12px;
+              border-radius: 6px;
+              font-size: 12px;
+              margin-bottom: 16px;
             }
             table {
               width: 100%;
@@ -353,6 +442,10 @@ router.get(
             <button onclick="window.print()">چاپ / ذخیره PDF</button>
           </div>
           <h2>پرونده مستند خوشه ${data.cluster_id} — سوال ${data.qid}</h2>
+          <div class="disclaimer">
+            توجه آموزشی: شاخص‌های خودکار تشابه و تله‌متری برای اولویت‌بندی بررسی هستند و پیش از تصمیم
+            نهایی باید با دفاع شفاهی و تاریخچه نگارش ارزیابی شوند.
+          </div>
           <h3>اعضای خوشه به ترتیب زمان ارسال</h3>
           <table>
             <thead>
@@ -370,7 +463,7 @@ router.get(
                   <tr>
                     <td>${m.name ?? m.uid}</td>
                     <td>${m.uid}</td>
-                    <td>${m.submitted_at}</td>
+                    <td>${formatDate(new Date(m.submitted_at), tz)}</td>
                     <td>${m.snapshots.length}</td>
                     <td>
                       ${
@@ -463,7 +556,7 @@ router.post(
         ? Math.min(100, Math.max(25, rawMaxDf)) / 100
         : 0.45;
 
-      const { carriedOverReviews, staleReviews } = await runAssessmentIntegrityAnalysis({
+      const { runId, alreadyRunning } = await startAssessmentIntegrityAnalysis({
         assessmentId: pageContext.assessment.id,
         authnUserId: pageContext.authz_data.authn_user.id,
         coursePath: pageContext.course.path,
@@ -471,13 +564,16 @@ router.post(
         maxDfRatio,
       });
 
-      const carryMsg =
-        carriedOverReviews > 0
-          ? ` (وضعیت بررسی ${carriedOverReviews} جفت از تحلیل قبلی حفظ شد${staleReviews > 0 ? `؛ ${staleReviews} مورد با ارسال جدیدتر` : ''}.)`
-          : '';
+      if (req.headers.accept?.includes('application/json')) {
+        res.json({ ok: true, run_id: runId, already_running: alreadyRunning });
+        return;
+      }
+
       flash(
-        'success',
-        `تحلیل یکپارچگی، تشابه‌سنجی AST و شاخص‌های ریسک با موفقیت انجام شد.${carryMsg}`,
+        'notice',
+        alreadyRunning
+          ? 'یک تحلیل از قبل در حال اجرا است؛ لطفاً چند ثانیه صبر کنید.'
+          : 'تحلیل یکپارچگی در پس‌زمینه آغاز شد؛ صفحه به‌صورت خودکار به‌روزرسانی می‌شود.',
       );
       res.redirect(req.originalUrl);
       return;
@@ -501,6 +597,102 @@ router.post(
       });
 
       res.json({ ok: true });
+      return;
+    }
+
+    if (req.body.__action === 'review_signal') {
+      if (!pageContext.authz_data.has_course_instance_permission_edit) {
+        throw new HttpStatusError(403, 'Access denied (must be a student data editor)');
+      }
+      const parsed = ReviewSignalBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new HttpStatusError(400, 'Invalid signal review payload');
+      }
+
+      await updateStudentSignalReview({
+        signalId: parsed.data.signal_id,
+        assessmentId: pageContext.assessment.id,
+        reviewStatus: parsed.data.review_status,
+        reviewerNotes: parsed.data.reviewer_notes?.trim() || null,
+        reviewerUserId: pageContext.authz_data.authn_user.id,
+      });
+
+      res.json({ ok: true });
+      return;
+    }
+
+    if (req.body.__action === 'save_assessment_integrity_settings') {
+      if (!pageContext.authz_data.has_course_instance_permission_edit) {
+        throw new HttpStatusError(403, 'Access denied');
+      }
+      const parsed = SaveSettingsBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new HttpStatusError(400, 'Invalid integrity settings payload');
+      }
+      await saveAssessmentIntegritySettings({
+        assessmentId: pageContext.assessment.id,
+        isBaseline: parsed.data.is_baseline,
+        scoringPreset: parsed.data.scoring_preset,
+        allowedConstructs: parsed.data.allowed_constructs,
+        disallowedConstructs: parsed.data.disallowed_constructs,
+        updatedByUserId: pageContext.authz_data.authn_user.id,
+      });
+      res.json({ ok: true });
+      return;
+    }
+
+    if (req.body.__action === 'save_question_reference') {
+      if (!pageContext.authz_data.has_course_instance_permission_edit) {
+        throw new HttpStatusError(403, 'Access denied');
+      }
+      const parsed = SaveQuestionRefBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new HttpStatusError(400, 'Invalid question reference payload');
+      }
+      const id = await addQuestionReference({
+        courseId: pageContext.course.id,
+        questionId: parsed.data.question_id,
+        kind: parsed.data.kind,
+        label: parsed.data.label,
+        codeText: parsed.data.code_text,
+        createdByUserId: pageContext.authz_data.authn_user.id,
+      });
+      res.json({ ok: true, id });
+      return;
+    }
+
+    if (req.body.__action === 'delete_question_reference') {
+      if (!pageContext.authz_data.has_course_instance_permission_edit) {
+        throw new HttpStatusError(403, 'Access denied');
+      }
+      const referenceId = IdSchema.parse(req.body.reference_id);
+      await deleteQuestionReference({
+        referenceId,
+        courseId: pageContext.course.id,
+      });
+      res.json({ ok: true });
+      return;
+    }
+
+    if (req.body.__action === 'toggle_student_experience') {
+      if (!pageContext.authz_data.has_course_instance_permission_edit) {
+        throw new HttpStatusError(403, 'Access denied');
+      }
+      const userId = IdSchema.parse(req.body.user_id);
+      const priorExp =
+        req.body.prior_python_experience === true || req.body.prior_python_experience === 'true';
+      const note =
+        typeof req.body.note === 'string' && req.body.note.trim()
+          ? req.body.note.trim().slice(0, 300)
+          : null;
+      await setStudentExperienceFlag({
+        courseInstanceId: pageContext.course_instance.id,
+        userId,
+        priorPythonExperience: priorExp,
+        note,
+        updatedByUserId: pageContext.authz_data.authn_user.id,
+      });
+      res.json({ ok: true, prior_python_experience: priorExp });
       return;
     }
 

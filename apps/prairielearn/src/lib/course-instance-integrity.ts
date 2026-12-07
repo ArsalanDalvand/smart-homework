@@ -17,6 +17,8 @@ const AssessmentOverviewDbSchema = z.object({
   high_risk_count: z.number().int(),
   medium_risk_count: z.number().int(),
   flagged_pairs: z.number().int(),
+  scoring_version: z.number().int().default(1),
+  scoring_preset: z.string().default('standard_homework'),
 });
 
 export interface AssessmentOverviewRow {
@@ -29,6 +31,8 @@ export interface AssessmentOverviewRow {
   high_risk_count: number;
   medium_risk_count: number;
   flagged_pairs: number;
+  scoring_version: number;
+  scoring_preset: string;
 }
 
 export const ChronicallyStrugglingRowSchema = z.object({
@@ -64,6 +68,14 @@ export const CleanCodeLeaderRowSchema = z.object({
 });
 export type CleanCodeLeaderRow = z.infer<typeof CleanCodeLeaderRowSchema>;
 
+export const SignalPrecisionRowSchema = z.object({
+  signal_code: z.string(),
+  confirmed_count: z.number().int(),
+  cleared_count: z.number().int(),
+  total_reviewed: z.number().int(),
+});
+export type SignalPrecisionRow = z.infer<typeof SignalPrecisionRowSchema>;
+
 export const SnapshotStorageStatsSchema = z.object({
   total_snapshots: z.number().int(),
   total_bytes: z.coerce.number(),
@@ -80,6 +92,7 @@ export async function loadCourseInstanceIntegrityOverview(
   chronicallyStruggling: ChronicallyStrugglingRow[];
   questionHealth: QuestionHealthRow[];
   cleanCodeLeaders: CleanCodeLeaderRow[];
+  signalPrecision: SignalPrecisionRow[];
   storageStats: SnapshotStorageStats;
 }> {
   const [
@@ -88,6 +101,7 @@ export async function loadCourseInstanceIntegrityOverview(
     chronicallyStruggling,
     questionHealth,
     cleanCodeLeaders,
+    signalPrecision,
     storageStats,
   ] = await Promise.all([
     sqldb.queryRows(
@@ -115,6 +129,11 @@ export async function loadCourseInstanceIntegrityOverview(
       { course_instance_id: courseInstanceId },
       CleanCodeLeaderRowSchema,
     ),
+    sqldb.queryRows(
+      sql.select_signal_precision_stats,
+      { course_instance_id: courseInstanceId },
+      SignalPrecisionRowSchema,
+    ),
     sqldb.queryRow(
       sql.select_snapshot_storage_stats,
       { course_instance_id: courseInstanceId, retention_days: retentionDays },
@@ -133,6 +152,7 @@ export async function loadCourseInstanceIntegrityOverview(
     chronicallyStruggling,
     questionHealth,
     cleanCodeLeaders,
+    signalPrecision,
     storageStats,
   };
 }

@@ -4,9 +4,13 @@ import { Alert, Badge, Button, Form, Modal, Tab, Tabs } from 'react-bootstrap';
 import { run } from '@prairielearn/run';
 
 import type {
+  AssessmentQuestionOption,
   ErrorHeatmapRow,
+  MassConvergenceAlert,
   PatientZeroInfo,
+  QuestionReferenceRow,
   RepeatPairRow,
+  SignalReviewStatus,
   SimilarityPairRow,
   StrategyCluster,
   StrugglingStudentRow,
@@ -16,8 +20,41 @@ import type {
   WhitelistedPairRow,
 } from '../../lib/assessment-integrity.js';
 import { computeLineDiff } from '../../lib/integrity/line-diff.js';
+import type {
+  AuthenticityAxis,
+  NextBestAction,
+  ScoreFactor,
+  ScoringPreset,
+} from '../../lib/integrity/scoring.js';
 
 const LARGE_JUMP_CHARS = 80;
+
+const SYLLABUS_CONSTRUCT_OPTIONS: { code: string; label: string }[] = [
+  { code: 'type_hints', label: 'Type Hints' },
+  { code: 'docstring', label: 'داک‌استرینگ رسمی' },
+  { code: 'main_guard', label: "if __name__ == '__main__'" },
+  { code: 'comprehension', label: 'Comprehension' },
+  { code: 'lambda', label: 'lambda' },
+  { code: 'try_except', label: 'try / except' },
+  { code: 'sys_stdin', label: 'sys.stdin' },
+  { code: 'advanced_stdlib', label: 'کتابخانه‌های پیشرفته (itertools/re/...)' },
+  { code: 'walrus', label: 'عملگر := (Walrus)' },
+  { code: 'fstring_format', label: 'قالب‌بندی پیشرفته f-string' },
+];
+
+const SIGNAL_REVIEW_LABELS: Record<SignalReviewStatus, { label: string; bg: string }> = {
+  unreviewed: { label: 'بررسی‌نشده', bg: 'secondary' },
+  oral_invited: { label: 'دعوت به دفاع', bg: 'info' },
+  suspicious: { label: 'مشکوک', bg: 'warning' },
+  confirmed: { label: 'تخلف تأییدشده', bg: 'danger' },
+  cleared: { label: 'تبرئه‌شده', bg: 'success' },
+};
+
+const DATA_COVERAGE_LABELS: Record<StudentSignalRow['data_coverage'], string> = {
+  full: 'پوشش داده کامل',
+  partial: 'پوشش داده جزئی',
+  code_only: 'فقط کد (بدون تله‌متری)',
+};
 
 interface ReferenceDiffResponse {
   submission_id: string;
@@ -28,11 +65,22 @@ interface ReferenceDiffResponse {
   user_name: string | null;
   file_name: string;
   student_code: string;
+  student_files?: { name: string; code: string }[];
   references: {
     label: string;
     kind: 'solution' | 'ai_canary';
     file_name: string;
     code: string;
+    ast_similarity: number;
+    containment: number;
+    shared_fp_count: number;
+    identifier_jaccard: number;
+    shared_identifiers: string[];
+    matched_lines: {
+      student: number[];
+      reference: number[];
+      by_file?: Record<string, number[]>;
+    };
   }[];
 }
 
@@ -61,12 +109,17 @@ interface ClusterTimelineResponse {
     submitted_at: string;
     workspace_id: string | null;
     snapshots: {
+      id: string;
+      workspace_version: number;
+      file_name: string;
       char_count: number;
       char_delta: number;
       trigger_source: string;
       created_at: string;
     }[];
     paste_events: {
+      id: string;
+      source_area: string;
       pasted_chars: number;
       created_at: string;
     }[];
@@ -96,6 +149,14 @@ interface LatestRunInfo {
   threshold_pct: number;
   summary_json: Record<string, unknown>;
   created_at: string;
+  completed_at?: string | null;
+}
+
+interface ActiveRunInfo {
+  id: string;
+  status: 'running' | 'failed';
+  summary_json: Record<string, unknown>;
+  created_at: string;
 }
 
 interface PairDiffResponse {
@@ -104,7 +165,13 @@ interface PairDiffResponse {
   user_id_b: string;
   ast_similarity: number;
   containment: number;
-  matched_lines: { a: number[]; b: number[] };
+  shared_fp_count?: number;
+  is_suppressed?: boolean;
+  matched_lines: {
+    a: number[];
+    b: number[];
+    by_file?: { a: Record<string, number[]>; b: Record<string, number[]> };
+  };
   review_status: 'unreviewed' | 'suspicious' | 'confirmed' | 'cleared';
   review_stale: boolean;
   reviewer_notes: string | null;
@@ -120,6 +187,8 @@ interface PairDiffResponse {
   code_a: string;
   file_name_b: string;
   code_b: string;
+  files_a?: { name: string; code: string }[];
+  files_b?: { name: string; code: string }[];
 }
 
 interface ReplayResponse {
@@ -573,71 +642,134 @@ function canonicalPairKey(a: string, b: string): string {
   return numA <= numB ? `${a}:${b}` : `${b}:${a}`;
 }
 
-function computeAuthenticityAxes(sig: StudentSignalRow): { label: string; score: number }[] {
-  const backspaces = Number(sig.process_metrics_json.total_backspaces ?? 0);
-  const linearPenalty =
-    sig.total_typed_chars >= 150 && backspaces / Math.max(1, sig.total_typed_chars) < 0.02 ? 35 : 0;
-  const incremental = Math.max(
-    0,
-    Math.min(100, (sig.snapshot_count >= 3 ? 95 : sig.snapshot_count * 30 + 15) - linearPenalty),
-  );
-  const debugCycle = Math.max(
-    0,
-    Math.min(
-      100,
-      (sig.terminal_runs >= 2 ? 95 : sig.terminal_runs === 1 ? 65 : 35) -
-        sig.terminal_suspicious_cmds * 35,
-    ),
-  );
-  const telemetryAlign = Math.max(
+function getSignalAxes(sig: StudentSignalRow): AuthenticityAxis[] {
+  const raw = sig.process_metrics_json.axes;
+  if (Array.isArray(raw) && raw.length > 0) {
+    return raw as AuthenticityAxis[];
+  }
+  // Backwards-compatible fallback for older v1 runs
+  const incScore =
+    sig.workspace_id == null
+      ? null
+      : Math.max(0, Math.min(100, sig.snapshot_count >= 3 ? 95 : sig.snapshot_count * 30 + 15));
+  const dbgScore =
+    sig.workspace_id == null
+      ? null
+      : Math.max(
+          0,
+          Math.min(
+            100,
+            (sig.terminal_runs >= 2 ? 95 : sig.terminal_runs === 1 ? 65 : 40) -
+              sig.terminal_suspicious_cmds * 35,
+          ),
+        );
+  const telScore =
+    sig.workspace_id == null
+      ? null
+      : Math.max(
+          0,
+          Math.min(
+            100,
+            100 -
+              Math.min(55, Math.round(sig.total_pasted_chars / 5)) -
+              Math.min(45, Math.round(sig.unexplained_chars / 6)),
+          ),
+        );
+  const indScore = Math.max(
     0,
     Math.min(
       100,
       100 -
-        Math.min(60, Math.round(sig.total_pasted_chars / 5)) -
-        Math.min(50, Math.round(sig.unexplained_chars / 6)),
-    ),
-  );
-  const independence = Math.max(
-    0,
-    Math.min(
-      100,
-      100 -
-        Math.round(Math.max(sig.max_similarity, sig.ai_canary_similarity) * 0.7) -
-        sig.ai_signals_json.length * 10 -
+        Math.round(
+          Math.max(sig.max_similarity, sig.ai_canary_similarity, sig.cross_term_similarity) * 0.65,
+        ) -
+        Math.min(25, sig.ai_signals_json.length * 8) -
         (sig.foreign_watermark_uids.length > 0 ? 50 : 0),
     ),
   );
+  const statusOf = (v: number | null): AuthenticityAxis['status'] =>
+    v == null ? 'na' : v >= 70 ? 'good' : v >= 40 ? 'warn' : 'bad';
   return [
-    { label: 'تدریجی بودن نگارش', score: incremental },
-    { label: 'آزمایش و دیباگ', score: debugCycle },
-    { label: 'تطابق تله‌متری', score: telemetryAlign },
-    { label: 'استقلال از کلاس و AI', score: independence },
+    {
+      key: 'incremental',
+      label: 'تدریجی بودن نگارش',
+      score: incScore,
+      status: statusOf(incScore),
+      details: [],
+    },
+    {
+      key: 'debug_cycle',
+      label: 'آزمایش و دیباگ',
+      score: dbgScore,
+      status: statusOf(dbgScore),
+      details: [],
+    },
+    {
+      key: 'telemetry_align',
+      label: 'تطابق تله‌متری',
+      score: telScore,
+      status: statusOf(telScore),
+      details: [],
+    },
+    {
+      key: 'independence',
+      label: 'استقلال از کلاس و AI',
+      score: indScore,
+      status: statusOf(indScore),
+      details: [],
+    },
   ];
+}
+
+function getSignalFactors(sig: StudentSignalRow): ScoreFactor[] {
+  const raw = sig.process_metrics_json.factors;
+  return Array.isArray(raw) ? (raw as ScoreFactor[]) : [];
+}
+
+function getSignalNextAction(sig: StudentSignalRow): NextBestAction | null {
+  const raw = sig.process_metrics_json.next_action;
+  if (raw && typeof raw === 'object' && 'code' in raw && 'label' in raw) {
+    return raw as NextBestAction;
+  }
+  return null;
 }
 
 function CollusionNetworkGraph({
   pairs,
+  studentSignals,
   patientZeroByCluster,
+  canaryFreeAiClusters,
   baseUrl,
   formatName,
   onSelectPair,
   onOpenTimeline,
 }: {
   pairs: SimilarityPairRow[];
+  studentSignals: StudentSignalRow[];
   patientZeroByCluster: Record<string, PatientZeroInfo>;
+  canaryFreeAiClusters: Record<string, boolean>;
   baseUrl: string;
   formatName: (userId: string, name: string | null, uid: string) => string;
   onSelectPair: (pairId: string) => void;
   onOpenTimeline: (questionId: string, clusterId: number) => void;
 }) {
-  const clusters = run(() => {
+  const [showAllClusters, setShowAllClusters] = useState(false);
+  const [hideClearedEdges, setHideClearedEdges] = useState(true);
+
+  const signalByKey = run(() => {
+    const map = new Map<string, StudentSignalRow>();
+    for (const s of studentSignals) map.set(`${s.question_id}:${s.user_id}`, s);
+    return map;
+  });
+
+  const allClusters = run(() => {
     const map = new Map<
       string,
       { questionId: string; qid: string; clusterId: number; pairs: SimilarityPairRow[] }
     >();
     for (const p of pairs) {
-      if (p.cluster_id == null) continue;
+      if (p.cluster_id == null || p.is_suppressed) continue;
+      if (hideClearedEdges && p.review_status === 'cleared') continue;
       const key = `${p.question_id}:${p.cluster_id}`;
       const existing = map.get(key);
       if (existing) {
@@ -651,68 +783,121 @@ function CollusionNetworkGraph({
         });
       }
     }
-    return [...map.values()].slice(0, 6);
+    return [...map.values()].sort((a, b) => {
+      const aConfirmed = a.pairs.filter(
+        (p) => p.review_status === 'confirmed' || p.review_status === 'suspicious',
+      ).length;
+      const bConfirmed = b.pairs.filter(
+        (p) => p.review_status === 'confirmed' || p.review_status === 'suspicious',
+      ).length;
+      if (bConfirmed !== aConfirmed) return bConfirmed - aConfirmed;
+      const aMax = Math.max(...a.pairs.map((p) => Math.max(p.ast_similarity, p.containment)));
+      const bMax = Math.max(...b.pairs.map((p) => Math.max(p.ast_similarity, p.containment)));
+      if (bMax !== aMax) return bMax - aMax;
+      return b.pairs.length - a.pairs.length;
+    });
   });
 
-  if (clusters.length === 0) return null;
+  if (allClusters.length === 0) return null;
+
+  const visibleClusters = showAllClusters ? allClusters : allClusters.slice(0, 6);
 
   return (
     <div className="card mb-3">
-      <div className="card-header d-flex justify-content-between align-items-center">
+      <div className="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
         <span className="fw-semibold">
           <i className="bi bi-share me-1" aria-hidden="true" />
-          گراف تعاملی شبکه خوشه‌های تشابه (کلیک روی یال برای مقایسه کد)
+          گراف جهت‌دار شبکه خوشه‌های تشابه (نمایش {visibleClusters.length} از {allClusters.length}{' '}
+          خوشه)
         </span>
-        <span className="small text-muted">
-          <span className="text-primary">◉</span> منبع احتمالی &nbsp;|&nbsp;
-          <span className="text-danger">━</span> تشابه ≥ ۹۰٪ &nbsp;|&nbsp;
-          <span className="text-warning">━</span> ۷۵–۸۹٪
-        </span>
+        <div className="d-flex flex-wrap align-items-center gap-2 small">
+          <span className="text-muted">
+            <span className="text-primary">◉</span> منبع احتمالی |{' '}
+            <span style={{ color: '#6f42c1' }}>➔</span> واترمارک |{' '}
+            <span className="text-danger">➔</span> ≥ ۹۰٪ | <span className="text-warning">➔</span>{' '}
+            ۷۵–۸۹٪
+          </span>
+          <Form.Check
+            type="switch"
+            id="graph-hide-cleared"
+            label="مخفی‌کردن تبرئه‌شده‌ها"
+            className="mb-0"
+            checked={hideClearedEdges}
+            onChange={(e) => setHideClearedEdges(e.target.checked)}
+          />
+          {allClusters.length > 6 && (
+            <Button
+              size="sm"
+              variant="outline-primary"
+              className="py-0 px-2"
+              onClick={() => setShowAllClusters((v) => !v)}
+            >
+              {showAllClusters ? 'نمایش ۶ خوشه اول' : `نمایش همه (${allClusters.length})`}
+            </Button>
+          )}
+        </div>
       </div>
       <div className="card-body">
         <div className="row g-3">
-          {clusters.map((cl) => {
+          {visibleClusters.map((cl) => {
             const cKey = `${cl.questionId}:${cl.clusterId}`;
             const pz = Object.hasOwn(patientZeroByCluster, cKey)
               ? patientZeroByCluster[cKey]
               : undefined;
-            const nodeMap = new Map<string, { userId: string; label: string }>();
+            const isLikelySharedAi = Boolean(
+              Object.hasOwn(canaryFreeAiClusters, cKey) && canaryFreeAiClusters[cKey],
+            );
+            const nodeMap = new Map<string, { userId: string; uid: string; label: string }>();
             for (const p of cl.pairs) {
               if (!nodeMap.has(p.user_id_a)) {
                 nodeMap.set(p.user_id_a, {
                   userId: p.user_id_a,
+                  uid: p.uid_a,
                   label: formatName(p.user_id_a, p.name_a, p.uid_a),
                 });
               }
               if (!nodeMap.has(p.user_id_b)) {
                 nodeMap.set(p.user_id_b, {
                   userId: p.user_id_b,
+                  uid: p.uid_b,
                   label: formatName(p.user_id_b, p.name_b, p.uid_b),
                 });
               }
             }
             const nodes = [...nodeMap.values()];
-            const cx = 170;
-            const cy = 100;
-            const radius = nodes.length <= 2 ? 75 : Math.min(76, 48 + nodes.length * 5);
-            const posByUser = new Map<string, { x: number; y: number }>();
+            const vbW = nodes.length > 7 ? 420 : 340;
+            const vbH = nodes.length > 7 ? 240 : 200;
+            const cx = vbW / 2;
+            const cy = vbH / 2;
+            const radius = nodes.length <= 2 ? 75 : Math.min(vbH / 2 - 34, 52 + nodes.length * 6);
+            const posByUser = new Map<string, { x: number; y: number; angle: number }>();
             nodes.forEach((n, i) => {
               const angle = (2 * Math.PI * i) / nodes.length - Math.PI / 2;
               posByUser.set(n.userId, {
                 x: cx + radius * Math.cos(angle),
                 y: cy + radius * Math.sin(angle),
+                angle,
               });
             });
+            const markerId = `arrow-${cl.questionId}-${cl.clusterId}`;
+            const wmMarkerId = `arrow-wm-${cl.questionId}-${cl.clusterId}`;
 
             return (
               <div key={cKey} className="col-md-6 col-xl-4">
                 <div className="border rounded p-2 h-100 bg-body-tertiary">
                   <div className="d-flex justify-content-between align-items-center mb-1 gap-1 flex-wrap">
-                    <span className="small fw-semibold">
-                      <Badge bg="dark" className="me-1">
-                        خوشه {cl.clusterId}
-                      </Badge>
+                    <span className="small fw-semibold d-flex align-items-center flex-wrap gap-1">
+                      <Badge bg="dark">خوشه {cl.clusterId}</Badge>
                       <code>{cl.qid}</code> ({nodes.length} نفر)
+                      {isLikelySharedAi && (
+                        <Badge
+                          bg="info"
+                          text="dark"
+                          title="زمان ارسال پراکنده، بدون باگ مشترک، PEP8 بسیار بالا و سیگنال AI — احتمال منبع مشترک LLM"
+                        >
+                          احتمال منبع مشترک AI
+                        </Badge>
+                      )}
                     </span>
                     <div className="d-flex gap-1">
                       <Button
@@ -737,23 +922,86 @@ function CollusionNetworkGraph({
                     </div>
                   </div>
                   <svg
-                    viewBox="0 0 340 200"
+                    viewBox={`0 0 ${vbW} ${vbH}`}
                     className="w-100"
-                    style={{ height: '190px', display: 'block' }}
+                    style={{ height: nodes.length > 7 ? '220px' : '190px', display: 'block' }}
                     role="img"
                     aria-label={`گراف خوشه ${cl.clusterId}`}
                   >
+                    <defs>
+                      <marker
+                        id={markerId}
+                        viewBox="0 0 10 10"
+                        refX="18"
+                        refY="5"
+                        markerWidth="6"
+                        markerHeight="6"
+                        orient="auto-start-reverse"
+                      >
+                        <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--bs-secondary-color, #6c757d)" />
+                      </marker>
+                      <marker
+                        id={wmMarkerId}
+                        viewBox="0 0 10 10"
+                        refX="18"
+                        refY="5"
+                        markerWidth="7"
+                        markerHeight="7"
+                        orient="auto-start-reverse"
+                      >
+                        <path d="M 0 1 L 10 5 L 0 9 z" fill="#6f42c1" />
+                      </marker>
+                    </defs>
                     {cl.pairs.map((p) => {
                       const pA = posByUser.get(p.user_id_a);
                       const pB = posByUser.get(p.user_id_b);
                       if (!pA || !pB) return null;
-                      const stroke =
-                        p.review_status === 'cleared'
+
+                      const sigA = signalByKey.get(`${cl.questionId}:${p.user_id_a}`);
+                      const sigB = signalByKey.get(`${cl.questionId}:${p.user_id_b}`);
+                      const aCopiedFromB = sigA?.foreign_watermark_uids.includes(p.uid_b) ?? false;
+                      const bCopiedFromA = sigB?.foreign_watermark_uids.includes(p.uid_a) ?? false;
+
+                      let from = pA;
+                      let to = pB;
+                      let directed = false;
+                      let isWatermarkEdge = false;
+
+                      if (bCopiedFromA && !aCopiedFromB) {
+                        from = pA;
+                        to = pB;
+                        directed = true;
+                        isWatermarkEdge = true;
+                      } else if (aCopiedFromB && !bCopiedFromA) {
+                        from = pB;
+                        to = pA;
+                        directed = true;
+                        isWatermarkEdge = true;
+                      } else {
+                        const tA = Date.parse(p.submitted_at_a);
+                        const tB = Date.parse(p.submitted_at_b);
+                        if (
+                          Number.isFinite(tA) &&
+                          Number.isFinite(tB) &&
+                          Math.abs(tA - tB) >= 60_000
+                        ) {
+                          directed = true;
+                          if (tB < tA) {
+                            from = pB;
+                            to = pA;
+                          }
+                        }
+                      }
+
+                      const effSim = Math.max(p.ast_similarity, p.containment);
+                      const stroke = isWatermarkEdge
+                        ? '#6f42c1'
+                        : p.review_status === 'cleared'
                           ? '#adb5bd'
-                          : p.ast_similarity >= 90
+                          : effSim >= 90
                             ? '#dc3545'
                             : '#f59e0b';
-                      const sw = p.ast_similarity >= 90 ? 3.5 : 2;
+                      const sw = isWatermarkEdge ? 3.5 : effSim >= 90 ? 3 : 2;
                       return (
                         <g
                           key={p.id}
@@ -761,24 +1009,33 @@ function CollusionNetworkGraph({
                           onClick={() => onSelectPair(p.id)}
                         >
                           <line
-                            x1={pA.x}
-                            y1={pA.y}
-                            x2={pB.x}
-                            y2={pB.y}
+                            x1={from.x}
+                            y1={from.y}
+                            x2={to.x}
+                            y2={to.y}
                             stroke={stroke}
                             strokeWidth={sw}
                             strokeDasharray={p.review_status === 'cleared' ? '4 3' : undefined}
+                            markerEnd={
+                              directed
+                                ? `url(#${isWatermarkEdge ? wmMarkerId : markerId})`
+                                : undefined
+                            }
                           >
-                            <title>تشابه AST: {p.ast_similarity}٪ | کلیک برای مقایسه دوطرفه</title>
+                            <title>
+                              AST: {p.ast_similarity}٪ | Containment: {p.containment}٪
+                              {isWatermarkEdge ? ' | جهت ثابت‌شده با واترمارک' : ''} | کلیک برای
+                              مقایسه
+                            </title>
                           </line>
                           <text
-                            x={(pA.x + pB.x) / 2}
-                            y={(pA.y + pB.y) / 2 - 4}
+                            x={(from.x + to.x) / 2}
+                            y={(from.y + to.y) / 2 - 4}
                             textAnchor="middle"
                             fontSize="9"
-                            fill="#495057"
+                            fill="var(--bs-secondary-color, #495057)"
                           >
-                            {p.ast_similarity}٪
+                            {effSim}٪
                           </text>
                         </g>
                       );
@@ -787,27 +1044,30 @@ function CollusionNetworkGraph({
                       const pt = posByUser.get(n.userId)!;
                       const isPz = pz?.user_id === n.userId;
                       const shortLabel = n.label.length > 14 ? `${n.label.slice(0, 13)}…` : n.label;
+                      const labelOffsetY = Math.sin(pt.angle) < -0.3 ? -16 : 22;
                       return (
                         <g key={n.userId}>
                           <circle
                             cx={pt.x}
                             cy={pt.y}
                             r={isPz ? 13 : 10}
-                            fill={isPz ? '#0d6efd' : '#343a40'}
-                            stroke={isPz ? '#9ec5fe' : '#ffffff'}
+                            fill={isPz ? '#0d6efd' : 'var(--bs-emphasis-color, #343a40)'}
+                            stroke={isPz ? '#9ec5fe' : 'var(--bs-body-bg, #ffffff)'}
                             strokeWidth={isPz ? 3 : 1.5}
                           >
                             <title>
                               {n.label}
-                              {isPz ? ` (منبع احتمالی: ${pz.reason})` : ''}
+                              {isPz
+                                ? ` (منبع احتمالی — اطمینان ${pz.confidence === 'high' ? 'بالا' : pz.confidence === 'medium' ? 'متوسط' : 'پایین'}: ${pz.reason})`
+                                : ''}
                             </title>
                           </circle>
                           <text
                             x={pt.x}
-                            y={pt.y + 24}
+                            y={pt.y + labelOffsetY}
                             textAnchor="middle"
                             fontSize="10"
-                            fill="#212529"
+                            fill="var(--bs-body-color, #212529)"
                           >
                             {shortLabel}
                           </text>
@@ -832,11 +1092,47 @@ function ClusterTimelineSvg({
   data: ClusterTimelineResponse;
   formatName: (userId: string, name: string | null, uid: string) => string;
 }) {
+  const allFileNames = run(() => {
+    const counts = new Map<string, number>();
+    for (const m of data.members) {
+      for (const s of m.snapshots) {
+        counts.set(s.file_name, (counts.get(s.file_name) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()]
+      .sort((a, b) => {
+        if (a[0].endsWith('vscode_solution.py')) return -1;
+        if (b[0].endsWith('vscode_solution.py')) return 1;
+        return b[1] - a[1];
+      })
+      .map(([name]) => name);
+  });
+
+  const [selectedFile, setSelectedFile] = useState<string>(allFileNames[0] ?? '');
+  const [zoomMode, setZoomMode] = useState<'all' | 'active_window' | 'tight'>('all');
+
+  const activeFile =
+    selectedFile && allFileNames.includes(selectedFile) ? selectedFile : (allFileNames[0] ?? '');
+
+  // Filter each member's snapshots to the selected file and their latest workspace_version
+  const filteredMembers = data.members.map((m) => {
+    const fileSnaps = activeFile
+      ? m.snapshots.filter((s) => s.file_name === activeFile)
+      : m.snapshots;
+    const maxVer =
+      fileSnaps.length > 0 ? Math.max(...fileSnaps.map((s) => s.workspace_version)) : 1;
+    const verSnaps = fileSnaps.filter((s) => s.workspace_version === maxVer);
+    return { ...m, filteredSnapshots: verSnaps };
+  });
+
   const allTimes: number[] = [];
+  const subTimes: number[] = [];
   let maxChars = 100;
-  for (const m of data.members) {
-    allTimes.push(new Date(m.submitted_at).getTime());
-    for (const s of m.snapshots) {
+  for (const m of filteredMembers) {
+    const st = new Date(m.submitted_at).getTime();
+    allTimes.push(st);
+    subTimes.push(st);
+    for (const s of m.filteredSnapshots) {
       allTimes.push(new Date(s.created_at).getTime());
       if (s.char_count > maxChars) maxChars = s.char_count;
     }
@@ -844,46 +1140,98 @@ function ClusterTimelineSvg({
       allTimes.push(new Date(pe.created_at).getTime());
     }
   }
-  const minT = Math.min(...allTimes);
-  const maxT = Math.max(...allTimes);
+
+  const rawMinT = Math.min(...allTimes);
+  const rawMaxT = Math.max(...allTimes);
+  const minSubT = Math.min(...subTimes);
+  const maxSubT = Math.max(...subTimes);
+
+  let minT = rawMinT;
+  let maxT = rawMaxT;
+  if (zoomMode === 'active_window') {
+    minT = Math.max(rawMinT, minSubT - 2 * 3600_000);
+    maxT = Math.min(rawMaxT, maxSubT + 15 * 60_000);
+  } else if (zoomMode === 'tight') {
+    minT = Math.max(rawMinT, minSubT - 30 * 60_000);
+    maxT = Math.min(rawMaxT, maxSubT + 10 * 60_000);
+  }
   const spanT = Math.max(60_000, maxT - minT);
 
   const width = 760;
-  const height = 220;
+  const height = 230;
   const padX = 36;
   const padTop = 18;
-  const padBottom = 32;
+  const padBottom = 34;
   const plotW = width - padX * 2;
   const plotH = height - padTop - padBottom;
 
-  const toX = (ts: number) => padX + ((ts - minT) / spanT) * plotW;
+  const toX = (ts: number) => padX + Math.max(0, Math.min(1, (ts - minT) / spanT)) * plotW;
   const toY = (chars: number) => padTop + plotH - (chars / maxChars) * plotH;
 
   return (
     <div>
-      <div className="d-flex flex-wrap gap-3 mb-2 small">
-        {data.members.map((m, i) => (
-          <span key={m.user_id} className="d-inline-flex align-items-center gap-1">
-            <span
-              style={{
-                width: '10px',
-                height: '10px',
-                borderRadius: '50%',
-                display: 'inline-block',
-                backgroundColor: CLUSTER_COLORS[i % CLUSTER_COLORS.length],
-              }}
-            />
-            <strong>{formatName(m.user_id, m.name, m.uid)}</strong>
-            <span className="text-muted">
-              (ارسال: {new Date(m.submitted_at).toLocaleTimeString('fa-IR')})
+      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <div className="d-flex flex-wrap gap-3 small">
+          {filteredMembers.map((m, i) => (
+            <span key={m.user_id} className="d-inline-flex align-items-center gap-1">
+              <span
+                style={{
+                  width: '10px',
+                  height: '10px',
+                  borderRadius: '50%',
+                  display: 'inline-block',
+                  backgroundColor: CLUSTER_COLORS[i % CLUSTER_COLORS.length],
+                }}
+              />
+              <strong>{formatName(m.user_id, m.name, m.uid)}</strong>
+              <span className="text-muted">
+                (ارسال: {new Date(m.submitted_at).toLocaleTimeString('fa-IR')})
+              </span>
             </span>
-          </span>
-        ))}
+          ))}
+        </div>
+        <div className="d-flex flex-wrap align-items-center gap-2">
+          {allFileNames.length > 1 && (
+            <Form.Select
+              size="sm"
+              aria-label="فایل تایم‌لاین"
+              style={{ width: 'auto' }}
+              value={activeFile}
+              onChange={(e) => setSelectedFile(e.target.value)}
+            >
+              {allFileNames.map((fn) => (
+                <option key={fn} value={fn}>
+                  {fn}
+                </option>
+              ))}
+            </Form.Select>
+          )}
+          <div className="btn-group btn-group-sm" role="group" aria-label="زوم زمانی">
+            <Button
+              variant={zoomMode === 'all' ? 'primary' : 'outline-secondary'}
+              onClick={() => setZoomMode('all')}
+            >
+              کل بازه
+            </Button>
+            <Button
+              variant={zoomMode === 'active_window' ? 'primary' : 'outline-secondary'}
+              onClick={() => setZoomMode('active_window')}
+            >
+              بازه ارسال‌ها
+            </Button>
+            <Button
+              variant={zoomMode === 'tight' ? 'primary' : 'outline-secondary'}
+              onClick={() => setZoomMode('tight')}
+            >
+              ±۳۰ دقیقه
+            </Button>
+          </div>
+        </div>
       </div>
       <svg
         viewBox={`0 0 ${width} ${height}`}
         className="w-100 border rounded bg-body-tertiary"
-        style={{ height: '220px', display: 'block' }}
+        style={{ height: '230px', display: 'block' }}
         role="img"
         aria-label="تایم‌لاین مشترک اعضای خوشه"
       >
@@ -892,17 +1240,26 @@ function ClusterTimelineSvg({
           y1={padTop + plotH}
           x2={width - padX}
           y2={padTop + plotH}
-          stroke="#dee2e6"
+          stroke="var(--bs-border-color, #dee2e6)"
         />
-        {data.members.map((m, i) => {
+        {filteredMembers.map((m, i) => {
           const color = CLUSTER_COLORS[i % CLUSTER_COLORS.length];
-          const pts = m.snapshots.map((s) => ({
+          const inWindowSnaps = m.filteredSnapshots.filter((s) => {
+            const t = new Date(s.created_at).getTime();
+            return t >= minT && t <= maxT;
+          });
+          const pts = inWindowSnaps.map((s) => ({
             x: toX(new Date(s.created_at).getTime()),
             y: toY(s.char_count),
             s,
           }));
           const poly = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-          const subX = toX(new Date(m.submitted_at).getTime());
+          const subTs = new Date(m.submitted_at).getTime();
+          const subX = toX(subTs);
+          const inWindowPastes = m.paste_events.filter((pe) => {
+            const t = new Date(pe.created_at).getTime();
+            return t >= minT && t <= maxT;
+          });
           return (
             <g key={m.user_id}>
               {pts.length >= 2 && (
@@ -910,12 +1267,12 @@ function ClusterTimelineSvg({
               )}
               {pts.map((p) => (
                 <circle
-                  key={`${m.user_id}-${p.s.created_at}`}
+                  key={p.s.id}
                   cx={p.x}
                   cy={p.y}
                   r={p.s.char_delta >= 80 ? 5 : 3}
                   fill={p.s.char_delta >= 80 ? '#dc3545' : color}
-                  stroke="#ffffff"
+                  stroke="var(--bs-body-bg, #ffffff)"
                   strokeWidth="1"
                 >
                   <title>
@@ -925,24 +1282,45 @@ function ClusterTimelineSvg({
                   </title>
                 </circle>
               ))}
-              <line
-                x1={subX}
-                y1={padTop}
-                x2={subX}
-                y2={padTop + plotH}
-                stroke={color}
-                strokeDasharray="3 3"
-                strokeOpacity={0.55}
-              >
-                <title>
-                  زمان ارسال {formatName(m.user_id, m.name, m.uid)}:{' '}
-                  {new Date(m.submitted_at).toLocaleString('fa-IR')}
-                </title>
-              </line>
+              {inWindowPastes.map((pe) => {
+                const px = toX(new Date(pe.created_at).getTime());
+                const py = padTop + plotH - 8 - (i % 4) * 10;
+                return (
+                  <polygon
+                    key={pe.id}
+                    points={`${px},${py - 5} ${px + 5},${py} ${px},${py + 5} ${px - 5},${py}`}
+                    fill="#dc3545"
+                    stroke={color}
+                    strokeWidth="1.2"
+                  >
+                    <title>
+                      Paste ({pe.source_area}): {pe.pasted_chars} کاراکتر —{' '}
+                      {formatName(m.user_id, m.name, m.uid)} در{' '}
+                      {new Date(pe.created_at).toLocaleString('fa-IR')}
+                    </title>
+                  </polygon>
+                );
+              })}
+              {subTs >= minT && subTs <= maxT && (
+                <line
+                  x1={subX}
+                  y1={padTop}
+                  x2={subX}
+                  y2={padTop + plotH}
+                  stroke={color}
+                  strokeDasharray="3 3"
+                  strokeOpacity={0.55}
+                >
+                  <title>
+                    زمان ارسال {formatName(m.user_id, m.name, m.uid)}:{' '}
+                    {new Date(m.submitted_at).toLocaleString('fa-IR')}
+                  </title>
+                </line>
+              )}
             </g>
           );
         })}
-        <text x={padX} y={height - 10} fontSize="10" fill="#6c757d">
+        <text x={padX} y={height - 10} fontSize="10" fill="var(--bs-secondary-color, #6c757d)">
           {new Date(minT).toLocaleString('fa-IR', {
             month: 'numeric',
             day: 'numeric',
@@ -950,7 +1328,13 @@ function ClusterTimelineSvg({
             minute: '2-digit',
           })}
         </text>
-        <text x={width - padX} y={height - 10} textAnchor="end" fontSize="10" fill="#6c757d">
+        <text
+          x={width - padX}
+          y={height - 10}
+          textAnchor="end"
+          fontSize="10"
+          fill="var(--bs-secondary-color, #6c757d)"
+        >
           {new Date(maxT).toLocaleString('fa-IR', {
             month: 'numeric',
             day: 'numeric',
@@ -969,10 +1353,18 @@ export function InstructorAssessmentIntegrity({
   csrfToken,
   canEdit,
   isBaseline: initialIsBaseline,
+  scoringPreset: initialScoringPreset = 'standard_homework',
+  allowedConstructs: initialAllowedConstructs = [],
+  disallowedConstructs: initialDisallowedConstructs = [],
+  baselineStatus = { baseline_assessments: 0, analyzed_baseline_assessments: 0 },
   latestRun,
-  studentSignals,
+  activeRun: initialActiveRun = null,
+  studentSignals: initialSignals,
   similarityPairs: initialPairs,
   patientZeroByCluster,
+  canaryFreeAiClusters = {},
+  questionOptions = [],
+  questionReferences: initialQuestionReferences = [],
   errorHeatmap,
   testCaseBreakdown,
   strugglingStudents,
@@ -986,10 +1378,18 @@ export function InstructorAssessmentIntegrity({
   csrfToken: string;
   canEdit: boolean;
   isBaseline: boolean;
+  scoringPreset?: ScoringPreset;
+  allowedConstructs?: string[];
+  disallowedConstructs?: string[];
+  baselineStatus?: { baseline_assessments: number; analyzed_baseline_assessments: number };
   latestRun: LatestRunInfo | null;
+  activeRun?: ActiveRunInfo | null;
   studentSignals: StudentSignalRow[];
   similarityPairs: SimilarityPairRow[];
   patientZeroByCluster: Record<string, PatientZeroInfo>;
+  canaryFreeAiClusters?: Record<string, boolean>;
+  questionOptions?: AssessmentQuestionOption[];
+  questionReferences?: QuestionReferenceRow[];
   errorHeatmap: ErrorHeatmapRow[];
   testCaseBreakdown: TestCaseBreakdownRow[];
   strugglingStudents: StrugglingStudentRow[];
@@ -997,6 +1397,7 @@ export function InstructorAssessmentIntegrity({
   hourTimeline: SubmissionHourTimelineRow[];
   whitelistedPairs: WhitelistedPairRow[];
 }) {
+  const [signals, setSignals] = useState<StudentSignalRow[]>(initialSignals);
   const [pairs, setPairs] = useState<SimilarityPairRow[]>(initialPairs);
   const [whitelistedKeys, setWhitelistedKeys] = useState<string[]>(() =>
     initialWhitelistedPairs.map((w) => canonicalPairKey(w.user_id_a, w.user_id_b)),
@@ -1004,15 +1405,81 @@ export function InstructorAssessmentIntegrity({
   const [whitelistSaving, setWhitelistSaving] = useState(false);
   const [blindMode, setBlindMode] = useState(false);
   const [isBaseline, setIsBaseline] = useState(initialIsBaseline);
+  const [scoringPreset, setScoringPreset] = useState<ScoringPreset>(initialScoringPreset);
+  const [allowedConstructs, setAllowedConstructs] = useState<string[]>(initialAllowedConstructs);
+  const [disallowedConstructs, setDisallowedConstructs] = useState<string[]>(
+    initialDisallowedConstructs,
+  );
   const [savingBaseline, setSavingBaseline] = useState(false);
   const [questionFilter, setQuestionFilter] = useState<string>('all');
   const [minRiskFilter, setMinRiskFilter] = useState<number>(0);
+  const [passedOnlyFilter, setPassedOnlyFilter] = useState<boolean>(false);
+  const [signalReviewFilter, setSignalReviewFilter] = useState<string>('all');
+  const [signalViewMode, setSignalViewMode] = useState<'by_question' | 'by_student'>('by_question');
   const [reviewFilter, setReviewFilter] = useState<string>('all');
   const [thresholdPct, setThresholdPct] = useState<number>(latestRun?.threshold_pct ?? 75);
   const [maxDfPct, setMaxDfPct] = useState<number>(() => {
     const ratio = Number(latestRun?.summary_json.max_df_ratio ?? 0.45);
     return Number.isFinite(ratio) ? Math.round(ratio * 100) : 45;
   });
+
+  // Async background analysis state
+  const [liveRun, setLiveRun] = useState<ActiveRunInfo | null>(initialActiveRun);
+  const [startingRun, setStartingRun] = useState(false);
+
+  // Settings & Reference/Canary Manager modal state
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [questionReferences, setQuestionReferences] =
+    useState<QuestionReferenceRow[]>(initialQuestionReferences);
+  const [newRefQuestionId, setNewRefQuestionId] = useState<string>(
+    questionOptions[0]?.question_id ?? '',
+  );
+  const [newRefKind, setNewRefKind] = useState<'solution' | 'ai_canary'>('ai_canary');
+  const [newRefLabel, setNewRefLabel] = useState('');
+  const [newRefCode, setNewRefCode] = useState('');
+  const [savingRef, setSavingRef] = useState(false);
+
+  // Student Signal Verify modal state
+  const [reviewingSignal, setReviewingSignal] = useState<StudentSignalRow | null>(null);
+  const [sigReviewStatus, setSigReviewStatus] = useState<SignalReviewStatus>('unreviewed');
+  const [sigReviewNotes, setSigReviewNotes] = useState('');
+  const [savingSignalReview, setSavingSignalReview] = useState(false);
+
+  // Pair Diff multi-file selector
+  const [diffFileIdxA, setDiffFileIdxA] = useState(0);
+  const [diffFileIdxB, setDiffFileIdxB] = useState(0);
+
+  // Poll running background analysis every 2s until completed or failed.
+  useEffect(() => {
+    if (liveRun?.status !== 'running') return;
+    const timer = window.setInterval(() => {
+      void fetch(`${baseUrl}/run/${liveRun.id}/status.json`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { status?: string; summary_json?: Record<string, unknown> } | null) => {
+          if (!data?.status) return;
+          if (data.status === 'completed') {
+            window.location.reload();
+          } else if (data.status === 'failed') {
+            setLiveRun((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    status: 'failed',
+                    summary_json: data.summary_json ?? prev.summary_json,
+                  }
+                : null,
+            );
+          }
+        })
+        .catch(() => {
+          // Retry on next interval
+        });
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [liveRun, baseUrl]);
+
+  const studentSignals = signals;
 
   // Deterministic anonymization map for Blind Review Mode
   const anonIndexByUserId = run(() => {
@@ -1154,11 +1621,69 @@ export function InstructorAssessmentIntegrity({
     return [...map.entries()];
   });
 
+  const questionHasReference = run(() => {
+    const set = new Set<string>();
+    for (const r of questionReferences) set.add(r.question_id);
+    return set;
+  });
+
   const filteredSignals = studentSignals.filter(
     (s) =>
       (questionFilter === 'all' || s.question_id === questionFilter) &&
-      s.risk_score >= minRiskFilter,
+      s.risk_score >= minRiskFilter &&
+      (!passedOnlyFilter || (s.submission_score ?? 0) >= 0.5) &&
+      (signalReviewFilter === 'all' || s.review_status === signalReviewFilter),
   );
+
+  // Student-level rollup across all questions in this assessment
+  const studentRollups = run(() => {
+    const map = new Map<
+      string,
+      {
+        user_id: string;
+        uid: string;
+        user_name: string | null;
+        questionCount: number;
+        flagged40Count: number;
+        highRiskCount: number;
+        maxRisk: number;
+        sumRisk: number;
+        totalPasted: number;
+        unreviewedCount: number;
+        confirmedCount: number;
+      }
+    >();
+    for (const s of filteredSignals) {
+      const cur = map.get(s.user_id) ?? {
+        user_id: s.user_id,
+        uid: s.uid,
+        user_name: s.user_name,
+        questionCount: 0,
+        flagged40Count: 0,
+        highRiskCount: 0,
+        maxRisk: 0,
+        sumRisk: 0,
+        totalPasted: 0,
+        unreviewedCount: 0,
+        confirmedCount: 0,
+      };
+      cur.questionCount += 1;
+      if (s.risk_score >= 40) cur.flagged40Count += 1;
+      if (s.risk_score >= 65) cur.highRiskCount += 1;
+      if (s.risk_score > cur.maxRisk) cur.maxRisk = s.risk_score;
+      cur.sumRisk += s.risk_score;
+      cur.totalPasted += s.total_pasted_chars;
+      if (s.review_status === 'unreviewed' && s.risk_score >= 35) cur.unreviewedCount += 1;
+      if (s.review_status === 'confirmed') cur.confirmedCount += 1;
+      map.set(s.user_id, cur);
+    }
+    return [...map.values()].sort(
+      (a, b) =>
+        b.highRiskCount - a.highRiskCount ||
+        b.flagged40Count - a.flagged40Count ||
+        b.maxRisk - a.maxRisk,
+    );
+  });
 
   const filteredPairs = pairs.filter(
     (p) =>
@@ -1166,10 +1691,163 @@ export function InstructorAssessmentIntegrity({
       (reviewFilter === 'all' || p.review_status === reviewFilter),
   );
 
+  const handleStartAsyncAnalysis = async (e: { preventDefault: () => void }) => {
+    e.preventDefault();
+    setStartingRun(true);
+    try {
+      const res = await fetch(baseUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          __csrf_token: csrfToken,
+          __action: 'run_analysis',
+          threshold_pct: thresholdPct,
+          max_df_pct: maxDfPct,
+        }),
+      });
+      if (!res.ok) throw new Error('شروع تحلیل ناموفق بود.');
+      const data: { run_id: string } = await res.json();
+      setLiveRun({
+        id: data.run_id,
+        status: 'running',
+        summary_json: {},
+        created_at: new Date().toISOString(),
+      });
+    } catch {
+      // Fallback to full page reload
+      window.location.reload();
+    } finally {
+      setStartingRun(false);
+    }
+  };
+
+  const handleSaveSettings = async () => {
+    setSavingSettings(true);
+    try {
+      const res = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          __csrf_token: csrfToken,
+          __action: 'save_assessment_integrity_settings',
+          is_baseline: isBaseline,
+          scoring_preset: scoringPreset,
+          allowed_constructs: allowedConstructs,
+          disallowed_constructs: disallowedConstructs,
+        }),
+      });
+      if (res.ok) {
+        setShowSettingsModal(false);
+      }
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleAddQuestionReference = async () => {
+    if (!newRefQuestionId || !newRefLabel.trim() || !newRefCode.trim()) return;
+    setSavingRef(true);
+    try {
+      const res = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          __csrf_token: csrfToken,
+          __action: 'save_question_reference',
+          question_id: newRefQuestionId,
+          kind: newRefKind,
+          label: newRefLabel.trim(),
+          code_text: newRefCode,
+        }),
+      });
+      if (res.ok) {
+        const data: { id: string } = await res.json();
+        const qOpt = questionOptions.find((q) => q.question_id === newRefQuestionId);
+        setQuestionReferences((prev) => [
+          ...prev,
+          {
+            id: data.id,
+            question_id: newRefQuestionId,
+            qid: qOpt?.qid ?? newRefQuestionId,
+            kind: newRefKind,
+            label: newRefLabel.trim(),
+            code_text: newRefCode,
+            updated_at: new Date().toISOString(),
+          },
+        ]);
+        setNewRefLabel('');
+        setNewRefCode('');
+      }
+    } finally {
+      setSavingRef(false);
+    }
+  };
+
+  const handleDeleteQuestionReference = async (refId: string) => {
+    const res = await fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        __csrf_token: csrfToken,
+        __action: 'delete_question_reference',
+        reference_id: refId,
+      }),
+    });
+    if (res.ok) {
+      setQuestionReferences((prev) => prev.filter((r) => r.id !== refId));
+    }
+  };
+
+  const openSignalReview = (sig: StudentSignalRow) => {
+    setReviewingSignal(sig);
+    setSigReviewStatus(sig.review_status);
+    setSigReviewNotes(sig.reviewer_notes ?? '');
+  };
+
+  const saveSignalReview = async () => {
+    if (!reviewingSignal) return;
+    setSavingSignalReview(true);
+    try {
+      const res = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          __csrf_token: csrfToken,
+          __action: 'review_signal',
+          signal_id: reviewingSignal.id,
+          review_status: sigReviewStatus,
+          reviewer_notes: sigReviewNotes,
+        }),
+      });
+      if (res.ok) {
+        setSignals((prev) =>
+          prev.map((s) =>
+            s.id === reviewingSignal.id
+              ? {
+                  ...s,
+                  review_status: sigReviewStatus,
+                  review_stale: false,
+                  reviewer_notes: sigReviewNotes.trim() || null,
+                }
+              : s,
+          ),
+        );
+        setReviewingSignal(null);
+      }
+    } finally {
+      setSavingSignalReview(false);
+    }
+  };
+
   const openPairDiff = async (pairId: string) => {
     setDiffLoading(true);
     setDiffError(null);
     setDiffData(null);
+    setDiffFileIdxA(0);
+    setDiffFileIdxB(0);
     try {
       const res = await fetch(`${baseUrl}/pair/${pairId}.json`);
       if (!res.ok) throw new Error('دریافت کدهای این جفت ناموفق بود.');
@@ -1419,9 +2097,20 @@ export function InstructorAssessmentIntegrity({
   };
 
   const strategiesByQuestion = parseStrategiesMap(latestRun?.summary_json.strategies);
+  const massConvergenceAlerts: MassConvergenceAlert[] = Array.isArray(
+    latestRun?.summary_json.mass_convergence_alerts,
+  )
+    ? (latestRun.summary_json.mass_convergence_alerts as MassConvergenceAlert[])
+    : [];
+  const legacyArchiveCount = Number(latestRun?.summary_json.legacy_archive_count ?? 0);
+  const suppressedPairsCount = Number(latestRun?.summary_json.suppressed_pairs ?? 0);
 
-  const highRiskCount = Number(latestRun?.summary_json.high_risk_count ?? 0);
-  const mediumRiskCount = Number(latestRun?.summary_json.medium_risk_count ?? 0);
+  const highRiskCount = signals.filter(
+    (s) => s.risk_score >= 65 && s.review_status !== 'cleared',
+  ).length;
+  const mediumRiskCount = signals.filter(
+    (s) => s.risk_score >= 35 && s.risk_score < 65 && s.review_status !== 'cleared',
+  ).length;
   const flaggedPairsCount = Number(latestRun?.summary_json.flagged_pairs ?? pairs.length);
   const totalAnalyzed = Number(latestRun?.summary_json.total_submissions ?? studentSignals.length);
   const droppedCommonFps = Number(latestRun?.summary_json.dropped_common_fps ?? 0);
@@ -1430,7 +2119,7 @@ export function InstructorAssessmentIntegrity({
 
   return (
     <div dir="rtl">
-      <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+      <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
         <div>
           <h1 className="h4 mb-1">یکپارچگی، ضدتقلب و تحلیل تکلیف</h1>
           <div className="text-muted small">
@@ -1445,7 +2134,11 @@ export function InstructorAssessmentIntegrity({
           </div>
         </div>
 
-        <form method="POST" className="d-flex flex-wrap align-items-center gap-2">
+        <form
+          method="POST"
+          className="d-flex flex-wrap align-items-center gap-2"
+          onSubmit={(e) => void handleStartAsyncAnalysis(e)}
+        >
           <input type="hidden" name="__csrf_token" value={csrfToken} />
           <input type="hidden" name="__action" value="run_analysis" />
           <Form.Select
@@ -1474,12 +2167,96 @@ export function InstructorAssessmentIntegrity({
             <option value={60}>فیلتر الگوی مشترک: ۶۰٪</option>
             <option value={100}>فیلتر الگوی مشترک: خاموش</option>
           </Form.Select>
-          <Button type="submit" variant="primary" size="sm">
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            disabled={startingRun || liveRun?.status === 'running'}
+          >
             <i className="bi bi-shield-check me-1" aria-hidden="true" />
-            اجرای تحلیل جدید
+            {liveRun?.status === 'running' ? 'در حال تحلیل...' : 'اجرای تحلیل جدید'}
           </Button>
+          {canEdit && (
+            <Button
+              type="button"
+              variant="outline-secondary"
+              size="sm"
+              onClick={() => setShowSettingsModal(true)}
+            >
+              <i className="bi bi-sliders me-1" aria-hidden="true" />
+              تنظیمات و قناری AI ({questionReferences.length})
+            </Button>
+          )}
         </form>
       </div>
+
+      {/* Live async analysis status banner */}
+      {liveRun?.status === 'running' && (
+        <Alert variant="info" className="d-flex align-items-center gap-2 py-2">
+          <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
+          <span>
+            تحلیل یکپارچگی در پس‌زمینه در حال اجرا است (شروع:{' '}
+            {new Date(liveRun.created_at).toLocaleTimeString('fa-IR')}). نتایج قبلی تا پایان تحلیل
+            حفظ می‌شوند و صفحه به‌صورت خودکار به‌روزرسانی خواهد شد.
+          </span>
+        </Alert>
+      )}
+      {liveRun?.status === 'failed' && (
+        <Alert variant="danger" className="py-2 small">
+          <strong>آخرین اجرای تحلیل ناموفق بود:</strong>{' '}
+          {String(liveRun.summary_json.error ?? 'خطای نامشخص — لطفاً دوباره تلاش کنید.')}
+        </Alert>
+      )}
+
+      {/* Ethical & pedagogical disclaimer */}
+      <div className="alert alert-light border small py-2 mb-3 text-muted">
+        <i className="bi bi-info-circle me-1 text-primary" aria-hidden="true" />
+        <strong>راهنمای آموزشی (Flag &amp; Verify):</strong> سیگنال‌های AI، تشابه AST و تغییر سبک
+        هرگز به تنهایی سند قطعی تقلب نیستند و صرفاً برای اولویت‌بندی بررسی تاریخچه نگارش و گفت‌وگوی
+        شفاهی کاربرد دارند.
+      </div>
+
+      {/* Mass Convergence Alert */}
+      {massConvergenceAlerts.length > 0 && (
+        <Alert variant="warning" className="py-2 small mb-3">
+          <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+              <strong>
+                <i className="bi bi-exclamation-triangle me-1" aria-hidden="true" />
+                هشدار همگرایی جمعی کلاس (Mass Convergence):
+              </strong>{' '}
+              {massConvergenceAlerts
+                .map((a) => {
+                  const qLabel =
+                    uniqueQuestions.find(([id]) => id === a.question_id)?.[1] ?? a.question_id;
+                  return `سوال ${qLabel}: ${a.converged_pct}٪ کلاس (${a.converged_count} از ${a.total_count} نفر) ساختار AST بسیار یکسانی دارند`;
+                })
+                .join(' | ')}
+              . ممکن است پاسخ لو رفته، از یک LLM یکسان گرفته شده یا سوال تک‌راه‌حله باشد.
+            </div>
+            <Button size="sm" variant="outline-dark" onClick={() => setMaxDfPct(100)}>
+              تنظیم Max-DF روی ۱۰۰٪ برای بررسی دقیق
+            </Button>
+          </div>
+        </Alert>
+      )}
+
+      {/* Baseline guidance & v1 archive upgrade hint */}
+      {!isBaseline && baselineStatus.analyzed_baseline_assessments === 0 && (
+        <div className="alert alert-secondary py-1 px-2 small mb-3">
+          <i className="bi bi-geo-alt me-1" aria-hidden="true" />
+          {baselineStatus.baseline_assessments === 0
+            ? 'هنوز هیچ تمرین حضوری به عنوان «لنگر کلاسی (Baseline)» علامت‌گذاری نشده است؛ مقایسه سبک شخصی فعلاً از ارسال‌های سالم قبلی استفاده می‌کند.'
+            : 'تمرین لنگر کلاسی علامت‌گذاری شده اما هنوز روی آن تحلیل اجرا نشده است؛ پس از اجرای تحلیل روی آن، پروفایل Baseline فعال می‌شود.'}
+        </div>
+      )}
+      {legacyArchiveCount > 0 && (
+        <div className="alert alert-info py-1 px-2 small mb-3">
+          <i className="bi bi-archive me-1" aria-hidden="true" />
+          {legacyArchiveCount} اثرانگشت آرشیو قدیمی (نسخه v1) وجود دارد؛ برای مقایسه بین‌ترمی با
+          الگوریتم جدید v2، تکالیف ترم قبل را یک بار بازاجرا کنید.
+        </div>
+      )}
 
       {/* Summary Cards */}
       <div className="row g-3 mb-4">
@@ -1517,28 +2294,38 @@ export function InstructorAssessmentIntegrity({
         </div>
       </div>
 
-      {latestRun && (droppedCommonFps > 0 || skippedShortSubs > 0 || carriedOverReviews > 0) && (
-        <div className="d-flex flex-wrap gap-2 mb-3 small">
-          {droppedCommonFps > 0 && (
-            <Badge bg="light" text="dark" className="border fw-normal">
-              <i className="bi bi-funnel me-1 text-primary" aria-hidden="true" />
-              {droppedCommonFps} اثرانگشت مشترک کلاس فیلتر شد (MOSS IDF)
-            </Badge>
-          )}
-          {skippedShortSubs > 0 && (
-            <Badge bg="light" text="dark" className="border fw-normal">
-              <i className="bi bi-scissors me-1 text-secondary" aria-hidden="true" />
-              {skippedShortSubs} ارسال خیلی کوتاه از تشابه‌سنجی معاف شد
-            </Badge>
-          )}
-          {carriedOverReviews > 0 && (
-            <Badge bg="light" text="dark" className="border fw-normal">
-              <i className="bi bi-bookmark-check me-1 text-success" aria-hidden="true" />
-              وضعیت بررسی {carriedOverReviews} جفت از تحلیل قبلی حفظ شد
-            </Badge>
-          )}
-        </div>
-      )}
+      {latestRun &&
+        (droppedCommonFps > 0 ||
+          skippedShortSubs > 0 ||
+          carriedOverReviews > 0 ||
+          suppressedPairsCount > 0) && (
+          <div className="d-flex flex-wrap gap-2 mb-3 small">
+            {droppedCommonFps > 0 && (
+              <Badge bg="light" text="dark" className="border fw-normal">
+                <i className="bi bi-funnel me-1 text-primary" aria-hidden="true" />
+                {droppedCommonFps} اثرانگشت مشترک کلاس فیلتر شد (MOSS IDF)
+              </Badge>
+            )}
+            {skippedShortSubs > 0 && (
+              <Badge bg="light" text="dark" className="border fw-normal">
+                <i className="bi bi-scissors me-1 text-secondary" aria-hidden="true" />
+                {skippedShortSubs} ارسال خیلی کوتاه از تشابه‌سنجی معاف شد
+              </Badge>
+            )}
+            {carriedOverReviews > 0 && (
+              <Badge bg="light" text="dark" className="border fw-normal">
+                <i className="bi bi-bookmark-check me-1 text-success" aria-hidden="true" />
+                وضعیت بررسی {carriedOverReviews} جفت از تحلیل قبلی حفظ شد
+              </Badge>
+            )}
+            {suppressedPairsCount > 0 && (
+              <Badge bg="light" text="dark" className="border fw-normal">
+                <i className="bi bi-shield-minus me-1 text-info" aria-hidden="true" />
+                {suppressedPairsCount} جفت لیست‌سفید/تبرئه‌شده از خوشه و ریسک حذف شد
+              </Badge>
+            )}
+          </div>
+        )}
 
       {!latestRun && (
         <Alert variant="info">
@@ -1614,191 +2401,434 @@ export function InstructorAssessmentIntegrity({
       <Tabs defaultActiveKey="risk" className="mb-3">
         <Tab eventKey="risk" title={`ریسک دانشجویان (${filteredSignals.length})`}>
           <div className="card">
-            <div className="card-header d-flex justify-content-between align-items-center">
-              <span className="fw-semibold">فهرست ریسک ترکیبی ارسال‌ها (Flag &amp; Verify)</span>
-              <Form.Select
-                size="sm"
-                aria-label="فیلتر حداقل ریسک"
-                style={{ width: 'auto' }}
-                value={minRiskFilter}
-                onChange={(e) => setMinRiskFilter(Number(e.target.value))}
-              >
-                <option value={0}>همه سطوح ریسک</option>
-                <option value={35}>ریسک متوسط و بالا (≥ ۳۵)</option>
-                <option value={65}>فقط ریسک بالا (≥ ۶۵)</option>
-              </Form.Select>
+            <div className="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+              <div className="d-flex align-items-center gap-2">
+                <span className="fw-semibold">فهرست ریسک ترکیبی ارسال‌ها (Flag &amp; Verify)</span>
+                <div className="btn-group btn-group-sm" role="group" aria-label="حالت نمایش">
+                  <Button
+                    variant={signalViewMode === 'by_question' ? 'primary' : 'outline-secondary'}
+                    onClick={() => setSignalViewMode('by_question')}
+                  >
+                    به تفکیک سوال
+                  </Button>
+                  <Button
+                    variant={signalViewMode === 'by_student' ? 'primary' : 'outline-secondary'}
+                    onClick={() => setSignalViewMode('by_student')}
+                  >
+                    تجمیع دانشجو ({studentRollups.length})
+                  </Button>
+                </div>
+              </div>
+              <div className="d-flex flex-wrap align-items-center gap-2">
+                <Form.Check
+                  type="checkbox"
+                  id="integrity-passed-only"
+                  label="نمره ≥ ۵۰٪"
+                  className="small mb-0"
+                  checked={passedOnlyFilter}
+                  onChange={(e) => setPassedOnlyFilter(e.target.checked)}
+                />
+                <Form.Select
+                  size="sm"
+                  aria-label="فیلتر وضعیت بررسی"
+                  style={{ width: 'auto' }}
+                  value={signalReviewFilter}
+                  onChange={(e) => setSignalReviewFilter(e.target.value)}
+                >
+                  <option value="all">همه وضعیت‌ها</option>
+                  <option value="unreviewed">بررسی‌نشده</option>
+                  <option value="oral_invited">دعوت به دفاع</option>
+                  <option value="suspicious">مشکوک</option>
+                  <option value="confirmed">تأییدشده</option>
+                  <option value="cleared">تبرئه‌شده</option>
+                </Form.Select>
+                <Form.Select
+                  size="sm"
+                  aria-label="فیلتر حداقل ریسک"
+                  style={{ width: 'auto' }}
+                  value={minRiskFilter}
+                  onChange={(e) => setMinRiskFilter(Number(e.target.value))}
+                >
+                  <option value={0}>همه سطوح ریسک</option>
+                  <option value={35}>ریسک متوسط و بالا (≥ ۳۵)</option>
+                  <option value={65}>فقط ریسک بالا (≥ ۶۵)</option>
+                </Form.Select>
+              </div>
             </div>
-            <div className="table-responsive">
-              <table className="table table-sm table-hover align-middle mb-0">
-                <thead>
-                  <tr>
-                    <th>دانشجو</th>
-                    <th>سوال</th>
-                    <th>امتیاز ریسک</th>
-                    <th>بیشترین تشابه</th>
-                    <th>آمار Paste</th>
-                    <th>اسنپ‌شات / ترمینال</th>
-                    <th>زمان حل</th>
-                    <th>دلایل پرچم‌گذاری</th>
-                    <th>عملیات</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredSignals.length === 0 ? (
+            {signalViewMode === 'by_student' ? (
+              <div className="table-responsive">
+                <table className="table table-sm table-hover align-middle mb-0">
+                  <thead>
                     <tr>
-                      <td colSpan={9} className="text-center text-muted py-4">
-                        موردی مطابق فیلتر فعلی یافت نشد.
-                      </td>
+                      <th>دانشجو</th>
+                      <th>بیشینه ریسک</th>
+                      <th>میانگین ریسک</th>
+                      <th>سوالات پرچم‌دار (≥ ۴۰)</th>
+                      <th>مجموع Paste</th>
+                      <th>وضعیت بررسی</th>
                     </tr>
-                  ) : (
-                    filteredSignals.map((sig) => (
-                      <tr key={sig.id}>
+                  </thead>
+                  <tbody>
+                    {studentRollups.map((st) => (
+                      <tr key={st.user_id}>
                         <td>
                           <div className="fw-semibold">
-                            {formatStudentName(sig.user_id, sig.user_name, sig.uid)}
+                            {formatStudentName(st.user_id, st.user_name, st.uid)}
                           </div>
                           <div className="text-muted small">
-                            {formatStudentUid(sig.user_id, sig.uid)}
+                            {formatStudentUid(st.user_id, st.uid)}
                           </div>
                         </td>
                         <td>
-                          <code>{sig.qid}</code>
+                          <RiskBadge score={st.maxRisk} />
                         </td>
+                        <td>{Math.round(st.sumRisk / Math.max(1, st.questionCount))}</td>
                         <td>
-                          <RiskBadge score={sig.risk_score} />
-                        </td>
-                        <td>{sig.max_similarity > 0 ? `${sig.max_similarity}٪` : '—'}</td>
-                        <td>
-                          {sig.total_pasted_chars > 0 ? (
-                            <div className="text-danger small">
-                              بیشینه {sig.max_single_paste_chars} / کل {sig.total_pasted_chars}
-                            </div>
-                          ) : (
-                            <span className="text-muted small">۰</span>
-                          )}
-                          {sig.unexplained_chars > 0 && (
-                            <div className="mt-1">
-                              <Badge
-                                bg="warning"
-                                text="dark"
-                                title="رشد کد در اسنپ‌شات سمت سرور بدون تطابق با تایپ یا Paste کلاینت"
-                              >
-                                رشد بدون توضیح: +{sig.unexplained_chars}
-                              </Badge>
-                            </div>
+                          <strong>{st.flagged40Count}</strong> / {st.questionCount}
+                          {st.flagged40Count >= 3 && st.highRiskCount === 0 && (
+                            <Badge bg="warning" text="dark" className="ms-1">
+                              الگوی تکرار در چند سوال
+                            </Badge>
                           )}
                         </td>
+                        <td>{st.totalPasted}</td>
                         <td className="small">
-                          <span>
-                            {sig.snapshot_count} / {sig.terminal_runs}
-                          </span>
-                          {sig.terminal_suspicious_cmds > 0 && (
-                            <div className="mt-1">
-                              <Badge
-                                bg="danger"
-                                title="اجرای دستورات شبکه/دانلود یا base64 در ترمینال"
-                              >
-                                <i className="bi bi-terminal-x me-1" aria-hidden="true" />
-                                {sig.terminal_suspicious_cmds} مشکوک
-                              </Badge>
-                            </div>
+                          {st.confirmedCount > 0 && (
+                            <Badge bg="danger" className="me-1">
+                              {st.confirmedCount} تأییدشده
+                            </Badge>
                           )}
-                        </td>
-                        <td className="small">{formatDuration(sig.solve_seconds)}</td>
-                        <td>
-                          <div className="d-flex flex-wrap gap-1">
-                            {sig.foreign_watermark_uids.length > 0 && (
-                              <Badge bg="danger">
-                                <i className="bi bi-fingerprint me-1" aria-hidden="true" />
-                                واترمارک فایل: {sig.foreign_watermark_uids.join(', ')}
-                              </Badge>
-                            )}
-                            {sig.cross_term_match_json && (
-                              <Badge
-                                bg="danger"
-                                title={`تطابق با ${sig.cross_term_match_json.course_instance_name} / ${sig.cross_term_match_json.assessment_tid} (${sig.cross_term_match_json.uid})`}
-                              >
-                                <i className="bi bi-clock-history me-1" aria-hidden="true" />
-                                تشابه بین‌ترمی: {sig.cross_term_similarity}٪ (
-                                {sig.cross_term_match_json.course_instance_name})
-                              </Badge>
-                            )}
-                            {sig.reasons_json.length === 0 ? (
-                              <span className="text-muted small">عادی</span>
-                            ) : (
-                              sig.reasons_json.map((r) => (
-                                <Badge key={r} bg="light" text="dark" className="border">
-                                  {r}
-                                </Badge>
-                              ))
-                            )}
-                          </div>
-                        </td>
-                        <td>
-                          <div className="d-flex flex-wrap gap-1">
-                            {sig.workspace_id && (
-                              <Button
-                                size="sm"
-                                variant="outline-primary"
-                                onClick={() =>
-                                  void openWorkspaceReplay(
-                                    sig.workspace_id!,
-                                    `${formatStudentName(sig.user_id, sig.user_name, sig.uid)} — ${sig.qid}`,
-                                    sig,
-                                  )
-                                }
-                              >
-                                <i className="bi bi-play-circle me-1" aria-hidden="true" />
-                                بازپخش
-                              </Button>
-                            )}
-                            {sig.submission_id &&
-                              (sig.solution_similarity >= 60 || sig.ai_canary_similarity >= 60) && (
-                                <Button
-                                  size="sm"
-                                  variant="outline-danger"
-                                  onClick={() => void openReferenceDiff(sig.submission_id!)}
-                                >
-                                  <i className="bi bi-file-diff me-1" aria-hidden="true" />
-                                  مرجع/AI
-                                </Button>
-                              )}
-                            {sig.submission_id && (
-                              <Button
-                                size="sm"
-                                variant="outline-secondary"
-                                onClick={() => void openOralDefense(sig.submission_id!)}
-                              >
-                                <i className="bi bi-chat-left-quote me-1" aria-hidden="true" />
-                                دفاع شفاهی
-                              </Button>
-                            )}
-                            {canEdit && sig.submission_id && sig.risk_score < 35 && (
-                              <Button
-                                size="sm"
-                                variant={
-                                  awardedKudosIds.includes(sig.submission_id)
-                                    ? 'success'
-                                    : 'outline-success'
-                                }
-                                disabled={
-                                  awardingKudosId === sig.submission_id ||
-                                  awardedKudosIds.includes(sig.submission_id)
-                                }
-                                onClick={() => void handleAwardKudos(sig.submission_id!)}
-                              >
-                                <i className="bi bi-award me-1" aria-hidden="true" />
-                                {awardedKudosIds.includes(sig.submission_id) ? 'تشویق شد' : 'تشویق'}
-                              </Button>
-                            )}
-                          </div>
+                          {st.unreviewedCount > 0 ? (
+                            <Badge bg="secondary">{st.unreviewedCount} بررسی‌نشده</Badge>
+                          ) : (
+                            <span className="text-muted">—</span>
+                          )}
                         </td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="table-responsive">
+                <table className="table table-sm table-hover align-middle mb-0">
+                  <thead>
+                    <tr>
+                      <th>دانشجو</th>
+                      <th>سوال / نمره</th>
+                      <th>ریسک و ۴ محور</th>
+                      <th>بیشترین تشابه</th>
+                      <th>آمار Paste</th>
+                      <th>اسنپ‌شات / ترمینال</th>
+                      <th>زمان فعال</th>
+                      <th>دلایل و اقدام پیشنهادی</th>
+                      <th>عملیات (Verify)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredSignals.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} className="text-center text-muted py-4">
+                          موردی مطابق فیلتر فعلی یافت نشد.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredSignals.map((sig) => {
+                        const axes = getSignalAxes(sig);
+                        const factors = getSignalFactors(sig);
+                        const nextAction = getSignalNextAction(sig);
+                        const reviewMeta = SIGNAL_REVIEW_LABELS[sig.review_status];
+                        const hasRef =
+                          questionHasReference.has(sig.question_id) ||
+                          sig.solution_similarity >= 50 ||
+                          sig.ai_canary_similarity >= 50;
+                        return (
+                          <tr key={sig.id}>
+                            <td>
+                              <div className="fw-semibold">
+                                {formatStudentName(sig.user_id, sig.user_name, sig.uid)}
+                              </div>
+                              <div className="text-muted small">
+                                {formatStudentUid(sig.user_id, sig.uid)}
+                              </div>
+                            </td>
+                            <td>
+                              <div>
+                                <code>{sig.qid}</code>
+                              </div>
+                              <div className="small text-muted">
+                                {sig.submission_score != null
+                                  ? `${Math.round(sig.submission_score * 100)}٪`
+                                  : '—'}
+                              </div>
+                            </td>
+                            <td>
+                              <div
+                                className="d-flex align-items-center gap-1"
+                                title={`امتیاز خام: ${sig.raw_risk_score} | ${DATA_COVERAGE_LABELS[sig.data_coverage]}`}
+                              >
+                                <RiskBadge score={sig.risk_score} />
+                                <span
+                                  className="badge bg-light text-muted border fw-normal"
+                                  style={{ fontSize: '0.68rem' }}
+                                >
+                                  {sig.data_coverage === 'full'
+                                    ? 'کامل'
+                                    : sig.data_coverage === 'partial'
+                                      ? 'جزئی'
+                                      : 'فقط کد'}
+                                </span>
+                              </div>
+                              <div
+                                className="d-flex gap-1 mt-1"
+                                title={axes
+                                  .map(
+                                    (a) =>
+                                      `${a.label}: ${a.score != null ? `${a.score}٪` : 'ناموجود'}`,
+                                  )
+                                  .join(' | ')}
+                              >
+                                {axes.map((a) => (
+                                  <span
+                                    key={a.key}
+                                    style={{
+                                      width: '18px',
+                                      height: '5px',
+                                      borderRadius: '2px',
+                                      display: 'inline-block',
+                                      backgroundColor:
+                                        a.status === 'good'
+                                          ? '#198754'
+                                          : a.status === 'warn'
+                                            ? '#ffc107'
+                                            : a.status === 'bad'
+                                              ? '#dc3545'
+                                              : '#adb5bd',
+                                    }}
+                                  />
+                                ))}
+                              </div>
+                              {sig.review_status !== 'unreviewed' && (
+                                <div className="mt-1">
+                                  <Badge
+                                    bg={reviewMeta.bg}
+                                    text={
+                                      reviewMeta.bg === 'warning' || reviewMeta.bg === 'info'
+                                        ? 'dark'
+                                        : undefined
+                                    }
+                                  >
+                                    {reviewMeta.label}
+                                    {sig.review_stale ? ' (ارسال جدید)' : ''}
+                                  </Badge>
+                                </div>
+                              )}
+                            </td>
+                            <td>{sig.max_similarity > 0 ? `${sig.max_similarity}٪` : '—'}</td>
+                            <td>
+                              {sig.total_pasted_chars > 0 ? (
+                                <div className="text-danger small">
+                                  بیشینه {sig.max_single_paste_chars} / کل {sig.total_pasted_chars}
+                                </div>
+                              ) : (
+                                <span className="text-muted small">۰</span>
+                              )}
+                              {sig.unexplained_chars > 0 && (
+                                <div className="mt-1">
+                                  <Badge
+                                    bg="warning"
+                                    text="dark"
+                                    title="رشد کد در اسنپ‌شات سمت سرور بدون تطابق با تایپ یا Paste کلاینت"
+                                  >
+                                    رشد بدون توضیح: +{sig.unexplained_chars}
+                                  </Badge>
+                                </div>
+                              )}
+                            </td>
+                            <td className="small">
+                              <span>
+                                {sig.snapshot_count} / {sig.terminal_runs}
+                              </span>
+                              {sig.terminal_suspicious_cmds > 0 && (
+                                <div className="mt-1">
+                                  <Badge
+                                    bg="danger"
+                                    title="اجرای دستورات شبکه/دانلود یا base64 در ترمینال"
+                                  >
+                                    <i className="bi bi-terminal-x me-1" aria-hidden="true" />
+                                    {sig.terminal_suspicious_cmds} مشکوک
+                                  </Badge>
+                                </div>
+                              )}
+                            </td>
+                            <td
+                              className="small"
+                              title={`زمان کل از باز کردن سوال: ${formatDuration(sig.solve_seconds)}`}
+                            >
+                              {sig.active_solve_seconds != null
+                                ? formatDuration(sig.active_solve_seconds)
+                                : formatDuration(sig.solve_seconds)}
+                            </td>
+                            <td>
+                              <div className="d-flex flex-wrap gap-1">
+                                {sig.foreign_watermark_uids.length > 0 && (
+                                  <Badge bg="danger">
+                                    <i className="bi bi-fingerprint me-1" aria-hidden="true" />
+                                    واترمارک فایل: {sig.foreign_watermark_uids.join(', ')}
+                                  </Badge>
+                                )}
+                                {sig.cross_term_match_json && (
+                                  <Badge
+                                    bg={sig.cross_term_match_json.is_self_match ? 'info' : 'danger'}
+                                    text={
+                                      sig.cross_term_match_json.is_self_match ? 'dark' : undefined
+                                    }
+                                    title={`تطابق با ${sig.cross_term_match_json.course_instance_name} / ${sig.cross_term_match_json.assessment_tid} (${sig.cross_term_match_json.uid})`}
+                                  >
+                                    <i className="bi bi-clock-history me-1" aria-hidden="true" />
+                                    {sig.cross_term_match_json.is_self_match
+                                      ? `کد خود از ترم قبل: ${sig.cross_term_similarity}٪`
+                                      : `تشابه بین‌ترمی: ${sig.cross_term_similarity}٪ (${sig.cross_term_match_json.course_instance_name})`}
+                                  </Badge>
+                                )}
+                                {factors.length > 0 ? (
+                                  factors.map((f) => (
+                                    <Badge
+                                      key={`${f.code}-${f.label}`}
+                                      bg={
+                                        f.severity === 'critical' || f.severity === 'high'
+                                          ? 'danger'
+                                          : f.severity === 'medium'
+                                            ? 'warning'
+                                            : f.severity === 'mitigating'
+                                              ? 'success'
+                                              : 'light'
+                                      }
+                                      text={
+                                        f.severity === 'medium' ||
+                                        f.severity === 'low' ||
+                                        f.severity === 'advisory'
+                                          ? 'dark'
+                                          : undefined
+                                      }
+                                      className={
+                                        f.severity === 'low' || f.severity === 'advisory'
+                                          ? 'border'
+                                          : undefined
+                                      }
+                                    >
+                                      {f.label} ({f.delta > 0 ? `+${f.delta}` : f.delta})
+                                    </Badge>
+                                  ))
+                                ) : sig.reasons_json.length === 0 ? (
+                                  <span className="text-muted small">عادی</span>
+                                ) : (
+                                  sig.reasons_json.map((r) => (
+                                    <Badge key={r} bg="light" text="dark" className="border">
+                                      {r}
+                                    </Badge>
+                                  ))
+                                )}
+                                {nextAction && nextAction.code !== 'none' && (
+                                  <Badge
+                                    bg={nextAction.variant}
+                                    text={
+                                      nextAction.variant === 'warning' ||
+                                      nextAction.variant === 'info'
+                                        ? 'dark'
+                                        : undefined
+                                    }
+                                  >
+                                    اقدام پیشنهادی: {nextAction.label}
+                                  </Badge>
+                                )}
+                              </div>
+                            </td>
+                            <td>
+                              <div className="d-flex flex-wrap gap-1">
+                                {canEdit && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline-dark"
+                                    onClick={() => openSignalReview(sig)}
+                                  >
+                                    <i className="bi bi-check2-square me-1" aria-hidden="true" />
+                                    بررسی
+                                  </Button>
+                                )}
+                                {sig.workspace_id && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline-primary"
+                                    onClick={() =>
+                                      void openWorkspaceReplay(
+                                        sig.workspace_id!,
+                                        `${formatStudentName(sig.user_id, sig.user_name, sig.uid)} — ${sig.qid}`,
+                                        sig,
+                                      )
+                                    }
+                                  >
+                                    <i className="bi bi-play-circle me-1" aria-hidden="true" />
+                                    بازپخش
+                                  </Button>
+                                )}
+                                {sig.submission_id && hasRef && (
+                                  <Button
+                                    size="sm"
+                                    variant={
+                                      sig.solution_similarity >= 60 ||
+                                      sig.ai_canary_similarity >= 60
+                                        ? 'outline-danger'
+                                        : 'outline-secondary'
+                                    }
+                                    onClick={() => void openReferenceDiff(sig.submission_id!)}
+                                  >
+                                    <i className="bi bi-file-diff me-1" aria-hidden="true" />
+                                    مرجع/AI
+                                  </Button>
+                                )}
+                                {sig.submission_id && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline-secondary"
+                                    onClick={() => void openOralDefense(sig.submission_id!)}
+                                  >
+                                    <i className="bi bi-chat-left-quote me-1" aria-hidden="true" />
+                                    دفاع شفاهی
+                                  </Button>
+                                )}
+                                {canEdit &&
+                                  sig.submission_id &&
+                                  (sig.risk_score < 35 || sig.review_status === 'cleared') && (
+                                    <Button
+                                      size="sm"
+                                      variant={
+                                        awardedKudosIds.includes(sig.submission_id)
+                                          ? 'success'
+                                          : 'outline-success'
+                                      }
+                                      disabled={
+                                        awardingKudosId === sig.submission_id ||
+                                        awardedKudosIds.includes(sig.submission_id)
+                                      }
+                                      onClick={() => void handleAwardKudos(sig.submission_id!)}
+                                    >
+                                      <i className="bi bi-award me-1" aria-hidden="true" />
+                                      {awardedKudosIds.includes(sig.submission_id)
+                                        ? 'تشویق شد'
+                                        : 'تشویق'}
+                                    </Button>
+                                  )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </Tab>
 
@@ -1818,8 +2848,11 @@ export function InstructorAssessmentIntegrity({
                   >
                     {formatStudentName(rp.user_id_a, rp.name_a, rp.uid_a)} ⇄{' '}
                     {formatStudentName(rp.user_id_b, rp.name_b, rp.uid_b)} —{' '}
-                    <strong>{rp.assessment_count} تکلیف</strong> (میانگین {rp.avg_similarity}٪:{' '}
-                    {rp.assessment_tids.join(', ')})
+                    <strong>{rp.assessment_count} تکلیف</strong>
+                    {rp.confirmed_count > 0
+                      ? ` (${rp.confirmed_count} تأییدشده)`
+                      : ''} (میانگین{' '}
+                    {rp.avg_similarity}٪: {rp.assessment_tids.join(', ')})
                   </Badge>
                 ))}
               </div>
@@ -1828,7 +2861,9 @@ export function InstructorAssessmentIntegrity({
 
           <CollusionNetworkGraph
             pairs={filteredPairs}
+            studentSignals={studentSignals}
             patientZeroByCluster={patientZeroByCluster}
+            canaryFreeAiClusters={canaryFreeAiClusters}
             baseUrl={baseUrl}
             formatName={formatStudentName}
             onSelectPair={(pairId) => void openPairDiff(pairId)}
@@ -2332,34 +3367,88 @@ export function InstructorAssessmentIntegrity({
                 </Alert>
               )}
               <div className="row g-3 mb-3">
-                <div className="col-md-6">
-                  <div className="fw-semibold mb-1">
-                    {formatStudentName(diffData.user_id_a, diffData.name_a, diffData.uid_a)} (
-                    {formatStudentUid(diffData.user_id_a, diffData.uid_a)})
-                  </div>
-                  <div className="text-muted small mb-2">
-                    فایل: <code>{diffData.file_name_a}</code> — ارسال:{' '}
-                    {new Date(diffData.submitted_at_a).toLocaleString('fa-IR')}
-                  </div>
-                  <CodeLinesView
-                    code={diffData.code_a}
-                    highlightedLines={diffData.matched_lines.a}
-                  />
-                </div>
-                <div className="col-md-6">
-                  <div className="fw-semibold mb-1">
-                    {formatStudentName(diffData.user_id_b, diffData.name_b, diffData.uid_b)} (
-                    {formatStudentUid(diffData.user_id_b, diffData.uid_b)})
-                  </div>
-                  <div className="text-muted small mb-2">
-                    فایل: <code>{diffData.file_name_b}</code> — ارسال:{' '}
-                    {new Date(diffData.submitted_at_b).toLocaleString('fa-IR')}
-                  </div>
-                  <CodeLinesView
-                    code={diffData.code_b}
-                    highlightedLines={diffData.matched_lines.b}
-                  />
-                </div>
+                {run(() => {
+                  const listA =
+                    diffData.files_a && diffData.files_a.length > 0
+                      ? diffData.files_a
+                      : [{ name: diffData.file_name_a, code: diffData.code_a }];
+                  const listB =
+                    diffData.files_b && diffData.files_b.length > 0
+                      ? diffData.files_b
+                      : [{ name: diffData.file_name_b, code: diffData.code_b }];
+                  const fileA = listA[Math.min(diffFileIdxA, listA.length - 1)];
+                  const fileB = listB[Math.min(diffFileIdxB, listB.length - 1)];
+                  const byFileA = diffData.matched_lines.by_file?.a;
+                  const byFileB = diffData.matched_lines.by_file?.b;
+                  const linesA =
+                    byFileA && Object.hasOwn(byFileA, fileA.name)
+                      ? byFileA[fileA.name]
+                      : diffData.matched_lines.a;
+                  const linesB =
+                    byFileB && Object.hasOwn(byFileB, fileB.name)
+                      ? byFileB[fileB.name]
+                      : diffData.matched_lines.b;
+                  return (
+                    <>
+                      <div className="col-md-6">
+                        <div className="fw-semibold mb-1">
+                          {formatStudentName(diffData.user_id_a, diffData.name_a, diffData.uid_a)} (
+                          {formatStudentUid(diffData.user_id_a, diffData.uid_a)})
+                        </div>
+                        <div className="d-flex align-items-center justify-content-between gap-2 text-muted small mb-2">
+                          <span>
+                            فایل: <code>{fileA.name}</code> — ارسال:{' '}
+                            {new Date(diffData.submitted_at_a).toLocaleString('fa-IR')}
+                          </span>
+                          {listA.length > 1 && (
+                            <Form.Select
+                              size="sm"
+                              aria-label="فایل دانشجوی اول"
+                              style={{ width: 'auto' }}
+                              value={diffFileIdxA}
+                              onChange={(e) => setDiffFileIdxA(Number(e.target.value))}
+                            >
+                              {listA.map((f, idx) => (
+                                <option key={f.name} value={idx}>
+                                  {f.name}
+                                </option>
+                              ))}
+                            </Form.Select>
+                          )}
+                        </div>
+                        <CodeLinesView code={fileA.code} highlightedLines={linesA} />
+                      </div>
+                      <div className="col-md-6">
+                        <div className="fw-semibold mb-1">
+                          {formatStudentName(diffData.user_id_b, diffData.name_b, diffData.uid_b)} (
+                          {formatStudentUid(diffData.user_id_b, diffData.uid_b)})
+                        </div>
+                        <div className="d-flex align-items-center justify-content-between gap-2 text-muted small mb-2">
+                          <span>
+                            فایل: <code>{fileB.name}</code> — ارسال:{' '}
+                            {new Date(diffData.submitted_at_b).toLocaleString('fa-IR')}
+                          </span>
+                          {listB.length > 1 && (
+                            <Form.Select
+                              size="sm"
+                              aria-label="فایل دانشجوی دوم"
+                              style={{ width: 'auto' }}
+                              value={diffFileIdxB}
+                              onChange={(e) => setDiffFileIdxB(Number(e.target.value))}
+                            >
+                              {listB.map((f, idx) => (
+                                <option key={f.name} value={idx}>
+                                  {f.name}
+                                </option>
+                              ))}
+                            </Form.Select>
+                          )}
+                        </div>
+                        <CodeLinesView code={fileB.code} highlightedLines={linesB} />
+                      </div>
+                    </>
+                  );
+                })}
               </div>
 
               {canEdit && (
@@ -2452,24 +3541,38 @@ export function InstructorAssessmentIntegrity({
                 تفکیک ۴محوره اصالت فرآیند حل (Process Authenticity Breakdown)
               </div>
               <div className="row g-2">
-                {computeAuthenticityAxes(replaySignal).map((axis) => (
-                  <div key={axis.label} className="col-6 col-md-3">
+                {getSignalAxes(replaySignal).map((axis) => (
+                  <div key={axis.key} className="col-6 col-md-3" title={axis.details.join(' | ')}>
                     <div className="d-flex justify-content-between small mb-1">
                       <span>{axis.label}</span>
-                      <span className="fw-semibold">{axis.score}٪</span>
+                      <span className="fw-semibold">
+                        {axis.score != null ? `${axis.score}٪` : 'ناموجود'}
+                      </span>
                     </div>
                     <div className="progress" style={{ height: '6px' }}>
                       <div
+                        role="progressbar"
+                        aria-label={axis.label}
+                        aria-valuenow={axis.score ?? 0}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
                         className={`progress-bar ${
-                          axis.score >= 70
+                          axis.status === 'good'
                             ? 'bg-success'
-                            : axis.score >= 40
+                            : axis.status === 'warn'
                               ? 'bg-warning'
-                              : 'bg-danger'
+                              : axis.status === 'bad'
+                                ? 'bg-danger'
+                                : 'bg-secondary bg-opacity-25'
                         }`}
-                        style={{ width: `${axis.score}%` }}
+                        style={{ width: `${axis.score ?? 100}%` }}
                       />
                     </div>
+                    {axis.details.length > 0 && (
+                      <div className="text-muted" style={{ fontSize: '0.7rem' }}>
+                        {axis.details[0]}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -2788,7 +3891,8 @@ export function InstructorAssessmentIntegrity({
                 >
                   {refDiffData.references.map((ref, idx) => (
                     <option key={ref.file_name} value={idx}>
-                      {ref.label}
+                      {ref.label} — AST {ref.ast_similarity}٪ | Containment {ref.containment}٪
+                      {ref.identifier_jaccard > 0 ? ` | شناسه‌ها ${ref.identifier_jaccard}٪` : ''}
                     </option>
                   ))}
                 </Form.Select>
@@ -2799,24 +3903,279 @@ export function InstructorAssessmentIntegrity({
                     Math.min(selectedRefIdx, refDiffData.references.length - 1)
                   ];
                 return (
-                  <div className="row g-3">
-                    <div className="col-md-6">
-                      <div className="fw-semibold small mb-1">
-                        کد دانشجو (<code>{refDiffData.file_name}</code>)
+                  <>
+                    {activeRef.shared_identifiers.length > 0 && (
+                      <div className="mb-2 small">
+                        <span className="text-muted me-1">شناسه‌های غیرمعمول مشترک:</span>
+                        {activeRef.shared_identifiers.map((id) => (
+                          <Badge key={id} bg="warning" text="dark" className="me-1">
+                            <code>{id}</code>
+                          </Badge>
+                        ))}
                       </div>
-                      <CodeLinesView code={refDiffData.student_code} highlightedLines={[]} />
-                    </div>
-                    <div className="col-md-6">
-                      <div className="fw-semibold small mb-1">
-                        {activeRef.label} (<code>{activeRef.file_name}</code>)
+                    )}
+                    <div className="row g-3">
+                      <div className="col-md-6">
+                        <div className="fw-semibold small mb-1">
+                          کد دانشجو (<code>{refDiffData.file_name}</code>)
+                        </div>
+                        <CodeLinesView
+                          code={refDiffData.student_code}
+                          highlightedLines={activeRef.matched_lines.student}
+                        />
                       </div>
-                      <CodeLinesView code={activeRef.code} highlightedLines={[]} />
+                      <div className="col-md-6">
+                        <div className="fw-semibold small mb-1">
+                          {activeRef.label} (<code>{activeRef.file_name}</code>)
+                        </div>
+                        <CodeLinesView
+                          code={activeRef.code}
+                          highlightedLines={activeRef.matched_lines.reference}
+                        />
+                      </div>
                     </div>
-                  </div>
+                  </>
                 );
               })}
             </>
           )}
+        </Modal.Body>
+      </Modal>
+
+      {/* Signal Verify Modal */}
+      <Modal show={reviewingSignal !== null} onHide={() => setReviewingSignal(null)}>
+        <Modal.Header closeButton>
+          <Modal.Title as="h2" className="h5">
+            ثبت نتیجه بررسی پرونده (Verify)
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body>
+          {reviewingSignal && (
+            <>
+              <div className="mb-3 small">
+                <strong>
+                  {formatStudentName(
+                    reviewingSignal.user_id,
+                    reviewingSignal.user_name,
+                    reviewingSignal.uid,
+                  )}
+                </strong>{' '}
+                — سوال <code>{reviewingSignal.qid}</code> (ریسک {reviewingSignal.risk_score} / ۱۰۰)
+              </div>
+              <Form.Group className="mb-3">
+                <Form.Label className="small">وضعیت نهایی پرونده:</Form.Label>
+                <Form.Select
+                  size="sm"
+                  value={sigReviewStatus}
+                  onChange={(e) => setSigReviewStatus(e.target.value as SignalReviewStatus)}
+                >
+                  <option value="unreviewed">بررسی‌نشده</option>
+                  <option value="oral_invited">دعوت به دفاع شفاهی</option>
+                  <option value="suspicious">مشکوک / نیازمند پیگیری</option>
+                  <option value="confirmed">تخلف تأییدشده</option>
+                  <option value="cleared">تبرئه‌شده (اصالت تأیید شد)</option>
+                </Form.Select>
+              </Form.Group>
+              <Form.Group className="mb-3">
+                <Form.Label className="small">یادداشت محرمانه کادر آموزشی:</Form.Label>
+                <Form.Control
+                  as="textarea"
+                  rows={3}
+                  size="sm"
+                  placeholder="مثلاً: در دفاع شفاهی منطق کد را کامل توضیح داد..."
+                  value={sigReviewNotes}
+                  onChange={(e) => setSigReviewNotes(e.target.value)}
+                />
+              </Form.Group>
+              <div className="d-flex justify-content-end gap-2">
+                <Button size="sm" variant="secondary" onClick={() => setReviewingSignal(null)}>
+                  انصراف
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={savingSignalReview}
+                  onClick={() => void saveSignalReview()}
+                >
+                  {savingSignalReview ? 'در حال ذخیره...' : 'ثبت وضعیت'}
+                </Button>
+              </div>
+            </>
+          )}
+        </Modal.Body>
+      </Modal>
+
+      {/* Assessment Integrity Settings & AI Canary Reference Manager Modal */}
+      <Modal show={showSettingsModal} size="lg" onHide={() => setShowSettingsModal(false)}>
+        <Modal.Header closeButton>
+          <Modal.Title as="h2" className="h5">
+            تنظیمات امتیازدهی، سرفصل (Syllabus Policy) و قناری‌های AI
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body>
+          <div className="border rounded p-3 mb-3">
+            <h3 className="h6 mb-2">پروفایل وزن‌دهی تکلیف (Scoring Preset)</h3>
+            <Form.Select
+              size="sm"
+              className="mb-2"
+              value={scoringPreset}
+              onChange={(e) => setScoringPreset(e.target.value as ScoringPreset)}
+            >
+              <option value="standard_homework">استاندارد تمرین منزل (پیش‌فرض)</option>
+              <option value="local_ide_allowed">
+                آزاد با ادیتور لوکال / آپلود (بدون جریمه Paste و زمان)
+              </option>
+              <option value="week1_short_code">تمرین هفته اول / کد کوتاه (کاهش حساسیت AST)</option>
+              <option value="ai_assisted_allowed">
+                استفاده مجاز از AI (سیگنال‌های AI صرفاً اطلاع‌رسانی)
+              </option>
+            </Form.Select>
+            <Form.Check
+              type="switch"
+              id="settings-is-baseline"
+              label="تنظیم این تکلیف به عنوان لنگر تمرین کلاسی حضوری (Baseline)"
+              className="small mb-3"
+              checked={isBaseline}
+              onChange={(e) => setIsBaseline(e.target.checked)}
+            />
+
+            <h4 className="small fw-semibold mb-2">
+              ساختارهای تدریس‌شده / مجاز در این تکلیف (معاف از جریمه AI/سرفصل):
+            </h4>
+            <div className="d-flex flex-wrap gap-3 mb-3">
+              {SYLLABUS_CONSTRUCT_OPTIONS.map((opt) => {
+                const checked = allowedConstructs.includes(opt.code);
+                return (
+                  <Form.Check
+                    key={opt.code}
+                    type="checkbox"
+                    id={`allow-construct-${opt.code}`}
+                    label={opt.label}
+                    className="small"
+                    checked={checked}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        setAllowedConstructs((prev) => [...new Set([...prev, opt.code])]);
+                        setDisallowedConstructs((prev) => prev.filter((c) => c !== opt.code));
+                      } else {
+                        setAllowedConstructs((prev) => prev.filter((c) => c !== opt.code));
+                      }
+                    }}
+                  />
+                );
+              })}
+            </div>
+            <div className="d-flex justify-content-end">
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={savingSettings}
+                onClick={() => void handleSaveSettings()}
+              >
+                {savingSettings ? 'در حال ذخیره...' : 'ذخیره تنظیمات تکلیف'}
+              </Button>
+            </div>
+          </div>
+
+          <div className="border rounded p-3">
+            <h3 className="h6 mb-2">مدیریت پاسخ مرجع و کدهای قناری AI (ذخیره در دیتابیس)</h3>
+            <div className="row g-2 mb-2">
+              <div className="col-md-4">
+                <Form.Select
+                  size="sm"
+                  value={newRefQuestionId}
+                  onChange={(e) => setNewRefQuestionId(e.target.value)}
+                >
+                  {questionOptions.map((q) => (
+                    <option key={q.question_id} value={q.question_id}>
+                      {q.qid}
+                    </option>
+                  ))}
+                </Form.Select>
+              </div>
+              <div className="col-md-3">
+                <Form.Select
+                  size="sm"
+                  value={newRefKind}
+                  onChange={(e) => setNewRefKind(e.target.value as 'solution' | 'ai_canary')}
+                >
+                  <option value="ai_canary">قناری AI (ChatGPT/DeepSeek/...)</option>
+                  <option value="solution">راه‌حل مرجع استاد</option>
+                </Form.Select>
+              </div>
+              <div className="col-md-5">
+                <Form.Control
+                  size="sm"
+                  type="text"
+                  placeholder="برچسب (مثلاً ChatGPT-4o فارسی)"
+                  value={newRefLabel}
+                  onChange={(e) => setNewRefLabel(e.target.value)}
+                />
+              </div>
+            </div>
+            <Form.Control
+              as="textarea"
+              rows={4}
+              size="sm"
+              dir="ltr"
+              className="font-monospace mb-2"
+              placeholder="# Paste Python reference or AI canary code here..."
+              value={newRefCode}
+              onChange={(e) => setNewRefCode(e.target.value)}
+            />
+            <div className="d-flex justify-content-end mb-3">
+              <Button
+                size="sm"
+                variant="success"
+                disabled={
+                  savingRef || !newRefQuestionId || !newRefLabel.trim() || !newRefCode.trim()
+                }
+                onClick={() => void handleAddQuestionReference()}
+              >
+                {savingRef ? 'در حال افزودن...' : 'افزودن کد مرجع / قناری'}
+              </Button>
+            </div>
+
+            {questionReferences.length > 0 && (
+              <div className="table-responsive">
+                <table className="table table-sm align-middle mb-0">
+                  <thead>
+                    <tr>
+                      <th>سوال</th>
+                      <th>نوع</th>
+                      <th>برچسب</th>
+                      <th>عملیات</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {questionReferences.map((r) => (
+                      <tr key={r.id}>
+                        <td>
+                          <code>{r.qid}</code>
+                        </td>
+                        <td>
+                          <Badge bg={r.kind === 'ai_canary' ? 'danger' : 'primary'}>
+                            {r.kind === 'ai_canary' ? 'قناری AI' : 'مرجع'}
+                          </Badge>
+                        </td>
+                        <td className="small">{r.label}</td>
+                        <td>
+                          <Button
+                            size="sm"
+                            variant="outline-danger"
+                            className="py-0 px-2"
+                            onClick={() => void handleDeleteQuestionReference(r.id)}
+                          >
+                            حذف
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </Modal.Body>
       </Modal>
 

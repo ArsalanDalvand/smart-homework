@@ -12,6 +12,7 @@ WITH
     WHERE
       a.course_instance_id = $course_instance_id
       AND a.deleted_at IS NULL
+      AND r.status = 'completed'
     ORDER BY
       r.assessment_id,
       r.created_at DESC,
@@ -26,7 +27,9 @@ SELECT
   COALESCE((lr.summary_json ->> 'total_submissions')::integer, 0) AS total_submissions,
   COALESCE((lr.summary_json ->> 'high_risk_count')::integer, 0) AS high_risk_count,
   COALESCE((lr.summary_json ->> 'medium_risk_count')::integer, 0) AS medium_risk_count,
-  COALESCE((lr.summary_json ->> 'flagged_pairs')::integer, 0) AS flagged_pairs
+  COALESCE((lr.summary_json ->> 'flagged_pairs')::integer, 0) AS flagged_pairs,
+  COALESCE((lr.summary_json ->> 'scoring_version')::integer, 1) AS scoring_version,
+  COALESCE(lr.summary_json ->> 'scoring_preset', ais.scoring_preset, 'standard_homework') AS scoring_preset
 FROM
   assessments AS a
   LEFT JOIN assessment_integrity_settings AS ais ON (ais.assessment_id = a.id)
@@ -51,6 +54,7 @@ WITH
     WHERE
       a.course_instance_id = $course_instance_id
       AND a.deleted_at IS NULL
+      AND r.status = 'completed'
     ORDER BY
       r.assessment_id,
       r.created_at DESC,
@@ -62,12 +66,22 @@ WITH
       GREATEST(p.user_id_a, p.user_id_b) AS user_b,
       lr.assessment_id,
       lr.assessment_tid,
-      MAX(p.ast_similarity) AS max_sim
+      MAX(GREATEST(p.ast_similarity, p.containment)) AS max_sim,
+      COUNT(*)::integer AS q_pair_count,
+      COUNT(*) FILTER (
+        WHERE
+          p.review_status = 'confirmed'
+      )::integer AS confirmed_cnt,
+      COUNT(*) FILTER (
+        WHERE
+          p.review_status = 'suspicious'
+      )::integer AS suspicious_cnt
     FROM
       integrity_similarity_pairs AS p
       JOIN latest_runs AS lr ON (lr.run_id = p.run_id)
     WHERE
       p.review_status != 'cleared'
+      AND p.is_suppressed = FALSE
       AND NOT EXISTS (
         SELECT
           1
@@ -93,6 +107,9 @@ SELECT
   ub.name AS name_b,
   COUNT(DISTINCT np.assessment_id)::integer AS assessment_count,
   ROUND(AVG(np.max_sim)::numeric, 1)::double precision AS avg_similarity,
+  SUM(np.confirmed_cnt)::integer AS confirmed_count,
+  SUM(np.suspicious_cnt)::integer AS suspicious_count,
+  SUM(np.q_pair_count)::integer AS total_question_pairs,
   ARRAY_AGG(
     np.assessment_tid
     ORDER BY
@@ -112,6 +129,7 @@ GROUP BY
 HAVING
   COUNT(DISTINCT np.assessment_id) >= 2
 ORDER BY
+  confirmed_count DESC,
   assessment_count DESC,
   avg_similarity DESC
 LIMIT
@@ -166,6 +184,7 @@ WITH
     WHERE
       a.course_instance_id = $course_instance_id
       AND a.deleted_at IS NULL
+      AND r.status = 'completed'
     ORDER BY
       r.assessment_id,
       r.created_at DESC,
@@ -210,6 +229,7 @@ WITH
       COUNT(*) FILTER (
         WHERE
           s.risk_score >= 65
+          AND s.review_status != 'cleared'
       )::integer AS high_risk_count,
       COALESCE(ROUND(AVG(s.total_pasted_chars)::numeric, 0), 0)::integer AS avg_pasted_chars
     FROM
@@ -270,6 +290,71 @@ ORDER BY
 LIMIT
   25;
 
+-- BLOCK select_signal_precision_stats
+WITH
+  latest_runs AS (
+    SELECT DISTINCT
+      ON (r.assessment_id) r.id AS run_id,
+      r.assessment_id
+    FROM
+      assessment_integrity_runs AS r
+      JOIN assessments AS a ON (a.id = r.assessment_id)
+    WHERE
+      a.course_instance_id = $course_instance_id
+      AND a.deleted_at IS NULL
+      AND r.status = 'completed'
+    ORDER BY
+      r.assessment_id,
+      r.created_at DESC,
+      r.id DESC
+  ),
+  reviewed_factors AS (
+    SELECT
+      f ->> 'code' AS signal_code,
+      s.review_status
+    FROM
+      integrity_student_signals AS s
+      JOIN latest_runs AS lr ON (lr.run_id = s.run_id)
+      CROSS JOIN LATERAL JSONB_ARRAY_ELEMENTS(
+        CASE
+          WHEN JSONB_TYPEOF(s.process_metrics_json -> 'factors') = 'array' THEN s.process_metrics_json -> 'factors'
+          ELSE '[]'::jsonb
+        END
+      ) AS f
+    WHERE
+      s.review_status IN ('confirmed', 'cleared')
+      AND COALESCE((f ->> 'delta')::integer, 0) > 0
+  )
+SELECT
+  signal_code,
+  COUNT(*) FILTER (
+    WHERE
+      review_status = 'confirmed'
+  )::integer AS confirmed_count,
+  COUNT(*) FILTER (
+    WHERE
+      review_status = 'cleared'
+  )::integer AS cleared_count,
+  COUNT(*)::integer AS total_reviewed
+FROM
+  reviewed_factors
+WHERE
+  signal_code IS NOT NULL
+GROUP BY
+  signal_code
+HAVING
+  COUNT(*) >= 5
+ORDER BY
+  (
+    COUNT(*) FILTER (
+      WHERE
+        review_status = 'confirmed'
+    )::double precision / GREATEST(1, COUNT(*))
+  ) DESC,
+  total_reviewed DESC
+LIMIT
+  20;
+
 -- BLOCK select_snapshot_storage_stats
 SELECT
   COUNT(wcs.id)::integer AS total_snapshots,
@@ -296,7 +381,10 @@ WITH
     WHERE
       a.course_instance_id = $course_instance_id
       AND s.workspace_id IS NOT NULL
-      AND s.risk_score >= 35
+      AND (
+        s.risk_score >= 35
+        OR s.review_status IN ('oral_invited', 'suspicious', 'confirmed')
+      )
     UNION
     SELECT DISTINCT
       v.workspace_id
@@ -312,6 +400,7 @@ WITH
       a.course_instance_id = $course_instance_id
       AND v.workspace_id IS NOT NULL
       AND p.review_status != 'cleared'
+      AND p.is_suppressed = FALSE
   ),
   ranked AS (
     SELECT

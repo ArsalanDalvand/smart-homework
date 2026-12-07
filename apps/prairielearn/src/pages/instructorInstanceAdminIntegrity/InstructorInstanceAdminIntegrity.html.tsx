@@ -7,6 +7,7 @@ import type {
   ChronicallyStrugglingRow,
   CleanCodeLeaderRow,
   QuestionHealthRow,
+  SignalPrecisionRow,
   SnapshotStorageStats,
 } from '../../lib/course-instance-integrity.js';
 
@@ -125,6 +126,7 @@ export function InstructorInstanceAdminIntegrity({
   chronicallyStruggling,
   questionHealth,
   cleanCodeLeaders,
+  signalPrecision = [],
   storageStats,
 }: {
   courseInstanceName: string;
@@ -136,6 +138,7 @@ export function InstructorInstanceAdminIntegrity({
   chronicallyStruggling: ChronicallyStrugglingRow[];
   questionHealth: QuestionHealthRow[];
   cleanCodeLeaders: CleanCodeLeaderRow[];
+  signalPrecision?: SignalPrecisionRow[];
   storageStats: SnapshotStorageStats;
 }) {
   const [retentionDays, setRetentionDays] = useState(30);
@@ -143,6 +146,9 @@ export function InstructorInstanceAdminIntegrity({
   const totalHighRisk = assessments.reduce((sum, a) => sum + a.high_risk_count, 0);
   const totalPairs = assessments.reduce((sum, a) => sum + a.flagged_pairs, 0);
   const baselineCount = assessments.filter((a) => a.is_baseline).length;
+  const scoringVersions = new Set(
+    assessments.filter((a) => a.last_run_at != null).map((a) => a.scoring_version),
+  );
 
   return (
     <div dir="rtl">
@@ -197,11 +203,65 @@ export function InstructorInstanceAdminIntegrity({
 
       <Tabs defaultActiveKey="overview" className="mb-3">
         <Tab eventKey="overview" title={`روند تکالیف (${assessments.length})`}>
+          {scoringVersions.size > 1 && (
+            <Alert variant="info" className="small py-2">
+              توجه: برخی تکالیف با نسخه قدیمی فرمول امتیازدهی (v1) و برخی با نسخه جدید (v2) تحلیل
+              شده‌اند. برای مقایسه دقیق‌تر روند ترم، تکالیف قدیمی را مجدداً تحلیل کنید.
+            </Alert>
+          )}
           <div className="card mb-4">
             <div className="card-body">
               <AssessmentRiskTrendChart assessments={assessments} />
             </div>
           </div>
+
+          {signalPrecision.length > 0 && (
+            <div className="card mb-4">
+              <div className="card-header fw-semibold">
+                دقت واقعی سیگنال‌ها بر اساس بررسی‌های کادر آموزشی (TA Precision Feedback)
+              </div>
+              <div className="table-responsive">
+                <table className="table table-sm align-middle mb-0">
+                  <thead>
+                    <tr>
+                      <th>کد سیگنال</th>
+                      <th>تأییدشده</th>
+                      <th>تبرئه‌شده</th>
+                      <th>دقت (Precision)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {signalPrecision.map((sp) => {
+                      const pct = Math.round(
+                        (sp.confirmed_count / Math.max(1, sp.total_reviewed)) * 100,
+                      );
+                      return (
+                        <tr key={sp.signal_code}>
+                          <td>
+                            <code>{sp.signal_code}</code>
+                          </td>
+                          <td>
+                            <Badge bg="danger">{sp.confirmed_count}</Badge>
+                          </td>
+                          <td>
+                            <Badge bg="success">{sp.cleared_count}</Badge>
+                          </td>
+                          <td>
+                            <Badge
+                              bg={pct >= 70 ? 'success' : pct >= 40 ? 'warning' : 'secondary'}
+                              text={pct >= 40 && pct < 70 ? 'dark' : undefined}
+                            >
+                              {pct}٪ ({sp.total_reviewed} پرونده)
+                            </Badge>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           <div className="card">
             <div className="card-header fw-semibold">وضعیت تحلیل یکپارچگی به تفکیک تکالیف ترم</div>
@@ -284,14 +344,15 @@ export function InstructorInstanceAdminIntegrity({
                     <th>دانشجوی اول</th>
                     <th>دانشجوی دوم</th>
                     <th>تعداد تکالیف مشابه</th>
-                    <th>میانگین تشابه AST</th>
+                    <th>تأییدشده / مشکوک</th>
+                    <th>میانگین بیشینه تشابه</th>
                     <th>تکالیف مشترک</th>
                   </tr>
                 </thead>
                 <tbody>
                   {repeatPairs.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="text-center text-muted py-4">
+                      <td colSpan={6} className="text-center text-muted py-4">
                         جفت تکراری در طول ترم ثبت نشده است.
                       </td>
                     </tr>
@@ -307,7 +368,27 @@ export function InstructorInstanceAdminIntegrity({
                           <div className="small text-muted">{rp.uid_b}</div>
                         </td>
                         <td>
-                          <Badge bg="danger">{rp.assessment_count} تکلیف</Badge>
+                          <Badge bg="danger">{rp.assessment_count} تکلیف</Badge>{' '}
+                          {rp.total_question_pairs > 0 && (
+                            <span className="small text-muted">
+                              ({rp.total_question_pairs} سوال)
+                            </span>
+                          )}
+                        </td>
+                        <td>
+                          {rp.confirmed_count > 0 && (
+                            <Badge bg="danger" className="me-1">
+                              {rp.confirmed_count} تأییدشده
+                            </Badge>
+                          )}
+                          {rp.suspicious_count > 0 && (
+                            <Badge bg="warning" text="dark">
+                              {rp.suspicious_count} مشکوک
+                            </Badge>
+                          )}
+                          {rp.confirmed_count === 0 && rp.suspicious_count === 0 && (
+                            <span className="text-muted small">بررسی‌نشده</span>
+                          )}
                         </td>
                         <td>{rp.avg_similarity}٪</td>
                         <td>

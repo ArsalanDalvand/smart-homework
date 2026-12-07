@@ -10,9 +10,22 @@ import { DateFromISOString, IdSchema } from '@prairielearn/zod';
 
 import { config } from './config.js';
 import {
+  type PatientZeroResult,
+  computePatientZeroByCluster,
+  detectCanaryFreeAiClusters,
+  extractAllPythonFiles,
+} from './integrity/collusion-heuristics.js';
+import {
+  SCORING_VERSION,
+  type ScoringPreset,
+  computeActiveSolveBaselineStats,
+  computeStudentIntegrityScore,
+  computeUnexplainedChars,
+} from './integrity/scoring.js';
+import { aggregateBaselineProfiles, computeStylometryDrift } from './integrity/stylometry-drift.js';
+import {
   computeAppendOnlyRatio,
   computeMaxBurstPaste60s,
-  evaluateLinearTranscription,
 } from './integrity/telemetry-heuristics.js';
 import { decodeUserWatermarks } from './integrity/watermark.js';
 
@@ -22,11 +35,29 @@ const ANALYZER_SCRIPT = path.join(
   'integrity',
   'analyze_assessment.py',
 );
+const ALGO_VERSION = 2;
+const BATCH_CHUNK_SIZE = 250;
 
 const SubmittedFileSchema = z.object({
   name: z.string(),
   contents: z.string(),
 });
+
+const ScoringPresetSchema = z.enum([
+  'standard_homework',
+  'local_ide_allowed',
+  'week1_short_code',
+  'ai_assisted_allowed',
+]);
+
+const SignalReviewStatusSchema = z.enum([
+  'unreviewed',
+  'oral_invited',
+  'suspicious',
+  'confirmed',
+  'cleared',
+]);
+export type SignalReviewStatus = z.infer<typeof SignalReviewStatusSchema>;
 
 const CodeSubmissionRowSchema = z.object({
   question_id: IdSchema,
@@ -44,6 +75,7 @@ const CodeSubmissionRowSchema = z.object({
   score: z.number().nullable(),
   number_attempts: z.number().int().default(1),
   submitted_at: DateFromISOString,
+  first_best_submitted_at: DateFromISOString,
   variant_created_at: DateFromISOString,
   solve_seconds: z.number().int().nullable(),
   submitted_files: z.array(SubmittedFileSchema).nullable(),
@@ -66,9 +98,11 @@ const TelemetrySummaryRowSchema = z.object({
   total_undos: z.number().int().default(0),
   total_cursor_navs: z.number().int().default(0),
   total_pauses_5s: z.number().int().default(0),
+  total_active_seconds: z.number().int().default(0),
   snapshot_count: z.number().int(),
   snapshot_max_chars: z.number().int().default(0),
   max_snapshot_jump: z.number().int().default(0),
+  first_edit_at: DateFromISOString.nullable().default(null),
 });
 
 const PriorReviewedPairSchema = z.object({
@@ -83,16 +117,42 @@ const PriorReviewedPairSchema = z.object({
   reviewed_at: DateFromISOString.nullable(),
 });
 
+const PriorReviewedSignalSchema = z.object({
+  question_id: IdSchema,
+  user_id: IdSchema,
+  submission_id: IdSchema.nullable(),
+  review_status: SignalReviewStatusSchema,
+  reviewer_notes: z.string().nullable(),
+  reviewed_by_user_id: IdSchema.nullable(),
+  reviewed_at: DateFromISOString.nullable(),
+});
+
 const AiSignalSchema = z.object({
   code: z.string(),
   label: z.string(),
+  severity: z.enum(['strong', 'medium', 'weak']).optional(),
+  line: z.number().int().optional(),
 });
 
 const StylometrySchema = z.object({
+  var_count: z.number().int().default(0),
   avg_var_len: z.number().default(0),
   naming_style: z.string().default('unknown'),
   comment_lines: z.number().int().default(0),
+  code_lines: z.number().int().default(0),
+  comment_density: z.number().default(0),
+  comment_lang: z.string().default('none'),
+  pep8_spacing_ratio: z.number().default(0),
+  quote_style: z.string().default('none'),
+  string_format_style: z.string().default('none'),
+  blank_line_ratio: z.number().default(0),
+  input_idiom: z.string().default('other'),
+  cyclomatic_complexity: z.number().int().default(0),
+  max_nesting_depth: z.number().int().default(0),
+  func_count: z.number().int().default(0),
+  early_return_ratio: z.number().default(0),
   ast_node_count: z.number().int().default(0),
+  construct_codes: z.array(z.string()).default([]),
 });
 export type StylometryMetrics = z.infer<typeof StylometrySchema>;
 
@@ -108,10 +168,23 @@ const CrossTermMatchSchema = z.object({
   course_instance_name: z.string(),
   assessment_tid: z.string(),
   uid: z.string(),
+  is_self_match: z.boolean().default(false),
 });
 export type CrossTermMatch = z.infer<typeof CrossTermMatchSchema>;
 
+const MassConvergenceAlertSchema = z.object({
+  question_id: IdSchema,
+  converged_count: z.number().int(),
+  total_count: z.number().int(),
+  converged_pct: z.number().int(),
+  dropped_fp_count: z.number().int(),
+  median_ast_tokens: z.number().int(),
+  largest_identical_group: z.number().int(),
+});
+export type MassConvergenceAlert = z.infer<typeof MassConvergenceAlertSchema>;
+
 const PythonAnalyzerOutputSchema = z.object({
+  algo_version: z.number().int().default(2),
   pairs: z.array(
     z.object({
       question_id: IdSchema,
@@ -121,12 +194,20 @@ const PythonAnalyzerOutputSchema = z.object({
       submission_id_b: IdSchema,
       ast_similarity: z.number(),
       containment: z.number(),
+      shared_fp_count: z.number().int().default(0),
+      is_suppressed: z.boolean().default(false),
       cluster_id: z.number().int().nullable(),
       shared_bug_signal: z.boolean(),
       time_gap_seconds: z.number().int().nullable(),
       matched_lines: z.object({
         a: z.array(z.number().int()),
         b: z.array(z.number().int()),
+        by_file: z
+          .object({
+            a: z.record(z.string(), z.array(z.number().int())),
+            b: z.record(z.string(), z.array(z.number().int())),
+          })
+          .optional(),
       }),
     }),
   ),
@@ -140,28 +221,45 @@ const PythonAnalyzerOutputSchema = z.object({
         z.object({
           solution_similarity: z.number(),
           ai_canary_similarity: z.number(),
+          matched_canary_name: z.string().nullable().default(null),
+          solution_id_jaccard: z.number().default(0),
+          canary_id_jaccard: z.number().default(0),
         }),
       ),
     )
     .default({}),
   strategies: z.record(z.string(), z.array(StrategyClusterSchema)).default({}),
-  submission_fps: z.record(z.string(), z.record(z.string(), z.array(z.string()))).default({}),
+  submission_fps: z
+    .record(
+      z.string(),
+      z.record(
+        z.string(),
+        z.object({
+          hashes: z.array(z.string()),
+          fp_count: z.number().int(),
+        }),
+      ),
+    )
+    .default({}),
   cross_term_matches: z.record(z.string(), z.record(z.string(), CrossTermMatchSchema)).default({}),
+  mass_convergence_alerts: z.array(MassConvergenceAlertSchema).default([]),
   stats: z
     .object({
       dropped_common_fps: z.number().int().default(0),
       skipped_short_submissions: z.number().int().default(0),
+      suppressed_pairs: z.number().int().default(0),
     })
-    .default({ dropped_common_fps: 0, skipped_short_submissions: 0 }),
+    .default({ dropped_common_fps: 0, skipped_short_submissions: 0, suppressed_pairs: 0 }),
 });
 
 export const IntegrityRunSchema = z.object({
   id: IdSchema,
   assessment_id: IdSchema,
-  status: z.string(),
+  status: z.enum(['running', 'completed', 'failed']),
   threshold_pct: z.number(),
   summary_json: z.record(z.string(), z.unknown()),
   created_at: DateFromISOString,
+  completed_at: DateFromISOString.nullable().default(null),
 });
 
 export const StudentSignalRowSchema = z.object({
@@ -176,6 +274,8 @@ export const StudentSignalRowSchema = z.object({
   workspace_id: IdSchema.nullable(),
   submission_id: IdSchema.nullable(),
   risk_score: z.number().int(),
+  raw_risk_score: z.number().int().default(0),
+  submission_score: z.number().nullable().default(null),
   max_similarity: z.number(),
   total_pasted_chars: z.number().int(),
   max_single_paste_chars: z.number().int(),
@@ -185,6 +285,9 @@ export const StudentSignalRowSchema = z.object({
   terminal_suspicious_cmds: z.number().int().default(0),
   unexplained_chars: z.number().int().default(0),
   solve_seconds: z.number().int().nullable(),
+  active_solve_seconds: z.number().int().nullable().default(null),
+  data_coverage: z.enum(['full', 'partial', 'code_only']).default('code_only'),
+  drift_score: z.number().int().default(0),
   solution_similarity: z.number().default(0),
   ai_canary_similarity: z.number().default(0),
   cross_term_similarity: z.number().default(0),
@@ -192,17 +295,34 @@ export const StudentSignalRowSchema = z.object({
   foreign_watermark_uids: z.array(z.string()).default([]),
   process_metrics_json: z.record(z.string(), z.unknown()).default({}),
   stylometry_json: StylometrySchema.default({
+    var_count: 0,
     avg_var_len: 0,
     naming_style: 'unknown',
     comment_lines: 0,
+    code_lines: 0,
+    comment_density: 0,
+    comment_lang: 'none',
+    pep8_spacing_ratio: 0,
+    quote_style: 'none',
+    string_format_style: 'none',
+    blank_line_ratio: 0,
+    input_idiom: 'other',
+    cyclomatic_complexity: 0,
+    max_nesting_depth: 0,
+    func_count: 0,
+    early_return_ratio: 0,
     ast_node_count: 0,
+    construct_codes: [],
   }),
   ai_signals_json: z.array(AiSignalSchema),
   reasons_json: z.array(z.string()),
+  review_status: SignalReviewStatusSchema.default('unreviewed'),
+  review_stale: z.boolean().default(false),
+  reviewer_notes: z.string().nullable().default(null),
 });
 export type StudentSignalRow = z.infer<typeof StudentSignalRowSchema>;
 
-export const SimilarityPairRowSchema = z.object({
+const SimilarityPairDbRowSchema = z.object({
   id: IdSchema,
   question_id: IdSchema,
   qid: z.string(),
@@ -215,20 +335,61 @@ export const SimilarityPairRowSchema = z.object({
   name_b: z.string().nullable(),
   submission_id_a: IdSchema,
   submission_id_b: IdSchema,
+  submitted_at_a: DateFromISOString,
+  submitted_at_b: DateFromISOString,
   ast_similarity: z.number(),
   containment: z.number(),
+  shared_fp_count: z.number().int().default(0),
+  is_suppressed: z.boolean().default(false),
   cluster_id: z.number().int().nullable(),
   shared_bug_signal: z.boolean(),
   time_gap_seconds: z.number().int().nullable(),
   matched_lines_json: z.object({
     a: z.array(z.number().int()).default([]),
     b: z.array(z.number().int()).default([]),
+    by_file: z
+      .object({
+        a: z.record(z.string(), z.array(z.number().int())),
+        b: z.record(z.string(), z.array(z.number().int())),
+      })
+      .optional(),
   }),
   review_status: z.enum(['unreviewed', 'suspicious', 'confirmed', 'cleared']),
   review_stale: z.boolean().default(false),
   reviewer_notes: z.string().nullable(),
 });
-export type SimilarityPairRow = z.infer<typeof SimilarityPairRowSchema>;
+
+export interface SimilarityPairRow {
+  id: string;
+  question_id: string;
+  qid: string;
+  question_title: string | null;
+  user_id_a: string;
+  uid_a: string;
+  name_a: string | null;
+  user_id_b: string;
+  uid_b: string;
+  name_b: string | null;
+  submission_id_a: string;
+  submission_id_b: string;
+  submitted_at_a: string;
+  submitted_at_b: string;
+  ast_similarity: number;
+  containment: number;
+  shared_fp_count: number;
+  is_suppressed: boolean;
+  cluster_id: number | null;
+  shared_bug_signal: boolean;
+  time_gap_seconds: number | null;
+  matched_lines_json: {
+    a: number[];
+    b: number[];
+    by_file?: { a: Record<string, number[]>; b: Record<string, number[]> };
+  };
+  review_status: 'unreviewed' | 'suspicious' | 'confirmed' | 'cleared';
+  review_stale: boolean;
+  reviewer_notes: string | null;
+}
 
 export const ErrorHeatmapRowSchema = z.object({
   question_id: IdSchema,
@@ -274,16 +435,14 @@ export const RepeatPairRowSchema = z.object({
   name_b: z.string().nullable(),
   assessment_count: z.number().int(),
   avg_similarity: z.number(),
+  confirmed_count: z.number().int().default(0),
+  suspicious_count: z.number().int().default(0),
+  total_question_pairs: z.number().int().default(0),
   assessment_tids: z.array(z.string()),
 });
 export type RepeatPairRow = z.infer<typeof RepeatPairRowSchema>;
 
-export interface PatientZeroInfo {
-  user_id: string;
-  uid: string;
-  name: string | null;
-  reason: string;
-}
+export type PatientZeroInfo = PatientZeroResult;
 
 const SubmissionHourTimelineDbRowSchema = z.object({
   hour_bucket: DateFromISOString,
@@ -321,24 +480,182 @@ export interface WhitelistedPairRow {
   created_at: string;
 }
 
+export interface QuestionReferenceRow {
+  id: string;
+  question_id: string;
+  qid: string;
+  kind: 'solution' | 'ai_canary';
+  label: string;
+  code_text: string;
+  updated_at: string;
+}
+
+export interface AssessmentQuestionOption {
+  question_id: string;
+  qid: string;
+  question_title: string | null;
+}
+
 export const StudentStylometryHistoryRowSchema = z.object({
   assessment_tid: z.string(),
   assessment_title: z.string().nullable(),
+  is_baseline: z.boolean().default(false),
   qid: z.string(),
   risk_score: z.number().int(),
   max_similarity: z.number(),
   total_pasted_chars: z.number().int(),
   total_typed_chars: z.number().int(),
+  unexplained_chars: z.number().int().default(0),
   snapshot_count: z.number().int(),
   terminal_runs: z.number().int(),
+  active_solve_seconds: z.number().int().nullable().default(null),
+  drift_score: z.number().int().default(0),
+  review_status: SignalReviewStatusSchema.default('unreviewed'),
   stylometry_json: StylometrySchema.default({
+    var_count: 0,
     avg_var_len: 0,
     naming_style: 'unknown',
     comment_lines: 0,
+    code_lines: 0,
+    comment_density: 0,
+    comment_lang: 'none',
+    pep8_spacing_ratio: 0,
+    quote_style: 'none',
+    string_format_style: 'none',
+    blank_line_ratio: 0,
+    input_idiom: 'other',
+    cyclomatic_complexity: 0,
+    max_nesting_depth: 0,
+    func_count: 0,
+    early_return_ratio: 0,
     ast_node_count: 0,
+    construct_codes: [],
   }),
+  ai_signals_json: z.array(AiSignalSchema).default([]),
 });
 export type StudentStylometryHistoryRow = z.infer<typeof StudentStylometryHistoryRowSchema>;
+
+export const WorkspaceSnapshotRowSchema = z.object({
+  id: IdSchema,
+  workspace_version: z.number().int().default(1),
+  file_name: z.string(),
+  content_text: z.string(),
+  char_count: z.number().int(),
+  line_count: z.number().int(),
+  char_delta: z.number().int(),
+  line_delta: z.number().int(),
+  is_submit: z.boolean().default(false),
+  trigger_source: z.string(),
+  created_at: DateFromISOString,
+});
+export type WorkspaceSnapshotRow = z.infer<typeof WorkspaceSnapshotRowSchema>;
+
+export const WorkspaceTelemetryRowSchema = z.object({
+  id: IdSchema,
+  event_type: z.string(),
+  source_area: z.string().default('editor'),
+  pasted_chars: z.number().int(),
+  pasted_lines: z.number().int(),
+  typed_chars: z.number().int(),
+  active_seconds: z.number().int(),
+  created_at: DateFromISOString,
+});
+export type WorkspaceTelemetryRow = z.infer<typeof WorkspaceTelemetryRowSchema>;
+
+function canonicalPairKey(a: string, b: string): string {
+  const na = Number(a);
+  const nb = Number(b);
+  if (Number.isFinite(na) && Number.isFinite(nb)) {
+    return na <= nb ? `${a}:${b}` : `${b}:${a}`;
+  }
+  return a <= b ? `${a}:${b}` : `${b}:${a}`;
+}
+
+function invokePythonScript<T>(
+  args: string[],
+  payload: unknown,
+  schema: z.ZodType<T>,
+  options: { timeoutMs?: number; maxStdoutBytes?: number; maxStderrBytes?: number } = {},
+): Promise<T> {
+  const timeoutMs = options.timeoutMs ?? 120_000;
+  const maxStdoutBytes = options.maxStdoutBytes ?? 50 * 1024 * 1024;
+  const maxStderrBytes = options.maxStderrBytes ?? 256 * 1024;
+
+  return new Promise((resolve, reject) => {
+    const child = spawn('python3', [ANALYZER_SCRIPT, ...args], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    let settled = false;
+    const finish = (err: Error | null, val?: T) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+      if (err) reject(err);
+      else resolve(val as T);
+    };
+
+    let killTimer: NodeJS.Timeout | null = null;
+    const terminateChild = (reason: string) => {
+      child.kill('SIGTERM');
+      killTimer = setTimeout(() => {
+        child.kill('SIGKILL');
+      }, 3000);
+      finish(new Error(reason));
+    };
+
+    const timer = setTimeout(() => {
+      terminateChild(`Python integrity script timed out after ${timeoutMs}ms`);
+    }, timeoutMs);
+
+    const stdoutChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    const stderrChunks: Buffer[] = [];
+    let stderrBytes = 0;
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdoutBytes += chunk.length;
+      if (stdoutBytes > maxStdoutBytes) {
+        terminateChild(`Python integrity output exceeded ${maxStdoutBytes} bytes`);
+        return;
+      }
+      stdoutChunks.push(chunk);
+    });
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (stderrBytes < maxStderrBytes) {
+        stderrChunks.push(chunk.subarray(0, maxStderrBytes - stderrBytes));
+        stderrBytes += chunk.length;
+      }
+    });
+
+    child.stdin.on('error', () => {
+      // Ignore EPIPE when child exits early
+    });
+
+    child.on('error', (err) => finish(err));
+
+    child.on('close', (code) => {
+      const stdout = Buffer.concat(stdoutChunks).toString('utf8');
+      const stderr = Buffer.concat(stderrChunks).toString('utf8');
+      if (code !== 0) {
+        finish(
+          new Error(`Python integrity script exited with code ${code}: ${stderr.slice(0, 500)}`),
+        );
+        return;
+      }
+      try {
+        finish(null, schema.parse(JSON.parse(stdout)));
+      } catch (err) {
+        finish(new Error(`Failed to parse Python integrity output: ${String(err)}`));
+      }
+    });
+
+    child.stdin.write(JSON.stringify(payload));
+    child.stdin.end();
+  });
+}
 
 async function readTerminalTelemetryForWorkspace(
   workspaceId: string | null,
@@ -432,111 +749,74 @@ async function loadQuestionStarterFiles(
 
   return {
     starterCodes,
-    // Add 32-char allowance for invisible student comment watermark overhead
     primaryStarterCharCount: primaryStarterCharCount > 0 ? primaryStarterCharCount + 32 : 0,
   };
 }
 
-export const WorkspaceSnapshotRowSchema = z.object({
-  id: IdSchema,
-  workspace_version: z.number().int().default(1),
-  file_name: z.string(),
-  content_text: z.string(),
-  char_count: z.number().int(),
-  line_count: z.number().int(),
-  char_delta: z.number().int(),
-  line_delta: z.number().int(),
-  is_submit: z.boolean().default(false),
-  trigger_source: z.string(),
-  created_at: DateFromISOString,
-});
-export type WorkspaceSnapshotRow = z.infer<typeof WorkspaceSnapshotRowSchema>;
+async function loadDiskReferencesForQuestion(
+  coursePath: string,
+  questionDirectory: string,
+): Promise<{ label: string; kind: 'solution' | 'ai_canary'; file_name: string; code: string }[]> {
+  const testsDir = path.join(coursePath, 'questions', questionDirectory, 'tests');
+  const refs: { label: string; kind: 'solution' | 'ai_canary'; file_name: string; code: string }[] =
+    [];
 
-export const WorkspaceTelemetryRowSchema = z.object({
-  id: IdSchema,
-  event_type: z.string(),
-  source_area: z.string().default('editor'),
-  pasted_chars: z.number().int(),
-  pasted_lines: z.number().int(),
-  typed_chars: z.number().int(),
-  active_seconds: z.number().int(),
-  created_at: DateFromISOString,
-});
-export type WorkspaceTelemetryRow = z.infer<typeof WorkspaceTelemetryRowSchema>;
+  try {
+    const solCode = await fsPromises.readFile(path.join(testsDir, 'solution.py'), 'utf8');
+    if (solCode.trim()) {
+      refs.push({
+        label: 'راه‌حل مرجع استاد (solution.py)',
+        kind: 'solution',
+        file_name: 'tests/solution.py',
+        code: solCode,
+      });
+    }
+  } catch {
+    // Optional solution.py
+  }
 
-function extractPrimaryPythonCode(files: z.infer<typeof SubmittedFileSchema>[] | null): {
-  fileName: string;
-  code: string;
-} {
-  if (!files?.length) return { fileName: '', code: '' };
-  const preferred =
-    files.find((f) => f.name.endsWith('vscode_solution.py')) ??
-    files.find((f) => f.name.endsWith('.py')) ??
-    files[0];
-  const code = Buffer.from(preferred.contents, 'base64').toString('utf8');
-  return { fileName: preferred.name, code };
-}
-
-function invokePythonAnalyzer(
-  payload: unknown,
-): Promise<z.infer<typeof PythonAnalyzerOutputSchema>> {
-  return new Promise((resolve, reject) => {
-    const child = spawn('python3', [ANALYZER_SCRIPT], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString('utf8');
-    });
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf8');
-    });
-    child.on('error', reject);
-    child.on('close', (code) => {
-      if (code !== 0) {
-        reject(new Error(`Python integrity analyzer exited with code ${code}: ${stderr}`));
-        return;
+  try {
+    const canaryDir = path.join(testsDir, 'ai_canaries');
+    const entries = await fsPromises.readdir(canaryDir);
+    for (const name of entries.filter((f) => f.endsWith('.py')).slice(0, 10)) {
+      const code = await fsPromises.readFile(path.join(canaryDir, name), 'utf8');
+      if (code.trim()) {
+        refs.push({
+          label: `قناری AI (${name})`,
+          kind: 'ai_canary',
+          file_name: `tests/ai_canaries/${name}`,
+          code,
+        });
       }
-      try {
-        resolve(PythonAnalyzerOutputSchema.parse(JSON.parse(stdout)));
-      } catch (err) {
-        reject(new Error(`Failed to parse analyzer output: ${String(err)}`));
-      }
-    });
+    }
+  } catch {
+    // Optional tests/ai_canaries/
+  }
 
-    child.stdin.write(JSON.stringify(payload));
-    child.stdin.end();
-  });
+  return refs;
 }
 
-function computeMedian(values: number[]): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
-}
-
-export async function runAssessmentIntegrityAnalysis({
+async function executeAssessmentIntegrityRun({
+  runId,
   assessmentId,
-  authnUserId,
   coursePath,
-  thresholdPct = 75,
-  maxDfRatio = 0.45,
+  thresholdPct,
+  maxDfRatio,
 }: {
+  runId: string;
   assessmentId: string;
-  authnUserId: string;
   coursePath: string;
-  thresholdPct?: number;
-  maxDfRatio?: number;
-}): Promise<{ runId: string; carriedOverReviews: number; staleReviews: number }> {
+  thresholdPct: number;
+  maxDfRatio: number;
+}): Promise<{ carriedOverReviews: number; staleReviews: number }> {
   const [
     moduleRow,
     submissions,
     failedHashes,
     telemetryRows,
     priorReviewedPairs,
+    priorReviewedSignals,
+    whitelistedPairs,
     externalPasteRows,
     snapshotTextRows,
   ] = await Promise.all([
@@ -545,9 +825,13 @@ export async function runAssessmentIntegrityAnalysis({
       { assessment_id: assessmentId },
       z.object({
         module_name: z.string().nullable(),
+        module_number: z.number().int().nullable(),
         course_instance_id: IdSchema,
         course_id: IdSchema,
         is_baseline: z.boolean().default(false),
+        scoring_preset: ScoringPresetSchema.default('standard_homework'),
+        allowed_constructs_json: z.array(z.string()).default([]),
+        disallowed_constructs_json: z.array(z.string()).default([]),
       }),
     ),
     sqldb.queryRows(
@@ -569,6 +853,16 @@ export async function runAssessmentIntegrityAnalysis({
       sql.select_prior_reviewed_pairs,
       { assessment_id: assessmentId },
       PriorReviewedPairSchema,
+    ),
+    sqldb.queryRows(
+      sql.select_prior_reviewed_signals,
+      { assessment_id: assessmentId },
+      PriorReviewedSignalSchema,
+    ),
+    sqldb.queryRows(
+      sql.select_whitelisted_pairs,
+      { assessment_id: assessmentId },
+      WhitelistedPairDbRowSchema,
     ),
     sqldb.queryRows(
       sql.select_assessment_external_paste_events,
@@ -612,9 +906,42 @@ export async function runAssessmentIntegrityAnalysis({
     byFile.set(row.file_name, arr);
   }
 
-  // Load personal in-class baseline profiles & cross-term archived fingerprints
   const questionIds = [...new Set(submissions.map((s) => s.question_id))];
-  const [baselineRows, archivedFpRows] =
+  const BaselineSampleDbSchema = z.object({
+    user_id: IdSchema,
+    stylometry_json: StylometrySchema.default({
+      var_count: 0,
+      avg_var_len: 0,
+      naming_style: 'unknown',
+      comment_lines: 0,
+      code_lines: 0,
+      comment_density: 0,
+      comment_lang: 'none',
+      pep8_spacing_ratio: 0,
+      quote_style: 'none',
+      string_format_style: 'none',
+      blank_line_ratio: 0,
+      input_idiom: 'other',
+      cyclomatic_complexity: 0,
+      max_nesting_depth: 0,
+      func_count: 0,
+      early_return_ratio: 0,
+      ast_node_count: 0,
+      construct_codes: [],
+    }),
+    active_solve_seconds: z.number().int().nullable().default(null),
+    solve_seconds: z.number().int().nullable().default(null),
+    process_metrics_json: z.record(z.string(), z.unknown()).default({}),
+  });
+
+  const [
+    baselineRows,
+    cleanHistoryRows,
+    experienceFlagRows,
+    dbRefRows,
+    archivedFpRows,
+    legacyArchiveRow,
+  ] =
     moduleRow && questionIds.length > 0
       ? await Promise.all([
           moduleRow.is_baseline
@@ -625,85 +952,119 @@ export async function runAssessmentIntegrityAnalysis({
                   course_instance_id: moduleRow.course_instance_id,
                   assessment_id: assessmentId,
                 },
-                z.object({
-                  user_id: IdSchema,
-                  stylometry_json: StylometrySchema.default({
-                    avg_var_len: 0,
-                    naming_style: 'unknown',
-                    comment_lines: 0,
-                    ast_node_count: 0,
-                  }),
-                  solve_seconds: z.number().int().nullable(),
-                }),
+                BaselineSampleDbSchema,
               ),
+          moduleRow.is_baseline
+            ? Promise.resolve([])
+            : sqldb.queryRows(
+                sql.select_student_clean_history_profiles,
+                {
+                  course_instance_id: moduleRow.course_instance_id,
+                  assessment_id: assessmentId,
+                },
+                BaselineSampleDbSchema,
+              ),
+          sqldb.queryRows(
+            sql.select_student_experience_flags,
+            { course_instance_id: moduleRow.course_instance_id },
+            z.object({
+              user_id: IdSchema,
+              prior_python_experience: z.boolean(),
+              note: z.string().nullable(),
+            }),
+          ),
+          sqldb.queryRows(
+            sql.select_question_references_for_assessment,
+            { course_id: moduleRow.course_id, question_ids: questionIds },
+            z.object({
+              id: IdSchema,
+              question_id: IdSchema,
+              qid: z.string(),
+              kind: z.enum(['solution', 'ai_canary']),
+              label: z.string(),
+              code_text: z.string(),
+              updated_at: DateFromISOString,
+            }),
+          ),
           sqldb.queryRows(
             sql.select_archived_question_fingerprints,
             {
               course_id: moduleRow.course_id,
               course_instance_id: moduleRow.course_instance_id,
               question_ids: questionIds,
+              algo_version: ALGO_VERSION,
             },
             z.object({
               question_id: IdSchema,
               course_instance_name: z.string(),
               assessment_tid: z.string(),
+              user_id: IdSchema,
               uid: z.string(),
               fp_hashes: z.array(z.string()).default([]),
+              fp_count: z.number().int().default(0),
             }),
           ),
+          sqldb.queryRow(
+            sql.count_legacy_archived_fingerprints,
+            {
+              course_id: moduleRow.course_id,
+              course_instance_id: moduleRow.course_instance_id,
+              question_ids: questionIds,
+              algo_version: ALGO_VERSION,
+            },
+            z.object({ legacy_count: z.number().int() }),
+          ),
         ])
-      : [[], []];
+      : [[], [], [], [], [], { legacy_count: 0 }];
 
-  // Aggregate personal baseline stylometry per student from in-class baseline assessments
-  const baselineByUser = new Map<
+  const baselineByUser = aggregateBaselineProfiles(baselineRows);
+  const cleanHistoryByUser = aggregateBaselineProfiles(cleanHistoryRows);
+  const experiencedUsers = new Set(
+    experienceFlagRows.filter((r) => r.prior_python_experience).map((r) => r.user_id),
+  );
+
+  const dbRefsByQuestion = new Map<
     string,
-    { dominantStyle: string; avgVarLen: number; samples: number }
+    { label: string; kind: 'solution' | 'ai_canary'; code: string }[]
   >();
-  if (baselineRows.length > 0) {
-    const grouped = new Map<string, { styles: Map<string, number>; varLens: number[] }>();
-    for (const row of baselineRows) {
-      const entry = grouped.get(row.user_id) ?? { styles: new Map(), varLens: [] };
-      const st = row.stylometry_json.naming_style;
-      if (st && st !== 'unknown' && st !== 'none') {
-        entry.styles.set(st, (entry.styles.get(st) ?? 0) + 1);
-      }
-      if (row.stylometry_json.avg_var_len > 0) {
-        entry.varLens.push(row.stylometry_json.avg_var_len);
-      }
-      grouped.set(row.user_id, entry);
-    }
-    for (const [uid, g] of grouped.entries()) {
-      let dominantStyle = 'unknown';
-      let maxCnt = 0;
-      for (const [st, cnt] of g.styles.entries()) {
-        if (cnt > maxCnt) {
-          maxCnt = cnt;
-          dominantStyle = st;
-        }
-      }
-      const avgVarLen =
-        g.varLens.length > 0 ? g.varLens.reduce((a, b) => a + b, 0) / g.varLens.length : 0;
-      baselineByUser.set(uid, { dominantStyle, avgVarLen, samples: g.varLens.length });
-    }
+  for (const r of dbRefRows) {
+    const arr = dbRefsByQuestion.get(r.question_id) ?? [];
+    arr.push({ label: r.label, kind: r.kind, code: r.code_text });
+    dbRefsByQuestion.set(r.question_id, arr);
   }
 
   const archivedByQuestion = new Map<
     string,
-    { course_instance_name: string; assessment_tid: string; uid: string; fp_hashes: string[] }[]
+    {
+      course_instance_name: string;
+      assessment_tid: string;
+      user_id: string;
+      uid: string;
+      fp_hashes: string[];
+      fp_count: number;
+    }[]
   >();
   for (const row of archivedFpRows) {
     const arr = archivedByQuestion.get(row.question_id) ?? [];
     arr.push({
       course_instance_name: row.course_instance_name,
       assessment_tid: row.assessment_tid,
+      user_id: row.user_id,
       uid: row.uid,
       fp_hashes: row.fp_hashes,
+      fp_count: row.fp_count,
     });
     archivedByQuestion.set(row.question_id, arr);
   }
 
   const priorReviewByKey = new Map(
     priorReviewedPairs.map((r) => [`${r.question_id}:${r.user_id_a}:${r.user_id_b}`, r]),
+  );
+  const priorSignalReviewByKey = new Map(
+    priorReviewedSignals.map((r) => [`${r.question_id}:${r.user_id}`, r]),
+  );
+  const whitelistedPairKeys = new Set(
+    whitelistedPairs.map((wp) => canonicalPairKey(wp.user_id_a, wp.user_id_b)),
   );
 
   const failedHashMap = new Map<string, string[]>();
@@ -716,6 +1077,15 @@ export async function runAssessmentIntegrityAnalysis({
 
   const telemetryByVariant = new Map(telemetryRows.map((r) => [r.variant_id, r]));
 
+  // Pre-extract multi-file Python code per submission
+  const extractedFilesBySubId = new Map<string, { name: string; code: string }[]>();
+  for (const sub of submissions) {
+    extractedFilesBySubId.set(
+      sub.submission_id,
+      extractAllPythonFiles(sub.submitted_files, sub.workspace_graded_files),
+    );
+  }
+
   // Group submissions by question
   const byQuestion = new Map<string, z.infer<typeof CodeSubmissionRowSchema>[]>();
   for (const sub of submissions) {
@@ -724,70 +1094,124 @@ export async function runAssessmentIntegrityAnalysis({
     byQuestion.set(sub.question_id, list);
   }
 
+  // Compute active_solve_seconds per submission & cohort stats per question (passed only)
+  const activeSolveBySubId = new Map<string, number | null>();
+  const cohortActiveStatsByQuestion = new Map<
+    string,
+    ReturnType<typeof computeActiveSolveBaselineStats>
+  >();
+
+  for (const [questionId, qSubs] of byQuestion.entries()) {
+    const passedActiveSecs: number[] = [];
+    for (const sub of qSubs) {
+      const tel = telemetryByVariant.get(sub.variant_id);
+      let activeSec: number | null = null;
+      if (sub.workspace_id != null && tel) {
+        const firstEditMs = tel.first_edit_at?.getTime() ?? null;
+        const firstBestMs = sub.first_best_submitted_at.getTime();
+        const spanSec =
+          firstEditMs != null && firstBestMs >= firstEditMs
+            ? Math.min(21_600, Math.round((firstBestMs - firstEditMs) / 1000))
+            : null;
+        if (tel.total_active_seconds > 0) {
+          activeSec =
+            spanSec != null && spanSec > 0
+              ? Math.min(tel.total_active_seconds, Math.max(spanSec, 30))
+              : tel.total_active_seconds;
+        } else if (spanSec != null && spanSec > 0) {
+          activeSec = spanSec;
+        }
+      }
+      activeSolveBySubId.set(sub.submission_id, activeSec);
+      if ((sub.score ?? 0) >= 1 && activeSec != null && activeSec > 0) {
+        passedActiveSecs.push(activeSec);
+      }
+    }
+    cohortActiveStatsByQuestion.set(questionId, computeActiveSolveBaselineStats(passedActiveSecs));
+  }
+
   const analyzerQuestions = [];
-  const medianSolveByQuestion = new Map<string, number>();
   const starterCharCountByQuestion = new Map<string, number>();
 
   for (const [questionId, qSubs] of byQuestion.entries()) {
     const first = qSubs[0];
-    const testsDir = path.join(coursePath, 'questions', first.question_directory, 'tests');
-    const { starterCodes, primaryStarterCharCount } = await loadQuestionStarterFiles(
-      coursePath,
-      first.question_directory,
-      first.workspace_graded_files,
-    );
+    const [{ starterCodes, primaryStarterCharCount }, diskRefs] = await Promise.all([
+      loadQuestionStarterFiles(coursePath, first.question_directory, first.workspace_graded_files),
+      loadDiskReferencesForQuestion(coursePath, first.question_directory),
+    ]);
     starterCharCountByQuestion.set(questionId, primaryStarterCharCount);
 
-    let solutionCode = '';
-    try {
-      solutionCode = await fsPromises.readFile(path.join(testsDir, 'solution.py'), 'utf8');
-    } catch {
-      // No reference solution file for this question.
-    }
+    const dbRefs = dbRefsByQuestion.get(questionId) ?? [];
+    const solutionCodes = [
+      ...diskRefs
+        .filter((r) => r.kind === 'solution')
+        .map((r) => ({ label: r.label, code: r.code })),
+      ...dbRefs.filter((r) => r.kind === 'solution').map((r) => ({ label: r.label, code: r.code })),
+    ];
+    const aiCanaryCodes = [
+      ...diskRefs
+        .filter((r) => r.kind === 'ai_canary')
+        .map((r) => ({ label: r.label, code: r.code })),
+      ...dbRefs
+        .filter((r) => r.kind === 'ai_canary')
+        .map((r) => ({ label: r.label, code: r.code })),
+    ];
 
-    const aiCanaryCodes: string[] = [];
-    try {
-      const canaryDir = path.join(testsDir, 'ai_canaries');
-      const entries = await fsPromises.readdir(canaryDir);
-      for (const name of entries.filter((f) => f.endsWith('.py')).slice(0, 10)) {
-        aiCanaryCodes.push(await fsPromises.readFile(path.join(canaryDir, name), 'utf8'));
+    // Build excluded_pairs for this question (whitelisted + non-stale cleared pairs)
+    const subIdByUser = new Map(qSubs.map((s) => [s.user_id, s.submission_id]));
+    const excludedPairs = new Set<string>(whitelistedPairKeys);
+    for (const prior of priorReviewedPairs) {
+      if (prior.question_id !== questionId || prior.review_status !== 'cleared') continue;
+      const curA = subIdByUser.get(prior.user_id_a);
+      const curB = subIdByUser.get(prior.user_id_b);
+      if (curA === prior.submission_id_a && curB === prior.submission_id_b) {
+        excludedPairs.add(canonicalPairKey(prior.user_id_a, prior.user_id_b));
       }
-    } catch {
-      // Optional tests/ai_canaries/ folder does not exist.
     }
-
-    const solveTimes = qSubs
-      .map((s) => s.solve_seconds)
-      .filter((v): v is number => v != null && v > 0);
-    medianSolveByQuestion.set(questionId, computeMedian(solveTimes));
 
     analyzerQuestions.push({
       question_id: questionId,
       starter_codes: starterCodes,
-      solution_code: solutionCode,
+      solution_codes: solutionCodes,
       ai_canary_codes: aiCanaryCodes,
+      excluded_pairs: [...excludedPairs],
       archived_submissions: archivedByQuestion.get(questionId) ?? [],
-      submissions: qSubs.map((s) => ({
-        user_id: s.user_id,
-        submission_id: s.submission_id,
-        score: s.score ?? 0,
-        submitted_at_ts: Math.floor(s.submitted_at.getTime() / 1000),
-        code: extractPrimaryPythonCode(s.submitted_files).code,
-        failed_error_hashes: failedHashMap.get(`${questionId}:${s.user_id}`) ?? [],
-      })),
+      submissions: qSubs.map((s) => {
+        const pyFiles = extractedFilesBySubId.get(s.submission_id) ?? [];
+        return {
+          user_id: s.user_id,
+          uid: s.uid,
+          submission_id: s.submission_id,
+          score: s.score ?? 0,
+          submitted_at_ts: Math.floor(s.submitted_at.getTime() / 1000),
+          first_best_submitted_at_ts: Math.floor(s.first_best_submitted_at.getTime() / 1000),
+          files: pyFiles,
+          code: pyFiles[0]?.code ?? '',
+          failed_error_hashes: failedHashMap.get(`${questionId}:${s.user_id}`) ?? [],
+        };
+      }),
     });
   }
 
-  const analysis = await invokePythonAnalyzer({
-    threshold: thresholdPct / 100,
-    max_df_ratio: maxDfRatio,
-    module_name: moduleRow?.module_name ?? 'S0',
-    questions: analyzerQuestions,
-  });
+  const analysis = await invokePythonScript(
+    [],
+    {
+      threshold: thresholdPct / 100,
+      max_df_ratio: maxDfRatio,
+      module_name: moduleRow?.module_name ?? null,
+      module_number: moduleRow?.module_number ?? null,
+      allowed_constructs: moduleRow?.allowed_constructs_json ?? [],
+      disallowed_constructs: moduleRow?.disallowed_constructs_json ?? [],
+      questions: analyzerQuestions,
+    },
+    PythonAnalyzerOutputSchema,
+    { timeoutMs: 120_000, maxStdoutBytes: 50 * 1024 * 1024 },
+  );
 
-  // Track max similarity & shared-bug per (question_id, user_id)
+  // Track max similarity & shared-bug ONLY across non-suppressed pairs
   const maxSimByKey = new Map<string, { sim: number; sharedBug: boolean }>();
   for (const pair of analysis.pairs) {
+    if (pair.is_suppressed) continue;
     const sim = Math.max(pair.ast_similarity, pair.containment);
     for (const uid of [pair.user_id_a, pair.user_id_b]) {
       const key = `${pair.question_id}:${uid}`;
@@ -801,17 +1225,24 @@ export async function runAssessmentIntegrityAnalysis({
     }
   }
 
-  // Scan all submitted Python files for foreign student watermarks (single batched user lookup)
+  // Scan ALL submitted Python files for foreign student watermarks
   const foreignWmIdsBySub = new Map<string, string[]>();
   const allForeignIds = new Set<string>();
   for (const sub of submissions) {
-    const code = extractPrimaryPythonCode(sub.submitted_files).code;
-    const wmIds = decodeUserWatermarks(code).filter((id) => id !== sub.user_id);
-    if (wmIds.length > 0) {
-      foreignWmIdsBySub.set(sub.submission_id, wmIds);
-      for (const id of wmIds) allForeignIds.add(id);
+    const pyFiles = extractedFilesBySubId.get(sub.submission_id) ?? [];
+    const found = new Set<string>();
+    for (const f of pyFiles) {
+      for (const id of decodeUserWatermarks(f.code)) {
+        if (id !== sub.user_id) found.add(id);
+      }
+    }
+    if (found.size > 0) {
+      const arr = [...found];
+      foreignWmIdsBySub.set(sub.submission_id, arr);
+      for (const id of arr) allForeignIds.add(id);
     }
   }
+
   const uidByUserId = new Map<string, string>();
   if (allForeignIds.size > 0) {
     const matchedUsers = await sqldb.queryRows(
@@ -830,8 +1261,12 @@ export async function runAssessmentIntegrityAnalysis({
     ),
   );
 
+  const scoringPreset: ScoringPreset = moduleRow?.scoring_preset ?? 'standard_homework';
+  const isEarlyModule = moduleRow?.module_number != null ? moduleRow.module_number <= 2 : false;
+
   let highRiskCount = 0;
   let mediumRiskCount = 0;
+
   const computedSignals = submissions.map((sub, idx) => {
     const key = `${sub.question_id}:${sub.user_id}`;
     const simInfo = maxSimByKey.get(key);
@@ -862,143 +1297,55 @@ export async function runAssessmentIntegrityAnalysis({
       terminalRuns: 0,
       suspiciousCmds: 0,
     };
+
     const aiSignals = analysis.ai_signals[sub.question_id]?.[sub.user_id] ?? [];
     const stylometry = analysis.stylometry[sub.question_id]?.[sub.user_id] ?? {
+      var_count: 0,
       avg_var_len: 0,
       naming_style: 'unknown',
       comment_lines: 0,
+      code_lines: 0,
+      comment_density: 0,
+      comment_lang: 'none',
+      pep8_spacing_ratio: 0,
+      quote_style: 'none',
+      string_format_style: 'none',
+      blank_line_ratio: 0,
+      input_idiom: 'other',
+      cyclomatic_complexity: 0,
+      max_nesting_depth: 0,
+      func_count: 0,
+      early_return_ratio: 0,
       ast_node_count: 0,
+      construct_codes: [],
     };
     const canarySim = analysis.canary_sims[sub.question_id]?.[sub.user_id] ?? {
       solution_similarity: 0,
       ai_canary_similarity: 0,
+      matched_canary_name: null,
+      solution_id_jaccard: 0,
+      canary_id_jaccard: 0,
     };
-    const codeLen = extractPrimaryPythonCode(sub.submitted_files).code.length;
+
+    const pyFiles = extractedFilesBySubId.get(sub.submission_id) ?? [];
+    const codeLen = pyFiles.reduce((sum, f) => sum + f.code.length, 0);
     const starterCharCount = starterCharCountByQuestion.get(sub.question_id) ?? 0;
 
-    // Host-side Telemetry Gap detection (catches curl/drag-drop/JS-disabled bypasses)
-    const netCodeGrowth = Math.max(0, Math.max(codeLen, snapshotMaxChars) - starterCharCount);
-    const explainedInput = Math.round(totalTyped * 1.45) + totalPasted + 80;
-    const rawGap = Math.max(0, netCodeGrowth - explainedInput);
-    const hasTelemetryOrJump =
-      totalTyped + totalPasted > 0 ||
-      (snapshotCount >= 2 && maxSnapshotJump >= 180 && totalPasted < 50);
-    const unexplainedChars =
-      sub.workspace_id != null &&
-      snapshotCount >= 1 &&
-      netCodeGrowth >= 180 &&
-      rawGap >= 160 &&
-      hasTelemetryOrJump
-        ? rawGap
-        : 0;
+    const { netCodeGrowth, unexplainedChars, telemetryMissing } = computeUnexplainedChars({
+      workspaceId: sub.workspace_id,
+      snapshotCount,
+      codeLen,
+      snapshotMaxChars,
+      starterCharCount,
+      totalTyped,
+      totalPasted,
+      internalPasted,
+      maxSnapshotJump,
+    });
 
     const foreignWatermarkUids = (foreignWmIdsBySub.get(sub.submission_id) ?? [])
       .map((id) => uidByUserId.get(id))
       .filter((u): u is string => Boolean(u));
-
-    let risk = 0;
-    const reasons: string[] = [];
-
-    if (foreignWatermarkUids.length > 0) {
-      risk += 40;
-      reasons.push(`واترمارک فایل دانشجوی دیگر (${foreignWatermarkUids.join(', ')})`);
-    }
-
-    if (maxSinglePaste >= 120) {
-      risk += 35;
-      reasons.push(`Paste حجیم (${maxSinglePaste} کاراکتر)`);
-    } else if (maxBurstPaste60s >= 120) {
-      risk += 25;
-      reasons.push(`Paste تکه‌تکه (${maxBurstPaste60s} کاراکتر در ۶۰ ثانیه)`);
-    } else if (maxSinglePaste >= 60) {
-      risk += 20;
-      reasons.push(`Paste مشکوک (${maxSinglePaste} کاراکتر)`);
-    }
-
-    if (unexplainedChars >= 300) {
-      risk += 25;
-      reasons.push(`رشد کد بدون توضیح (${unexplainedChars} کاراکتر خارج از تایپ/Paste)`);
-    } else if (unexplainedChars >= 160) {
-      risk += 15;
-      reasons.push(`رشد کد بدون توضیح (${unexplainedChars} کاراکتر)`);
-    }
-
-    if (suspiciousCmds > 0) {
-      risk += 15;
-      reasons.push(`دستور مشکوک در ترمینال (${suspiciousCmds} مورد)`);
-    }
-
-    const totalInput = totalTyped + totalPasted;
-    if (totalInput > 0 && totalPasted >= 80 && totalPasted / totalInput >= 0.6) {
-      risk += 10;
-      reasons.push(`نسبت بالای Paste (${Math.round((totalPasted / totalInput) * 100)}٪)`);
-    }
-
-    // Upgraded linear transcription ("fake typing") heuristic incorporating Undo,
-    // cursor navigation, thinking pauses, and host-side append-only snapshot ratio.
-    const linearEval = evaluateLinearTranscription({
-      editorTypedChars: totalTyped,
-      editorBackspaces: totalBackspaces,
-      editorUndos: totalUndos,
-      editorCursorNavs: totalCursorNavs,
-      editorPauses5s: totalPauses5s,
-      appendOnlyRatio: appendOnly.ratio,
-      appendOnlyTransitions: appendOnly.transitions,
-      terminalRuns,
-      numberAttempts: sub.number_attempts,
-      passed: (sub.score ?? 0) >= 1,
-    });
-    if (linearEval.flagged && linearEval.reason) {
-      risk += 15;
-      reasons.push(linearEval.reason);
-    }
-
-    if (maxSimilarity >= 90) {
-      risk += 35;
-      reasons.push(`تشابه AST بسیار بالا (${maxSimilarity}٪)`);
-    } else if (maxSimilarity >= thresholdPct) {
-      risk += 25;
-      reasons.push(`تشابه AST بالا (${maxSimilarity}٪)`);
-    }
-
-    if (simInfo?.sharedBug) {
-      risk += 10;
-      reasons.push('اشتراک خطای قبلی با هم‌کلاسی');
-    }
-
-    if (aiSignals.length > 0) {
-      risk += Math.min(25, aiSignals.length * 10);
-      reasons.push(`ردپای ساختار تدریس‌نشده/AI (${aiSignals.length} مورد)`);
-    }
-
-    const medianSec = medianSolveByQuestion.get(sub.question_id) ?? 0;
-    if (
-      medianSec >= 120 &&
-      sub.solve_seconds != null &&
-      sub.solve_seconds > 0 &&
-      sub.solve_seconds < medianSec * 0.2 &&
-      (sub.score ?? 0) >= 1
-    ) {
-      risk += 15;
-      reasons.push(
-        `حل فوق‌سریع (${sub.solve_seconds} ثانیه در برابر میانه ${Math.round(medianSec)} ثانیه)`,
-      );
-    }
-
-    if ((sub.score ?? 0) >= 1 && snapshotCount <= 1 && codeLen >= 120 && totalPasted >= 60) {
-      risk += 10;
-      reasons.push('ارسال کامل بدون تاریخچه تدریجی کدنویسی');
-    }
-
-    if (canarySim.ai_canary_similarity >= thresholdPct) {
-      risk += 25;
-      reasons.push(`تشابه با کد نمونه AI (${canarySim.ai_canary_similarity}٪)`);
-    }
-
-    if (canarySim.solution_similarity >= 90 && codeLen >= 140) {
-      risk += 15;
-      reasons.push(`تشابه بسیار بالا با راه‌حل مرجع (${canarySim.solution_similarity}٪)`);
-    }
 
     const qCrossTerm = Object.hasOwn(analysis.cross_term_matches, sub.question_id)
       ? analysis.cross_term_matches[sub.question_id]
@@ -1006,36 +1353,99 @@ export async function runAssessmentIntegrityAnalysis({
     const crossTermMatch: CrossTermMatch | null =
       qCrossTerm && Object.hasOwn(qCrossTerm, sub.user_id) ? qCrossTerm[sub.user_id] : null;
     const crossTermSimilarity = crossTermMatch ? crossTermMatch.similarity : 0;
-    if (crossTermMatch) {
-      risk += 30;
-      reasons.push(
-        `تشابه بین‌ترمی/بین‌سکشنی (${crossTermMatch.similarity}٪ — ${crossTermMatch.course_instance_name})`,
-      );
-    }
 
-    const baseline = baselineByUser.get(sub.user_id);
-    if (
-      baseline &&
-      baseline.dominantStyle !== 'unknown' &&
-      stylometry.naming_style !== 'unknown' &&
-      stylometry.naming_style !== 'none' &&
-      stylometry.naming_style !== baseline.dominantStyle &&
-      baseline.avgVarLen > 0 &&
-      Math.abs(stylometry.avg_var_len - baseline.avgVarLen) >= 3.5
-    ) {
-      risk += 15;
-      reasons.push(
-        `انحراف از سبک تمرین کلاسی حضوری (${baseline.dominantStyle} ← ${stylometry.naming_style})`,
-      );
-    }
+    // Baseline or Cold-Start Stylometry Drift
+    const inClassBaseline = baselineByUser.get(sub.user_id);
+    const cleanHistoryBaseline = cleanHistoryByUser.get(sub.user_id);
+    const useInClass = Boolean(inClassBaseline && inClassBaseline.samples >= 2);
+    const activeBaseline = useInClass ? inClassBaseline : cleanHistoryBaseline;
+    const driftEval = computeStylometryDrift({
+      current: stylometry,
+      baseline: activeBaseline,
+      source: useInClass ? 'in_class_baseline' : 'prior_clean_history',
+      currentAttempts: sub.number_attempts,
+      passed: (sub.score ?? 0) >= 1,
+      netCodeGrowth,
+    });
 
-    risk = Math.min(100, risk);
-    if (risk >= 65) highRiskCount += 1;
-    else if (risk >= 35) mediumRiskCount += 1;
+    const activeSolveSeconds = activeSolveBySubId.get(sub.submission_id) ?? null;
+    const cohortSolveStats = cohortActiveStatsByQuestion.get(sub.question_id) ?? {
+      count: 0,
+      median: 0,
+      p10: 0,
+      mad: 0,
+    };
+
+    const scoring = computeStudentIntegrityScore({
+      preset: scoringPreset,
+      thresholdPct,
+      workspaceId: sub.workspace_id,
+      passed: (sub.score ?? 0) >= 1,
+      submissionScore: sub.score,
+      numberAttempts: sub.number_attempts,
+      codeLen,
+      netCodeGrowth,
+      unexplainedChars,
+      telemetryMissing,
+      totalTyped,
+      totalPasted,
+      maxSinglePaste,
+      maxBurstPaste60s,
+      internalPasted,
+      totalBackspaces,
+      totalUndos,
+      totalCursorNavs,
+      totalPauses5s,
+      snapshotCount,
+      appendOnlyRatio: appendOnly.ratio,
+      appendOnlyTransitions: appendOnly.transitions,
+      terminalRuns,
+      suspiciousCmds,
+      activeSolveSeconds,
+      cohortSolveStats,
+      maxSimilarity,
+      sharedBug: simInfo?.sharedBug ?? false,
+      solutionSimilarity: canarySim.solution_similarity,
+      solutionIdJaccard: canarySim.solution_id_jaccard,
+      aiCanarySimilarity: canarySim.ai_canary_similarity,
+      canaryIdJaccard: canarySim.canary_id_jaccard,
+      matchedCanaryName: canarySim.matched_canary_name,
+      crossTermSimilarity,
+      crossTermIsSelf: crossTermMatch?.is_self_match ?? false,
+      crossTermLabel: crossTermMatch?.course_instance_name ?? null,
+      foreignWatermarkUids,
+      aiSignals,
+      baselineConstructs: inClassBaseline?.observedConstructs ?? new Set<string>(),
+      priorPythonExperience: experiencedUsers.has(sub.user_id),
+      driftScore: driftEval.driftScore,
+      driftSource: driftEval.source,
+      driftDetails: driftEval.details,
+      capabilityJump: driftEval.capabilityJump,
+      pep8SpacingRatio: stylometry.pep8_spacing_ratio,
+      earlyReturnRatio: stylometry.early_return_ratio,
+      funcCount: stylometry.func_count,
+      codeLines: stylometry.code_lines,
+      isEarlyModule,
+    });
+
+    const priorSigReview = priorSignalReviewByKey.get(key);
+    const sigReviewStatus: SignalReviewStatus = priorSigReview?.review_status ?? 'unreviewed';
+    const sigReviewStale = priorSigReview
+      ? priorSigReview.submission_id !== sub.submission_id
+      : false;
+
+    if (sigReviewStatus !== 'cleared') {
+      if (scoring.riskScore >= 65) highRiskCount += 1;
+      else if (scoring.riskScore >= 35) mediumRiskCount += 1;
+    }
 
     return {
       sub,
-      risk,
+      risk: scoring.riskScore,
+      rawRisk: scoring.rawRiskScore,
+      dataCoverage: scoring.dataCoverage,
+      driftScore: driftEval.driftScore,
+      activeSolveSeconds,
       maxSimilarity,
       totalPasted,
       maxSinglePaste,
@@ -1052,6 +1462,8 @@ export async function runAssessmentIntegrityAnalysis({
       processMetrics: {
         net_code_growth: netCodeGrowth,
         starter_char_count: starterCharCount,
+        number_attempts: sub.number_attempts,
+        first_best_submitted_at: sub.first_best_submitted_at.toISOString(),
         total_backspaces: totalBackspaces,
         total_undos: totalUndos,
         total_cursor_navs: totalCursorNavs,
@@ -1060,14 +1472,28 @@ export async function runAssessmentIntegrityAnalysis({
         max_burst_paste_60s: maxBurstPaste60s,
         internal_paste_chars: internalPasted,
         max_snapshot_jump: maxSnapshotJump,
+        telemetry_missing: telemetryMissing,
+        matched_canary_name: canarySim.matched_canary_name,
+        solution_id_jaccard: canarySim.solution_id_jaccard,
+        canary_id_jaccard: canarySim.canary_id_jaccard,
+        drift_details: driftEval.details,
+        drift_source: driftEval.source,
+        factors: scoring.factors,
+        axes: scoring.axes,
+        next_action: scoring.nextAction,
+        family_scores: scoring.familyScores,
       },
       stylometry,
       aiSignals,
-      reasons,
+      reasons: scoring.reasons,
+      reviewStatus: sigReviewStatus,
+      reviewStale: sigReviewStale,
+      reviewerNotes: priorSigReview?.reviewer_notes ?? null,
+      reviewedByUserId: priorSigReview?.reviewed_by_user_id ?? null,
+      reviewedAt: priorSigReview?.reviewed_at ?? null,
     };
   });
 
-  // Compute carried-over TA review counts before persisting summary
   let carriedOverReviews = 0;
   let staleReviews = 0;
   const enrichedPairs = analysis.pairs.map((pair) => {
@@ -1097,9 +1523,14 @@ export async function runAssessmentIntegrityAnalysis({
     };
   });
 
+  const activeFlaggedPairs = analysis.pairs.filter((p) => !p.is_suppressed).length;
   const summary = {
+    algo_version: analysis.algo_version,
+    scoring_version: SCORING_VERSION,
+    scoring_preset: scoringPreset,
     total_submissions: submissions.length,
-    flagged_pairs: analysis.pairs.length,
+    flagged_pairs: activeFlaggedPairs,
+    suppressed_pairs: analysis.stats.suppressed_pairs,
     high_risk_count: highRiskCount,
     medium_risk_count: mediumRiskCount,
     max_df_ratio: maxDfRatio,
@@ -1107,171 +1538,212 @@ export async function runAssessmentIntegrityAnalysis({
     skipped_short_submissions: analysis.stats.skipped_short_submissions,
     carried_over_reviews: carriedOverReviews,
     stale_reviews: staleReviews,
+    legacy_archive_count: legacyArchiveRow.legacy_count,
+    mass_convergence_alerts: analysis.mass_convergence_alerts,
     strategies: analysis.strategies,
   };
 
-  const runId = await sqldb.runInTransactionAsync(async () => {
-    const runRow = await sqldb.queryRow(
-      sql.insert_integrity_run,
-      {
+  await sqldb.runInTransactionAsync(async () => {
+    // Batch UNNEST insert for similarity pairs
+    for (let i = 0; i < enrichedPairs.length; i += BATCH_CHUNK_SIZE) {
+      const chunk = enrichedPairs.slice(i, i + BATCH_CHUNK_SIZE);
+      await sqldb.execute(sql.insert_similarity_pairs_batch, {
+        run_id: runId,
         assessment_id: assessmentId,
-        authn_user_id: authnUserId,
-        threshold_pct: thresholdPct,
-        summary_json: JSON.stringify(summary),
-      },
-      z.object({ id: IdSchema, created_at: DateFromISOString }),
-    );
-
-    for (const item of enrichedPairs) {
-      const { pair } = item;
-      await sqldb.execute(sql.insert_similarity_pair, {
-        run_id: runRow.id,
-        assessment_id: assessmentId,
-        question_id: pair.question_id,
-        user_id_a: pair.user_id_a,
-        user_id_b: pair.user_id_b,
-        submission_id_a: pair.submission_id_a,
-        submission_id_b: pair.submission_id_b,
-        ast_similarity: pair.ast_similarity,
-        containment: pair.containment,
-        cluster_id: pair.cluster_id,
-        shared_bug_signal: pair.shared_bug_signal,
-        time_gap_seconds: pair.time_gap_seconds,
-        matched_lines_json: JSON.stringify(pair.matched_lines),
-        review_status: item.reviewStatus,
-        review_stale: item.reviewStale,
-        reviewer_notes: item.reviewerNotes,
-        reviewed_by_user_id: item.reviewedByUserId,
-        reviewed_at: item.reviewedAt,
+        question_ids: chunk.map((c) => c.pair.question_id),
+        user_ids_a: chunk.map((c) => c.pair.user_id_a),
+        user_ids_b: chunk.map((c) => c.pair.user_id_b),
+        submission_ids_a: chunk.map((c) => c.pair.submission_id_a),
+        submission_ids_b: chunk.map((c) => c.pair.submission_id_b),
+        ast_similarities: chunk.map((c) => c.pair.ast_similarity),
+        containments: chunk.map((c) => c.pair.containment),
+        shared_fp_counts: chunk.map((c) => c.pair.shared_fp_count),
+        is_suppressed_list: chunk.map((c) => c.pair.is_suppressed),
+        cluster_ids: chunk.map((c) => c.pair.cluster_id),
+        shared_bug_signals: chunk.map((c) => c.pair.shared_bug_signal),
+        time_gap_seconds_list: chunk.map((c) => c.pair.time_gap_seconds),
+        matched_lines_list: chunk.map((c) => JSON.stringify(c.pair.matched_lines)),
+        review_statuses: chunk.map((c) => c.reviewStatus),
+        review_stales: chunk.map((c) => c.reviewStale),
+        reviewer_notes_list: chunk.map((c) => c.reviewerNotes),
+        reviewed_by_user_ids: chunk.map((c) => c.reviewedByUserId),
+        reviewed_ats: chunk.map((c) => c.reviewedAt),
       });
     }
 
-    for (const sig of computedSignals) {
-      await sqldb.execute(sql.insert_student_signal, {
-        run_id: runRow.id,
+    // Batch UNNEST insert for student signals
+    for (let i = 0; i < computedSignals.length; i += BATCH_CHUNK_SIZE) {
+      const chunk = computedSignals.slice(i, i + BATCH_CHUNK_SIZE);
+      await sqldb.execute(sql.insert_student_signals_batch, {
+        run_id: runId,
         assessment_id: assessmentId,
-        question_id: sig.sub.question_id,
-        user_id: sig.sub.user_id,
-        variant_id: sig.sub.variant_id,
-        workspace_id: sig.sub.workspace_id,
-        submission_id: sig.sub.submission_id,
-        risk_score: sig.risk,
-        max_similarity: sig.maxSimilarity,
-        total_pasted_chars: sig.totalPasted,
-        max_single_paste_chars: sig.maxSinglePaste,
-        total_typed_chars: sig.totalTyped,
-        snapshot_count: sig.snapshotCount,
-        terminal_runs: sig.terminalRuns,
-        terminal_suspicious_cmds: sig.suspiciousCmds,
-        unexplained_chars: sig.unexplainedChars,
-        solve_seconds: sig.sub.solve_seconds,
-        solution_similarity: sig.solutionSimilarity,
-        ai_canary_similarity: sig.aiCanarySimilarity,
-        cross_term_similarity: sig.crossTermSimilarity,
-        cross_term_match_json: sig.crossTermMatch ? JSON.stringify(sig.crossTermMatch) : null,
-        foreign_watermark_uids: JSON.stringify(sig.foreignWatermarkUids),
-        process_metrics_json: JSON.stringify(sig.processMetrics),
-        stylometry_json: JSON.stringify(sig.stylometry),
-        ai_signals_json: JSON.stringify(sig.aiSignals),
-        reasons_json: JSON.stringify(sig.reasons),
+        question_ids: chunk.map((s) => s.sub.question_id),
+        user_ids: chunk.map((s) => s.sub.user_id),
+        variant_ids: chunk.map((s) => s.sub.variant_id),
+        workspace_ids: chunk.map((s) => s.sub.workspace_id),
+        submission_ids: chunk.map((s) => s.sub.submission_id),
+        risk_scores: chunk.map((s) => s.risk),
+        raw_risk_scores: chunk.map((s) => s.rawRisk),
+        submission_scores: chunk.map((s) => s.sub.score),
+        max_similarities: chunk.map((s) => s.maxSimilarity),
+        total_pasted_chars_list: chunk.map((s) => s.totalPasted),
+        max_single_paste_chars_list: chunk.map((s) => s.maxSinglePaste),
+        total_typed_chars_list: chunk.map((s) => s.totalTyped),
+        snapshot_counts: chunk.map((s) => s.snapshotCount),
+        terminal_runs_list: chunk.map((s) => s.terminalRuns),
+        terminal_suspicious_cmds_list: chunk.map((s) => s.suspiciousCmds),
+        unexplained_chars_list: chunk.map((s) => s.unexplainedChars),
+        solve_seconds_list: chunk.map((s) => s.sub.solve_seconds),
+        active_solve_seconds_list: chunk.map((s) => s.activeSolveSeconds),
+        data_coverages: chunk.map((s) => s.dataCoverage),
+        drift_scores: chunk.map((s) => s.driftScore),
+        solution_similarities: chunk.map((s) => s.solutionSimilarity),
+        ai_canary_similarities: chunk.map((s) => s.aiCanarySimilarity),
+        cross_term_similarities: chunk.map((s) => s.crossTermSimilarity),
+        cross_term_match_list: chunk.map((s) =>
+          s.crossTermMatch ? JSON.stringify(s.crossTermMatch) : null,
+        ),
+        foreign_watermark_list: chunk.map((s) => JSON.stringify(s.foreignWatermarkUids)),
+        process_metrics_list: chunk.map((s) => JSON.stringify(s.processMetrics)),
+        stylometry_list: chunk.map((s) => JSON.stringify(s.stylometry)),
+        ai_signals_list: chunk.map((s) => JSON.stringify(s.aiSignals)),
+        reasons_list: chunk.map((s) => JSON.stringify(s.reasons)),
+        review_statuses: chunk.map((s) => s.reviewStatus),
+        review_stales: chunk.map((s) => s.reviewStale),
+        reviewer_notes_list: chunk.map((s) => s.reviewerNotes),
+        reviewed_by_user_ids: chunk.map((s) => s.reviewedByUserId),
+        reviewed_ats: chunk.map((s) => s.reviewedAt),
       });
+    }
 
-      const qSubFps = Object.hasOwn(analysis.submission_fps, sig.sub.question_id)
-        ? analysis.submission_fps[sig.sub.question_id]
-        : undefined;
-      const subFps =
-        qSubFps && Object.hasOwn(qSubFps, sig.sub.user_id) ? qSubFps[sig.sub.user_id] : undefined;
-      if (moduleRow && subFps && subFps.length >= 3) {
-        await sqldb.execute(sql.upsert_question_fingerprint, {
+    // Batch UNNEST upsert for cross-term question fingerprints (algo_version = 2)
+    if (moduleRow) {
+      const fpBatch: {
+        question_id: string;
+        user_id: string;
+        submission_id: string;
+        fp_hashes: string;
+        fp_count: number;
+      }[] = [];
+      for (const sig of computedSignals) {
+        const qSubFps = Object.hasOwn(analysis.submission_fps, sig.sub.question_id)
+          ? analysis.submission_fps[sig.sub.question_id]
+          : undefined;
+        const entry =
+          qSubFps && Object.hasOwn(qSubFps, sig.sub.user_id) ? qSubFps[sig.sub.user_id] : undefined;
+        if (entry && entry.hashes.length >= 3) {
+          fpBatch.push({
+            question_id: sig.sub.question_id,
+            user_id: sig.sub.user_id,
+            submission_id: sig.sub.submission_id,
+            fp_hashes: JSON.stringify(entry.hashes),
+            fp_count: entry.fp_count,
+          });
+        }
+      }
+      for (let i = 0; i < fpBatch.length; i += BATCH_CHUNK_SIZE) {
+        const chunk = fpBatch.slice(i, i + BATCH_CHUNK_SIZE);
+        await sqldb.execute(sql.upsert_question_fingerprints_batch, {
           course_id: moduleRow.course_id,
           course_instance_id: moduleRow.course_instance_id,
           assessment_id: assessmentId,
-          question_id: sig.sub.question_id,
-          user_id: sig.sub.user_id,
-          submission_id: sig.sub.submission_id,
-          fp_hashes: JSON.stringify(subFps),
+          algo_version: ALGO_VERSION,
+          question_ids: chunk.map((c) => c.question_id),
+          user_ids: chunk.map((c) => c.user_id),
+          submission_ids: chunk.map((c) => c.submission_id),
+          fp_hashes_list: chunk.map((c) => c.fp_hashes),
+          fp_counts: chunk.map((c) => c.fp_count),
         });
       }
     }
 
-    return runRow.id;
+    await sqldb.execute(sql.complete_integrity_run, {
+      run_id: runId,
+      summary_json: JSON.stringify(summary),
+    });
   });
 
-  return { runId, carriedOverReviews, staleReviews };
+  return { carriedOverReviews, staleReviews };
 }
 
-function computePatientZeroByCluster(
-  similarityPairs: SimilarityPairRow[],
-  studentSignals: StudentSignalRow[],
-): Record<string, PatientZeroInfo> {
-  const signalByKey = new Map(studentSignals.map((s) => [`${s.question_id}:${s.user_id}`, s]));
-  const clusterMembers = new Map<
-    string,
-    Map<string, { user_id: string; uid: string; name: string | null; submission_id: string }>
-  >();
+export async function startAssessmentIntegrityAnalysis({
+  assessmentId,
+  authnUserId,
+  coursePath,
+  thresholdPct = 75,
+  maxDfRatio = 0.45,
+}: {
+  assessmentId: string;
+  authnUserId: string;
+  coursePath: string;
+  thresholdPct?: number;
+  maxDfRatio?: number;
+}): Promise<{ runId: string; alreadyRunning: boolean }> {
+  const { runId, alreadyRunning } = await sqldb.runInTransactionAsync(async () => {
+    await sqldb.execute(sql.acquire_assessment_integrity_lock, { assessment_id: assessmentId });
+    await sqldb.execute(sql.fail_stale_running_integrity_runs, { assessment_id: assessmentId });
 
-  for (const p of similarityPairs) {
-    if (p.cluster_id == null) continue;
-    const cKey = `${p.question_id}:${p.cluster_id}`;
-    const members = clusterMembers.get(cKey) ?? new Map();
-    members.set(p.user_id_a, {
-      user_id: p.user_id_a,
-      uid: p.uid_a,
-      name: p.name_a,
-      submission_id: p.submission_id_a,
-    });
-    members.set(p.user_id_b, {
-      user_id: p.user_id_b,
-      uid: p.uid_b,
-      name: p.name_b,
-      submission_id: p.submission_id_b,
-    });
-    clusterMembers.set(cKey, members);
-  }
-
-  const result: Record<string, PatientZeroInfo> = {};
-  for (const [cKey, members] of clusterMembers.entries()) {
-    const questionId = cKey.split(':')[0];
-    let best: {
-      member: { user_id: string; uid: string; name: string | null; submission_id: string };
-      score: number;
-      reason: string;
-    } | null = null;
-
-    for (const m of members.values()) {
-      const sig = signalByKey.get(`${questionId}:${m.user_id}`);
-      const snaps = sig?.snapshot_count ?? 0;
-      const pasted = sig?.total_pasted_chars ?? 0;
-      const typed = sig?.total_typed_chars ?? 0;
-      // Higher authorship score: more snapshots, more typed chars, less paste, earlier submission ID
-      const subIdNum = Number(m.submission_id) || 0;
-      const authorshipScore = snaps * 5 + Math.min(typed, 600) / 30 - pasted / 30 - subIdNum / 1e7;
-
-      const reasonParts: string[] = [];
-      if (snaps > 0) reasonParts.push(`${snaps} اسنپ‌شات`);
-      if (pasted === 0) reasonParts.push('بدون Paste');
-      reasonParts.push(`ارسال #${m.submission_id}`);
-
-      if (!best || authorshipScore > best.score) {
-        best = {
-          member: m,
-          score: authorshipScore,
-          reason: reasonParts.join('، '),
-        };
-      }
+    const existing = await sqldb.queryOptionalRow(
+      sql.select_running_integrity_run,
+      { assessment_id: assessmentId },
+      IntegrityRunSchema,
+    );
+    if (existing) {
+      return { runId: existing.id, alreadyRunning: true };
     }
 
-    if (best) {
-      result[cKey] = {
-        user_id: best.member.user_id,
-        uid: best.member.uid,
-        name: best.member.name,
-        reason: best.reason,
-      };
-    }
+    const inserted = await sqldb.queryRow(
+      sql.insert_running_integrity_run,
+      {
+        assessment_id: assessmentId,
+        authn_user_id: authnUserId,
+        threshold_pct: thresholdPct,
+        summary_json: JSON.stringify({ max_df_ratio: maxDfRatio }),
+      },
+      z.object({ id: IdSchema, created_at: DateFromISOString }),
+    );
+    return { runId: inserted.id, alreadyRunning: false };
+  });
+
+  if (!alreadyRunning) {
+    // Launch analysis asynchronously so large cohorts never hit HTTP reverse-proxy timeouts.
+    void executeAssessmentIntegrityRun({
+      runId,
+      assessmentId,
+      coursePath,
+      thresholdPct,
+      maxDfRatio,
+    }).catch(async (err: unknown) => {
+      const safeMsg = err instanceof Error ? err.message.slice(0, 400) : String(err).slice(0, 400);
+      await sqldb
+        .execute(sql.fail_integrity_run, {
+          run_id: runId,
+          summary_json: JSON.stringify({ error: safeMsg }),
+        })
+        .catch(() => {
+          // Best-effort status update
+        });
+    });
   }
 
-  return result;
+  return { runId, alreadyRunning };
+}
+
+export async function getIntegrityRunStatus(runId: string, assessmentId: string) {
+  const row = await sqldb.queryOptionalRow(
+    sql.select_integrity_run_status,
+    { run_id: runId, assessment_id: assessmentId },
+    IntegrityRunSchema,
+  );
+  if (!row) return null;
+  return {
+    id: row.id,
+    status: row.status,
+    threshold_pct: row.threshold_pct,
+    summary_json: row.summary_json,
+    created_at: row.created_at.toISOString(),
+    completed_at: row.completed_at ? row.completed_at.toISOString() : null,
+  };
 }
 
 export async function setAssessmentBaselineFlag({
@@ -1290,10 +1762,135 @@ export async function setAssessmentBaselineFlag({
   });
 }
 
+export async function saveAssessmentIntegritySettings({
+  assessmentId,
+  isBaseline,
+  scoringPreset,
+  allowedConstructs,
+  disallowedConstructs,
+  updatedByUserId,
+}: {
+  assessmentId: string;
+  isBaseline: boolean;
+  scoringPreset: ScoringPreset;
+  allowedConstructs: string[];
+  disallowedConstructs: string[];
+  updatedByUserId: string;
+}): Promise<void> {
+  await sqldb.execute(sql.upsert_assessment_integrity_settings, {
+    assessment_id: assessmentId,
+    is_baseline: isBaseline,
+    scoring_preset: scoringPreset,
+    allowed_constructs_json: JSON.stringify(allowedConstructs),
+    disallowed_constructs_json: JSON.stringify(disallowedConstructs),
+    updated_by_user_id: updatedByUserId,
+  });
+}
+
+export async function addQuestionReference({
+  courseId,
+  questionId,
+  kind,
+  label,
+  codeText,
+  createdByUserId,
+}: {
+  courseId: string;
+  questionId: string;
+  kind: 'solution' | 'ai_canary';
+  label: string;
+  codeText: string;
+  createdByUserId: string;
+}): Promise<string> {
+  const row = await sqldb.queryRow(
+    sql.insert_question_reference,
+    {
+      course_id: courseId,
+      question_id: questionId,
+      kind,
+      label,
+      code_text: codeText,
+      created_by_user_id: createdByUserId,
+    },
+    z.object({ id: IdSchema }),
+  );
+  return row.id;
+}
+
+export async function deleteQuestionReference({
+  referenceId,
+  courseId,
+}: {
+  referenceId: string;
+  courseId: string;
+}): Promise<void> {
+  await sqldb.execute(sql.delete_question_reference, {
+    reference_id: referenceId,
+    course_id: courseId,
+  });
+}
+
+export async function updateStudentSignalReview({
+  signalId,
+  assessmentId,
+  reviewStatus,
+  reviewerNotes,
+  reviewerUserId,
+}: {
+  signalId: string;
+  assessmentId: string;
+  reviewStatus: SignalReviewStatus;
+  reviewerNotes: string | null;
+  reviewerUserId: string;
+}): Promise<void> {
+  await sqldb.execute(sql.update_student_signal_review, {
+    signal_id: signalId,
+    assessment_id: assessmentId,
+    review_status: reviewStatus,
+    reviewer_notes: reviewerNotes,
+    reviewed_by_user_id: reviewerUserId,
+  });
+}
+
+export async function loadStudentExperienceFlag(userId: string, courseInstanceId: string) {
+  return sqldb.queryOptionalRow(
+    sql.select_student_experience_flag_for_user,
+    { user_id: userId, course_instance_id: courseInstanceId },
+    z.object({
+      prior_python_experience: z.boolean(),
+      note: z.string().nullable(),
+    }),
+  );
+}
+
+export async function setStudentExperienceFlag({
+  courseInstanceId,
+  userId,
+  priorPythonExperience,
+  note,
+  updatedByUserId,
+}: {
+  courseInstanceId: string;
+  userId: string;
+  priorPythonExperience: boolean;
+  note: string | null;
+  updatedByUserId: string;
+}): Promise<void> {
+  await sqldb.execute(sql.upsert_student_experience_flag, {
+    course_instance_id: courseInstanceId,
+    user_id: userId,
+    prior_python_experience: priorPythonExperience,
+    note,
+    updated_by_user_id: updatedByUserId,
+  });
+}
+
 export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
   const [
     metaRow,
     latestRun,
+    latestAnyRun,
+    assessmentQuestions,
     errorHeatmap,
     testCaseBreakdown,
     strugglingStudents,
@@ -1306,15 +1903,34 @@ export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
       { assessment_id: assessmentId },
       z.object({
         module_name: z.string().nullable(),
+        module_number: z.number().int().nullable(),
         course_instance_id: IdSchema,
         course_id: IdSchema,
         is_baseline: z.boolean().default(false),
+        scoring_preset: ScoringPresetSchema.default('standard_homework'),
+        allowed_constructs_json: z.array(z.string()).default([]),
+        disallowed_constructs_json: z.array(z.string()).default([]),
       }),
     ),
     sqldb.queryOptionalRow(
       sql.select_latest_integrity_run,
       { assessment_id: assessmentId },
       IntegrityRunSchema,
+    ),
+    sqldb.queryOptionalRow(
+      sql.select_latest_non_completed_run,
+      { assessment_id: assessmentId },
+      IntegrityRunSchema,
+    ),
+    sqldb.queryRows(
+      sql.select_assessment_questions_for_references,
+      { assessment_id: assessmentId },
+      z.object({
+        question_id: IdSchema,
+        qid: z.string(),
+        question_title: z.string().nullable(),
+        question_directory: z.string(),
+      }),
     ),
     sqldb.queryRows(
       sql.select_class_error_heatmap,
@@ -1348,6 +1964,48 @@ export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
     ),
   ]);
 
+  const [baselineStatus, rawQuestionRefs] = metaRow
+    ? await Promise.all([
+        sqldb.queryRow(
+          sql.select_course_instance_baseline_status,
+          { course_instance_id: metaRow.course_instance_id },
+          z.object({
+            baseline_assessments: z.number().int(),
+            analyzed_baseline_assessments: z.number().int(),
+          }),
+        ),
+        assessmentQuestions.length > 0
+          ? sqldb.queryRows(
+              sql.select_question_references_for_assessment,
+              {
+                course_id: metaRow.course_id,
+                question_ids: assessmentQuestions.map((q) => q.question_id),
+              },
+              z.object({
+                id: IdSchema,
+                question_id: IdSchema,
+                qid: z.string(),
+                kind: z.enum(['solution', 'ai_canary']),
+                label: z.string(),
+                code_text: z.string(),
+                updated_at: DateFromISOString,
+              }),
+            )
+          : Promise.resolve([]),
+      ])
+    : [{ baseline_assessments: 0, analyzed_baseline_assessments: 0 }, []];
+
+  const questionReferences: QuestionReferenceRow[] = rawQuestionRefs.map((r) => ({
+    ...r,
+    updated_at: r.updated_at.toISOString(),
+  }));
+
+  const questionOptions: AssessmentQuestionOption[] = assessmentQuestions.map((q) => ({
+    question_id: q.question_id,
+    qid: q.qid,
+    question_title: q.question_title,
+  }));
+
   const hourTimeline: SubmissionHourTimelineRow[] = rawHourTimeline.map((row) => ({
     hour_bucket: row.hour_bucket.toISOString(),
     total_submissions: row.total_submissions,
@@ -1359,13 +2017,33 @@ export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
     created_at: row.created_at.toISOString(),
   }));
 
+  const activeRun =
+    latestAnyRun &&
+    latestAnyRun.status !== 'completed' &&
+    (!latestRun || latestAnyRun.created_at.getTime() >= latestRun.created_at.getTime())
+      ? {
+          id: latestAnyRun.id,
+          status: latestAnyRun.status,
+          summary_json: latestAnyRun.summary_json,
+          created_at: latestAnyRun.created_at.toISOString(),
+        }
+      : null;
+
   if (!latestRun) {
     return {
       isBaseline: metaRow?.is_baseline ?? false,
+      scoringPreset: metaRow?.scoring_preset ?? 'standard_homework',
+      allowedConstructs: metaRow?.allowed_constructs_json ?? [],
+      disallowedConstructs: metaRow?.disallowed_constructs_json ?? [],
+      baselineStatus,
       latestRun: null,
+      activeRun,
       studentSignals: [] as StudentSignalRow[],
       similarityPairs: [] as SimilarityPairRow[],
       patientZeroByCluster: {} as Record<string, PatientZeroInfo>,
+      canaryFreeAiClusters: {} as Record<string, boolean>,
+      questionOptions,
+      questionReferences,
       errorHeatmap,
       testCaseBreakdown,
       strugglingStudents,
@@ -1375,7 +2053,7 @@ export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
     };
   }
 
-  const [studentSignals, similarityPairs] = await Promise.all([
+  const [studentSignals, rawSimilarityPairs] = await Promise.all([
     sqldb.queryRows(
       sql.select_student_signals_for_run,
       { run_id: latestRun.id },
@@ -1384,18 +2062,33 @@ export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
     sqldb.queryRows(
       sql.select_similarity_pairs_for_run,
       { run_id: latestRun.id },
-      SimilarityPairRowSchema,
+      SimilarityPairDbRowSchema,
     ),
   ]);
 
+  const similarityPairs: SimilarityPairRow[] = rawSimilarityPairs.map((p) => ({
+    ...p,
+    submitted_at_a: p.submitted_at_a.toISOString(),
+    submitted_at_b: p.submitted_at_b.toISOString(),
+  }));
+
   const patientZeroByCluster = computePatientZeroByCluster(similarityPairs, studentSignals);
+  const canaryFreeAiClusters = detectCanaryFreeAiClusters(similarityPairs, studentSignals);
 
   return {
     isBaseline: metaRow?.is_baseline ?? false,
+    scoringPreset: metaRow?.scoring_preset ?? 'standard_homework',
+    allowedConstructs: metaRow?.allowed_constructs_json ?? [],
+    disallowedConstructs: metaRow?.disallowed_constructs_json ?? [],
+    baselineStatus,
     latestRun,
+    activeRun,
     studentSignals,
     similarityPairs,
     patientZeroByCluster,
+    canaryFreeAiClusters,
+    questionOptions,
+    questionReferences,
     errorHeatmap,
     testCaseBreakdown,
     strugglingStudents,
@@ -1415,15 +2108,24 @@ export async function loadPairDiffData(pairId: string, assessmentId: string) {
       user_id_b: IdSchema,
       ast_similarity: z.number(),
       containment: z.number(),
+      shared_fp_count: z.number().int().default(0),
+      is_suppressed: z.boolean().default(false),
       matched_lines_json: z.object({
         a: z.array(z.number().int()).default([]),
         b: z.array(z.number().int()).default([]),
+        by_file: z
+          .object({
+            a: z.record(z.string(), z.array(z.number().int())),
+            b: z.record(z.string(), z.array(z.number().int())),
+          })
+          .optional(),
       }),
       review_status: z.enum(['unreviewed', 'suspicious', 'confirmed', 'cleared']),
       review_stale: z.boolean().default(false),
       reviewer_notes: z.string().nullable(),
       qid: z.string(),
       question_title: z.string().nullable(),
+      workspace_graded_files: z.array(z.string()).nullable(),
       uid_a: z.string(),
       name_a: z.string().nullable(),
       uid_b: z.string(),
@@ -1436,8 +2138,10 @@ export async function loadPairDiffData(pairId: string, assessmentId: string) {
   );
 
   if (!row) return null;
-  const codeA = extractPrimaryPythonCode(row.files_a);
-  const codeB = extractPrimaryPythonCode(row.files_b);
+  const filesA = extractAllPythonFiles(row.files_a, row.workspace_graded_files);
+  const filesB = extractAllPythonFiles(row.files_b, row.workspace_graded_files);
+  const primaryA = filesA[0] ?? { name: '', code: '' };
+  const primaryB = filesB[0] ?? { name: '', code: '' };
 
   return {
     id: row.id,
@@ -1445,6 +2149,8 @@ export async function loadPairDiffData(pairId: string, assessmentId: string) {
     user_id_b: row.user_id_b,
     ast_similarity: row.ast_similarity,
     containment: row.containment,
+    shared_fp_count: row.shared_fp_count,
+    is_suppressed: row.is_suppressed,
     matched_lines: row.matched_lines_json,
     review_status: row.review_status,
     review_stale: row.review_stale,
@@ -1457,10 +2163,12 @@ export async function loadPairDiffData(pairId: string, assessmentId: string) {
     name_b: row.name_b,
     submitted_at_a: row.submitted_at_a.toISOString(),
     submitted_at_b: row.submitted_at_b.toISOString(),
-    file_name_a: codeA.fileName,
-    code_a: codeA.code,
-    file_name_b: codeB.fileName,
-    code_b: codeB.code,
+    file_name_a: primaryA.name,
+    code_a: primaryA.code,
+    file_name_b: primaryB.name,
+    code_b: primaryB.code,
+    files_a: filesA,
+    files_b: filesB,
   };
 }
 
@@ -1513,13 +2221,19 @@ export async function loadWorkspaceReplayData(workspaceId: string, assessmentId:
   };
 }
 
-export async function generateOralDefenseForSubmission(submissionId: string, assessmentId: string) {
+export async function generateOralDefenseForSubmission(
+  submissionId: string,
+  assessmentId: string,
+  coursePath: string,
+) {
   const row = await sqldb.queryOptionalRow(
     sql.select_submission_for_oral_defense,
     { submission_id: submissionId, assessment_id: assessmentId },
     z.object({
       submission_id: IdSchema,
       qid: z.string(),
+      question_directory: z.string(),
+      workspace_graded_files: z.array(z.string()).nullable(),
       uid: z.string(),
       user_name: z.string().nullable(),
       submitted_files: z.array(SubmittedFileSchema).nullable(),
@@ -1527,46 +2241,27 @@ export async function generateOralDefenseForSubmission(submissionId: string, ass
   );
   if (!row) return null;
 
-  const { code } = extractPrimaryPythonCode(row.submitted_files);
-  const questions = await new Promise<{ line: number; snippet?: string; question: string }[]>(
-    (resolve, reject) => {
-      const child = spawn('python3', [ANALYZER_SCRIPT, '--oral-defense'], {
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-      let stdout = '';
-      let stderr = '';
-      child.stdout.on('data', (c: Buffer) => {
-        stdout += c.toString('utf8');
-      });
-      child.stderr.on('data', (c: Buffer) => {
-        stderr += c.toString('utf8');
-      });
-      child.on('error', reject);
-      child.on('close', (exitCode) => {
-        if (exitCode !== 0) {
-          reject(new Error(`Oral defense generator failed (${exitCode}): ${stderr}`));
-          return;
-        }
-        try {
-          const parsed = z
-            .object({
-              questions: z.array(
-                z.object({
-                  line: z.number().int(),
-                  snippet: z.string().optional(),
-                  question: z.string(),
-                }),
-              ),
-            })
-            .parse(JSON.parse(stdout));
-          resolve(parsed.questions);
-        } catch (err) {
-          reject(new Error(`Failed to parse oral defense output: ${String(err)}`));
-        }
-      });
-      child.stdin.write(JSON.stringify({ code }));
-      child.stdin.end();
-    },
+  const pyFiles = extractAllPythonFiles(row.submitted_files, row.workspace_graded_files);
+  const code = pyFiles.map((f) => f.code).join('\n\n');
+  const { starterCodes } = await loadQuestionStarterFiles(
+    coursePath,
+    row.question_directory,
+    row.workspace_graded_files,
+  );
+
+  const parsed = await invokePythonScript(
+    ['--oral-defense'],
+    { code, starter_codes: starterCodes },
+    z.object({
+      questions: z.array(
+        z.object({
+          line: z.number().int(),
+          snippet: z.string().optional(),
+          question: z.string(),
+        }),
+      ),
+    }),
+    { timeoutMs: 15_000, maxStdoutBytes: 2 * 1024 * 1024 },
   );
 
   return {
@@ -1574,7 +2269,7 @@ export async function generateOralDefenseForSubmission(submissionId: string, ass
     qid: row.qid,
     uid: row.uid,
     user_name: row.user_name,
-    questions,
+    questions: parsed.questions,
   };
 }
 
@@ -1668,9 +2363,12 @@ export async function loadSubmissionReferenceDiff(
     { submission_id: submissionId, assessment_id: assessmentId },
     z.object({
       submission_id: IdSchema,
+      question_id: IdSchema,
       qid: z.string(),
       question_title: z.string().nullable(),
       question_directory: z.string(),
+      workspace_graded_files: z.array(z.string()).nullable(),
+      course_id: IdSchema,
       user_id: IdSchema,
       uid: z.string(),
       user_name: z.string().nullable(),
@@ -1679,46 +2377,86 @@ export async function loadSubmissionReferenceDiff(
   );
   if (!row) return null;
 
-  const student = extractPrimaryPythonCode(row.submitted_files);
-  const testsDir = path.join(coursePath, 'questions', row.question_directory, 'tests');
-  const references: {
-    label: string;
-    kind: 'solution' | 'ai_canary';
-    file_name: string;
-    code: string;
-  }[] = [];
+  const studentFiles = extractAllPythonFiles(row.submitted_files, row.workspace_graded_files);
+  const primaryStudent = studentFiles[0] ?? { name: '', code: '' };
 
-  try {
-    const solCode = await fsPromises.readFile(path.join(testsDir, 'solution.py'), 'utf8');
-    if (solCode.trim()) {
-      references.push({
-        label: 'راه‌حل مرجع استاد (solution.py)',
-        kind: 'solution',
-        file_name: 'tests/solution.py',
-        code: solCode,
-      });
-    }
-  } catch {
-    // Optional solution.py
-  }
+  const [{ starterCodes }, diskRefs, dbRefRows] = await Promise.all([
+    loadQuestionStarterFiles(coursePath, row.question_directory, row.workspace_graded_files),
+    loadDiskReferencesForQuestion(coursePath, row.question_directory),
+    sqldb.queryRows(
+      sql.select_question_references_for_assessment,
+      { course_id: row.course_id, question_ids: [row.question_id] },
+      z.object({
+        id: IdSchema,
+        question_id: IdSchema,
+        qid: z.string(),
+        kind: z.enum(['solution', 'ai_canary']),
+        label: z.string(),
+        code_text: z.string(),
+        updated_at: DateFromISOString,
+      }),
+    ),
+  ]);
 
-  try {
-    const canaryDir = path.join(testsDir, 'ai_canaries');
-    const entries = await fsPromises.readdir(canaryDir);
-    for (const name of entries.filter((f) => f.endsWith('.py')).slice(0, 10)) {
-      const code = await fsPromises.readFile(path.join(canaryDir, name), 'utf8');
-      if (code.trim()) {
-        references.push({
-          label: `قناری AI (${name})`,
-          kind: 'ai_canary',
-          file_name: `tests/ai_canaries/${name}`,
-          code,
-        });
-      }
-    }
-  } catch {
-    // Optional tests/ai_canaries/
-  }
+  const rawRefs = [
+    ...diskRefs,
+    ...dbRefRows.map((r) => ({
+      label: r.label,
+      kind: r.kind,
+      file_name: `db:${r.id}`,
+      code: r.code_text,
+    })),
+  ];
+
+  const diffOut =
+    rawRefs.length > 0
+      ? await invokePythonScript(
+          ['--ref-diff'],
+          {
+            starter_codes: starterCodes,
+            files: studentFiles,
+            references: rawRefs.map((r) => ({ file_name: r.file_name, code: r.code })),
+          },
+          z.object({
+            references: z.array(
+              z.object({
+                file_name: z.string(),
+                ast_similarity: z.number(),
+                containment: z.number(),
+                shared_fp_count: z.number().int(),
+                identifier_jaccard: z.number(),
+                shared_identifiers: z.array(z.string()),
+                matched_lines: z.object({
+                  student: z.array(z.number().int()),
+                  reference: z.array(z.number().int()),
+                  by_file: z.record(z.string(), z.array(z.number().int())).optional(),
+                }),
+              }),
+            ),
+          }),
+          { timeoutMs: 20_000, maxStdoutBytes: 5 * 1024 * 1024 },
+        )
+      : { references: [] };
+
+  const diffByFileName = new Map(diffOut.references.map((d) => [d.file_name, d]));
+  const references = rawRefs
+    .map((r) => {
+      const m = diffByFileName.get(r.file_name);
+      return {
+        ...r,
+        ast_similarity: m?.ast_similarity ?? 0,
+        containment: m?.containment ?? 0,
+        shared_fp_count: m?.shared_fp_count ?? 0,
+        identifier_jaccard: m?.identifier_jaccard ?? 0,
+        shared_identifiers: m?.shared_identifiers ?? [],
+        matched_lines: m?.matched_lines ?? { student: [], reference: [] },
+      };
+    })
+    .sort(
+      (a, b) =>
+        Math.max(b.ast_similarity, b.containment, b.identifier_jaccard) -
+        Math.max(a.ast_similarity, a.containment, a.identifier_jaccard),
+    );
 
   return {
     submission_id: row.submission_id,
@@ -1727,8 +2465,9 @@ export async function loadSubmissionReferenceDiff(
     user_id: row.user_id,
     uid: row.uid,
     user_name: row.user_name,
-    file_name: student.fileName,
-    student_code: student.code,
+    file_name: primaryStudent.name,
+    student_code: primaryStudent.code,
+    student_files: studentFiles,
     references,
   };
 }
@@ -1817,7 +2556,10 @@ export async function loadClusterTimelineData(
             sql.select_workspaces_snapshots_batch,
             { workspace_ids: workspaceIds },
             z.object({
+              id: IdSchema,
               workspace_id: IdSchema,
+              workspace_version: z.number().int().default(1),
+              file_name: z.string(),
               char_count: z.number().int(),
               char_delta: z.number().int(),
               trigger_source: z.string(),
@@ -1828,7 +2570,9 @@ export async function loadClusterTimelineData(
             sql.select_workspaces_paste_events_batch,
             { workspace_ids: workspaceIds },
             z.object({
+              id: IdSchema,
               workspace_id: IdSchema,
+              source_area: z.string().default('editor'),
               pasted_chars: z.number().int(),
               created_at: DateFromISOString,
             }),
@@ -1838,11 +2582,22 @@ export async function loadClusterTimelineData(
 
   const snapsByWs = new Map<
     string,
-    { char_count: number; char_delta: number; trigger_source: string; created_at: string }[]
+    {
+      id: string;
+      workspace_version: number;
+      file_name: string;
+      char_count: number;
+      char_delta: number;
+      trigger_source: string;
+      created_at: string;
+    }[]
   >();
   for (const s of snapRows) {
     const arr = snapsByWs.get(s.workspace_id) ?? [];
     arr.push({
+      id: s.id,
+      workspace_version: s.workspace_version,
+      file_name: s.file_name,
       char_count: s.char_count,
       char_delta: s.char_delta,
       trigger_source: s.trigger_source,
@@ -1851,10 +2606,15 @@ export async function loadClusterTimelineData(
     snapsByWs.set(s.workspace_id, arr);
   }
 
-  const pastesByWs = new Map<string, { pasted_chars: number; created_at: string }[]>();
+  const pastesByWs = new Map<
+    string,
+    { id: string; source_area: string; pasted_chars: number; created_at: string }[]
+  >();
   for (const pe of pasteRows) {
     const arr = pastesByWs.get(pe.workspace_id) ?? [];
     arr.push({
+      id: pe.id,
+      source_area: pe.source_area,
       pasted_chars: pe.pasted_chars,
       created_at: pe.created_at.toISOString(),
     });
@@ -1926,6 +2686,8 @@ export async function buildIntegrityCsv(
       'name_b',
       'ast_similarity_pct',
       'containment_pct',
+      'shared_fp_count',
+      'is_suppressed',
       'shared_bug_signal',
       'time_gap_seconds',
       'review_status',
@@ -1936,7 +2698,7 @@ export async function buildIntegrityCsv(
     const rows = await sqldb.queryRows(
       sql.select_similarity_pairs_for_run,
       { run_id: latestRun.id },
-      SimilarityPairRowSchema,
+      SimilarityPairDbRowSchema,
     );
     const lines = [
       header.join(','),
@@ -1951,6 +2713,8 @@ export async function buildIntegrityCsv(
           r.name_b ?? '',
           r.ast_similarity,
           r.containment,
+          r.shared_fp_count,
+          r.is_suppressed,
           r.shared_bug_signal,
           r.time_gap_seconds ?? '',
           r.review_status,
@@ -1968,7 +2732,11 @@ export async function buildIntegrityCsv(
     'qid',
     'uid',
     'name',
+    'submission_score',
     'risk_score',
+    'raw_risk_score',
+    'data_coverage',
+    'drift_score',
     'max_similarity_pct',
     'total_pasted_chars',
     'max_single_paste_chars',
@@ -1977,10 +2745,17 @@ export async function buildIntegrityCsv(
     'snapshot_count',
     'terminal_runs',
     'terminal_suspicious_cmds',
+    'active_solve_seconds',
     'solve_seconds',
     'solution_similarity_pct',
     'ai_canary_similarity_pct',
     'foreign_watermark_uids',
+    'axis_incremental',
+    'axis_debug_cycle',
+    'axis_telemetry_align',
+    'axis_independence',
+    'review_status',
+    'reviewer_notes',
     'reasons',
   ];
   if (!latestRun) return `${BOM}${header.join(',')}\n`;
@@ -1991,12 +2766,23 @@ export async function buildIntegrityCsv(
   );
   const lines = [
     header.join(','),
-    ...rows.map((r) =>
-      [
+    ...rows.map((r) => {
+      const rawAxes = Array.isArray(r.process_metrics_json.axes)
+        ? (r.process_metrics_json.axes as { key?: string; score?: number | null }[])
+        : [];
+      const axisScore = (k: string) => {
+        const found = rawAxes.find((a) => a.key === k);
+        return found?.score != null ? found.score : '';
+      };
+      return [
         r.qid,
         r.uid,
         r.user_name ?? '',
+        r.submission_score ?? '',
         r.risk_score,
+        r.raw_risk_score,
+        r.data_coverage,
+        r.drift_score,
         r.max_similarity,
         r.total_pasted_chars,
         r.max_single_paste_chars,
@@ -2005,15 +2791,22 @@ export async function buildIntegrityCsv(
         r.snapshot_count,
         r.terminal_runs,
         r.terminal_suspicious_cmds,
+        r.active_solve_seconds ?? '',
         r.solve_seconds ?? '',
         r.solution_similarity,
         r.ai_canary_similarity,
         r.foreign_watermark_uids.join('; '),
+        axisScore('incremental'),
+        axisScore('debug_cycle'),
+        axisScore('telemetry_align'),
+        axisScore('independence'),
+        r.review_status,
+        r.reviewer_notes ?? '',
         r.reasons_json.join(' | '),
       ]
         .map(escapeCsvCell)
-        .join(','),
-    ),
+        .join(',');
+    }),
   ];
   return `${BOM}${lines.join('\n')}\n`;
 }

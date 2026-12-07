@@ -55,6 +55,7 @@ router.get(
               chronicallyStruggling={overview.chronicallyStruggling}
               questionHealth={overview.questionHealth}
               cleanCodeLeaders={overview.cleanCodeLeaders}
+              signalPrecision={overview.signalPrecision}
               storageStats={overview.storageStats}
             />
           </Hydrate>

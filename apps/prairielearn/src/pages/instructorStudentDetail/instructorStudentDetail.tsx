@@ -10,7 +10,11 @@ import { run } from '@prairielearn/run';
 import { generatePrefixCsrfToken } from '@prairielearn/signed-token';
 
 import { PageLayout } from '../../components/PageLayout.js';
-import { loadStudentStylometryHistory } from '../../lib/assessment-integrity.js';
+import {
+  loadStudentExperienceFlag,
+  loadStudentStylometryHistory,
+  setStudentExperienceFlag,
+} from '../../lib/assessment-integrity.js';
 import { extractPageContext } from '../../lib/client/page-context.js';
 import { StaffAuditEventSchema, StaffStudentLabelSchema } from '../../lib/client/safe-db-types.js';
 import { getCourseInstanceBaseUrl } from '../../lib/client/url.js';
@@ -82,9 +86,12 @@ router.get(
           auth: 'instructor',
         })
       : [];
-    const stylometryHistory = student.user?.id
-      ? await loadStudentStylometryHistory(student.user.id, courseInstance.id)
-      : [];
+    const [stylometryHistory, experienceFlag] = student.user?.id
+      ? await Promise.all([
+          loadStudentStylometryHistory(student.user.id, courseInstance.id),
+          loadStudentExperienceFlag(student.user.id, courseInstance.id),
+        ])
+      : [[], null];
     const studentLabels = await selectStudentLabelsForEnrollment(student.enrollment);
     const availableStudentLabels = await selectStudentLabelsInCourseInstance(courseInstance);
     const rawAuditEvents = await selectAuditEventsByEnrollmentId({
@@ -116,6 +123,8 @@ router.get(
               auditEvents={auditEvents}
               gradebookRows={gradebookRows}
               stylometryHistory={stylometryHistory}
+              priorPythonExperience={experienceFlag?.prior_python_experience ?? false}
+              experienceNote={experienceFlag?.note ?? null}
               student={student}
               studentLabels={z.array(StaffStudentLabelSchema).parse(studentLabels)}
               availableStudentLabels={z
@@ -248,6 +257,32 @@ router.post(
 
         await setUserPassword(enrollment.user_id, newPassword);
         flash('success', `رمز عبور با موفقیت به «${newPassword}» تغییر یافت.`);
+        res.redirect(req.originalUrl);
+        break;
+      }
+      case 'toggle_prior_python_experience': {
+        if (!enrollment.user_id) {
+          throw new HttpStatusError(400, 'این دانشجو هنوز حساب کاربری فعال ندارد.');
+        }
+        const nextVal =
+          req.body.prior_python_experience === true || req.body.prior_python_experience === 'true';
+        const note =
+          typeof req.body.note === 'string' && req.body.note.trim()
+            ? req.body.note.trim().slice(0, 300)
+            : null;
+        await setStudentExperienceFlag({
+          courseInstanceId: courseInstance.id,
+          userId: enrollment.user_id,
+          priorPythonExperience: nextVal,
+          note,
+          updatedByUserId: authzData.authn_user.id,
+        });
+        flash(
+          'success',
+          nextVal
+            ? 'برچسب «آشنا به پایتون پیشرفته» برای این دانشجو فعال شد.'
+            : 'برچسب «آشنا به پایتون پیشرفته» غیرفعال شد.',
+        );
         res.redirect(req.originalUrl);
         break;
       }
