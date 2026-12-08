@@ -568,7 +568,7 @@ router.get(
       (res.locals.instance_question.highest_submission_score ?? 0) >= 0.9999 ||
       (res.locals.instance_question.score_perc ?? 0) >= 99.99;
 
-    const latestSub = res.locals.submissions.at(0) ?? null;
+    const latestSub = renderState.submissions.at(0) ?? null;
     if (latestSub?.graded_at && Date.now() - latestSub.graded_at.getTime() < 25_000) {
       await invalidateStudentGamificationCache(res.locals.course_instance.id, res.locals.user.id);
     }
@@ -708,7 +708,7 @@ router.get(
         canAwardKudos:
           taKudosEnabled &&
           Boolean(res.locals.authz_data.has_course_instance_permission_view) &&
-          res.locals.submissions.length > 0,
+          renderState.submissions.length > 0,
         canToggleSpotlight:
           taKudosEnabled && idsEqual(res.locals.user.id, res.locals.authn_user.id),
       }),

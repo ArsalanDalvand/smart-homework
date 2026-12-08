@@ -14,6 +14,8 @@ type PageType =
   | 'studentAssessmentInstance'
   | 'studentAssessmentInstanceFile'
   | 'studentAssessments'
+  | 'studentLeaderboard'
+  | 'studentSkills'
   | 'studentGradebook'
   | 'studentInstanceQuestion';
 export async function logPageView(pageType: PageType, req: Request, res: Response) {

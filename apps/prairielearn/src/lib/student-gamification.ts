@@ -944,7 +944,14 @@ export function computeNextUnlockHint(
   }[] = [];
 
   for (const ach of achievements) {
-    if (ach.category !== 'tiered' || ach.nextTarget === null || ach.tier === 'diamond') continue;
+    if (
+      ach.category !== 'tiered' ||
+      ach.nextTarget === null ||
+      ach.tier === 'diamond' ||
+      ach.tier === 'secret'
+    ) {
+      continue;
+    }
     if (ach.id === 'surgical-accuracy' && totalSubmissions < 15) continue;
 
     const currentIdx = ach.tier === 'none' ? -1 : tierOrder.indexOf(ach.tier);

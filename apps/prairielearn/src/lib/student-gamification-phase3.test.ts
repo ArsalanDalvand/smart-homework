@@ -394,7 +394,7 @@ describe('Public profile studio helpers', () => {
       secretHint: null,
       category: 'tiered',
       iconClass: 'bi bi-award-fill',
-      tier: earned ? 'gold' : 'locked',
+      tier: earned ? 'gold' : 'none',
       earned,
       currentValue: earned ? 5 : 0,
       nextTarget: earned ? null : 5,

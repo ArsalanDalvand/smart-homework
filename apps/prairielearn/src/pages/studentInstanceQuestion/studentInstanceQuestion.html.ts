@@ -705,10 +705,10 @@ export function StudentInstanceQuestion({
                           name="submission_id"
                           class="form-select form-select-sm"
                         >
-                          ${resLocals.submissions.map(
+                          ${(renderState?.submissions ?? []).map(
                             (sub, idx) => html`
                               <option value="${sub.id}">
-                                #${toPersianDigits(resLocals.submissions.length - idx)} —
+                                #${toPersianDigits((renderState?.submissions.length ?? 0) - idx)} —
                                 ${
                                   sub.score != null
                                     ? `${toPersianDigits(Math.round(sub.score * 100))}٪`
