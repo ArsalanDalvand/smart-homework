@@ -1,3 +1,6 @@
+-- BLOCK lock_registration_identity
+SELECT pg_advisory_xact_lock(hashtextextended('local-registration:' || $identity::text, 0));
+
 -- BLOCK select_user_with_password
 SELECT
   u.id,

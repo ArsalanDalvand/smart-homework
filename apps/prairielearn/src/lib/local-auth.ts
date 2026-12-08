@@ -6,6 +6,7 @@ import { z } from 'zod';
 import * as sqldb from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
+import { UserPasswordSchema } from './db-types.js';
 import { type IustUinValidation, normalizeDigits, validateIustUin } from './iust-student-id.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
@@ -13,6 +14,7 @@ const scryptAsync = promisify(crypto.scrypt);
 
 const KEY_LENGTH = 64;
 const SALT_LENGTH = 16;
+const DUMMY_PASSWORD_HASH = `${'0'.repeat(SALT_LENGTH * 2)}:${'0'.repeat(KEY_LENGTH * 2)}`;
 
 export const UserWithPasswordSchema = z.object({
   id: IdSchema,
@@ -20,7 +22,7 @@ export const UserWithPasswordSchema = z.object({
   name: z.string().nullable(),
   email: z.string().nullable(),
   uin: z.string().nullable(),
-  password_hash: z.string().nullable(),
+  password_hash: UserPasswordSchema.shape.password_hash.nullable(),
 });
 export type UserWithPassword = z.infer<typeof UserWithPasswordSchema>;
 
@@ -39,7 +41,9 @@ export async function hashPassword(password: string): Promise<string> {
 export async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
   try {
     const [salt, key] = storedHash.split(':');
-    if (!salt || !key) return false;
+    if (!salt || !key || !/^[a-f0-9]{32}$/i.test(salt) || !/^[a-f0-9]{128}$/i.test(key)) {
+      return false;
+    }
     const keyBuffer = Buffer.from(key, 'hex');
     const derivedKey = (await scryptAsync(password, salt, keyBuffer.length)) as Buffer;
     return crypto.timingSafeEqual(keyBuffer, derivedKey);
@@ -111,34 +115,40 @@ export async function registerLocalUser(
   if (uinCheck && !uinCheck.ok) throw new Error('UIN_INVALID');
   const uin = uinCheck?.ok ? uinCheck.uin : null;
 
-  const exists = await checkUserExists(email);
-  if (exists) {
-    throw new Error('EMAIL_EXISTS');
-  }
-
-  if (uin && (await checkUinExists(uin))) {
-    throw new Error('UIN_EXISTS');
-  }
-
   const passwordHash = await hashPassword(params.password);
+  try {
+    return await sqldb.runInTransactionAsync(async () => {
+      // Serialize registrations sharing an identity before checking uniqueness.
+      await sqldb.execute(sql.lock_registration_identity, { identity: `email:${email}` });
+      if (uin) {
+        await sqldb.execute(sql.lock_registration_identity, { identity: `uin:${uin}` });
+      }
+      if (await checkUserExists(email)) throw new Error('EMAIL_EXISTS');
+      if (uin && (await checkUinExists(uin))) throw new Error('UIN_EXISTS');
 
-  const userId = await sqldb.queryScalar(
-    sql.insert_user,
-    {
-      uid: email,
-      name,
-      email,
-      uin,
-    },
-    IdSchema,
-  );
-
-  await sqldb.execute(sql.insert_password, {
-    user_id: userId,
-    password_hash: passwordHash,
-  });
-
-  return { user_id: userId, uid: email };
+      const userId = await sqldb.queryScalar(
+        sql.insert_user,
+        { uid: email, name, email, uin },
+        IdSchema,
+      );
+      await sqldb.execute(sql.insert_password, {
+        user_id: userId,
+        password_hash: passwordHash,
+      });
+      return { user_id: userId, uid: email };
+    });
+  } catch (error) {
+    const conflict = z
+      .object({ code: z.literal('23505'), constraint: z.string() })
+      .safeParse(error);
+    if (conflict.success && conflict.data.constraint === 'users_uid_key') {
+      throw new Error('EMAIL_EXISTS', { cause: error });
+    }
+    if (conflict.success && conflict.data.constraint === 'users_uin_institution_id_key') {
+      throw new Error('UIN_EXISTS', { cause: error });
+    }
+    throw error;
+  }
 }
 
 export type VerifyResult =
@@ -154,10 +164,12 @@ export async function verifyLocalCredentials(
 ): Promise<VerifyResult> {
   const user = await findUserByIdentifier(identifier);
   if (!user) {
+    await verifyPassword(password, DUMMY_PASSWORD_HASH);
     return { success: false, reason: 'USER_NOT_FOUND' };
   }
 
   if (!user.password_hash) {
+    await verifyPassword(password, DUMMY_PASSWORD_HASH);
     return { success: false, reason: 'NO_PASSWORD_SET' };
   }
 

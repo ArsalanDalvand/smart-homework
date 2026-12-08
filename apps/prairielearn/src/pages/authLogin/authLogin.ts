@@ -6,16 +6,13 @@ import * as error from '@prairielearn/error';
 import { loadSqlEquiv, queryRows } from '@prairielearn/postgres';
 import { IdSchema, parseRequestBody, parseRequestQuery } from '@prairielearn/zod';
 
+import { createAltchaChallenge, verifyAltchaPayload } from '../../lib/altcha.js';
 import * as authLib from '../../lib/authn.js';
 import { uiStrings } from '../../lib/branding.js';
 import { config } from '../../lib/config.js';
 import { AuthnProviderSchema } from '../../lib/db-types.js';
-import { createAltchaChallenge, verifyAltchaPayload } from '../../lib/altcha.js';
-import {
-  registerLocalUser,
-  validateUin,
-  verifyLocalCredentials,
-} from '../../lib/local-auth.js';
+import { consumeLocalAuthAttempt } from '../../lib/local-auth-rate-limit.js';
+import { registerLocalUser, validateUin, verifyLocalCredentials } from '../../lib/local-auth.js';
 
 import {
   AuthLogin,
@@ -138,8 +135,8 @@ const DevLoginBodySchema = z.object({
 });
 
 const LocalLoginBodySchema = z.object({
-  identifier: z.string().min(1),
-  password: z.string().min(1),
+  identifier: z.string().trim().min(1).max(254),
+  password: z.string().min(1).max(256),
 });
 
 router.post(
@@ -147,6 +144,28 @@ router.post(
   asyncHandler(async (req, res, _next) => {
     const query = parseRequestQuery(req, LoginQuerySchema);
     const action = req.body.__action;
+
+    if (action === 'local_login' || action === 'local_register') {
+      const rawIdentifier = action === 'local_register' ? req.body.email : req.body.identifier;
+      const identifier = typeof rawIdentifier === 'string' ? rawIdentifier.slice(0, 254) : '';
+      const retryAfter = consumeLocalAuthAttempt(
+        req.ip ?? req.socket.remoteAddress ?? 'unknown',
+        identifier,
+      );
+      if (retryAfter > 0) {
+        res.set('Retry-After', String(retryAfter));
+        res.status(429).send(
+          AuthLogin({
+            service: query.service,
+            institutionAuthnProviders: await getInstitutionAuthnProviders(),
+            resLocals: res.locals,
+            errorMessage: 'تعداد تلاش‌ها زیاد است. چند دقیقه دیگر دوباره تلاش کنید.',
+            initialTab: action === 'local_register' ? 'register' : 'login',
+          }),
+        );
+        return;
+      }
+    }
 
     // 1. Password Login
     if (action === 'local_login') {
@@ -184,20 +203,13 @@ router.post(
       const { identifier, password } = bodyResult.data;
       const verifyResult = await verifyLocalCredentials(identifier, password);
       if (!verifyResult.success) {
-        let errorMsg = uiStrings.auth.invalidPasswordError;
-        if (verifyResult.reason === 'USER_NOT_FOUND') {
-          errorMsg = uiStrings.auth.userNotFoundError;
-        } else if (verifyResult.reason === 'NO_PASSWORD_SET') {
-          errorMsg = uiStrings.auth.noPasswordSetError;
-        }
-
         const providers = await getInstitutionAuthnProviders();
         res.status(401).send(
           AuthLogin({
             service: query.service,
             institutionAuthnProviders: providers,
             resLocals: res.locals,
-            errorMessage: errorMsg,
+            errorMessage: uiStrings.auth.invalidPasswordError,
             initialTab: 'login',
             initialIdentifier: identifier,
           }),
@@ -226,7 +238,8 @@ router.post(
       const name = str(body.name).trim();
       const email = str(body.email).trim().toLowerCase();
       const rawUin = str(body.uin);
-      const isStaffUin = body.is_staff_uin === 'on' || body.is_staff_uin === 'true' || body.is_staff_uin === '1';
+      const isStaffUin =
+        body.is_staff_uin === 'on' || body.is_staff_uin === 'true' || body.is_staff_uin === '1';
       const password = str(body.password);
 
       const fail = async (status: number, errorMessage: string) => {
