@@ -1,0 +1,25 @@
+columns
+    avatar_color: text not null default 'cobalt'::text
+    avatar_image: bytea
+    avatar_mime_type: text
+    avatar_preset: text not null default 'initials'::text
+    avatar_updated_at: timestamp with time zone
+    banner_theme: text not null default 'nova'::text
+    bio: text
+    display_alias: text
+    favorite_topic: text
+    featured_title: text not null default 'auto'::text
+    github_username: text
+    pinned_badge_ids: text[] not null default ARRAY[]::text[]
+    show_activity_stats: boolean not null default true
+    show_on_leaderboard: boolean not null default true
+    show_passport_details: boolean not null default true
+    status_emoji: text not null default 'none'::text
+    updated_at: timestamp with time zone not null default CURRENT_TIMESTAMP
+    user_id: bigint not null
+
+indexes
+    student_public_profiles_pkey: PRIMARY KEY (user_id) USING btree (user_id)
+
+foreign-key constraints
+    student_public_profiles_user_id_fkey: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE

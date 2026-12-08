@@ -15,7 +15,6 @@ import {
   CourseInstanceSelfEnrollmentForm,
   type SelfEnrollmentFormValues,
 } from '../../../components/CourseInstanceSelfEnrollmentForm.js';
-import { CourseInstanceShortNameDescription } from '../../../components/ShortNameDescriptions.js';
 import type { StaffCourse } from '../../../lib/client/safe-db-types.js';
 import { getCourseEditErrorUrl, getCourseInstanceSettingsUrl } from '../../../lib/client/url.js';
 import { validateShortName } from '../../../lib/short-name.js';
@@ -115,11 +114,11 @@ export function CreateCourseInstanceModal({
         onHide();
       }}
     >
-      <Modal.Header closeButton style={{ fontFamily: 'var(--font-persian)' }}>
+      <Modal.Header style={{ fontFamily: 'var(--font-persian)' }} closeButton>
         <Modal.Title>تعریف و افزودن دوره جدید (ترم)</Modal.Title>
       </Modal.Header>
       <FormProvider {...methods}>
-        <form onSubmit={handleSubmit(onFormSubmit)} style={{ fontFamily: 'var(--font-persian)' }}>
+        <form style={{ fontFamily: 'var(--font-persian)' }} onSubmit={handleSubmit(onFormSubmit)}>
           <Modal.Body className="text-end">
             {createMutation.isError && (
               <Alert variant="danger" dismissible onClose={() => createMutation.reset()}>
@@ -188,7 +187,8 @@ export function CreateCourseInstanceModal({
 
             <h3 className="h5">تنظیمات انتشار و دسترسی زمانی</h3>
             <p className="text-muted small">
-              بازه زمانی انتشار و دسترسی اولیه به این دوره را مشخص کنید (این تنظیمات بعداً نیز قابل تغییر است).
+              بازه زمانی انتشار و دسترسی اولیه به این دوره را مشخص کنید (این تنظیمات بعداً نیز قابل
+              تغییر است).
             </p>
 
             <CourseInstancePublishingForm
@@ -212,9 +212,7 @@ export function CreateCourseInstanceModal({
             <hr />
 
             <h3 className="h5">دسترسی‌ها و مجوزهای کادر آموزشی</h3>
-            <p className="text-muted small">
-              سطح دسترسی اولیه برای این دوره را مشخص کنید.
-            </p>
+            <p className="text-muted small">سطح دسترسی اولیه برای این دوره را مشخص کنید.</p>
 
             <CourseInstancePermissionsForm formId="create-course-instance" />
           </Modal.Body>

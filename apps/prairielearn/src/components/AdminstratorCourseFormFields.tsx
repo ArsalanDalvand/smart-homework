@@ -4,7 +4,6 @@ import { useEffect } from 'react';
 import { useFormContext } from 'react-hook-form';
 import ReactMarkdown from 'react-markdown';
 
-import { OverlayTrigger } from '@prairielearn/ui';
 import { type Timezone, formatTimezone } from '@prairielearn/utils/timezone';
 
 import { uiStrings } from '../lib/branding.js';
@@ -70,7 +69,6 @@ export function AdministratorCourseFormFields({
   prefixState,
   contactEmailDomain,
   accountUidDomain,
-  aiSecretsConfigured,
   autoFilledInstitutionId,
   repositoryRequired,
   onInstitutionChange,
@@ -104,12 +102,6 @@ export function AdministratorCourseFormFields({
   const isDefaultInstitution = selectedInstitution?.short_name === 'Default';
   const institutionPrefix = prefixState.status === 'resolved' ? prefixState.prefix : undefined;
 
-  const repoFormatValid =
-    !repositoryShortName || /^pl-[a-z0-9]+-[a-z0-9]+$/.test(repositoryShortName);
-  const pathMatchesRepo =
-    !repositoryShortName || !path || path === `${coursesRoot}/${repositoryShortName}`;
-  const showPathMismatchWarning = !!dirtyFields.path && !pathMatchesRepo;
-
   const institutionAutoFilled =
     autoFilledInstitutionId != null && institutionId === autoFilledInstitutionId;
   const timezoneAutoFilled =
@@ -134,14 +126,6 @@ export function AdministratorCourseFormFields({
   });
 
   const effectivePrefix = suggestPrefixQuery.data?.prefix ?? institutionPrefix;
-
-  const prefixReady = prefixState.status !== 'loading';
-  const expectedRepoShortName =
-    prefixReady && shortName.trim() && effectivePrefix != null
-      ? buildRepoShortName(effectivePrefix, shortName)
-      : null;
-  const repoMatchesShortName =
-    !expectedRepoShortName || !repositoryShortName || repositoryShortName === expectedRepoShortName;
 
   useEffect(() => {
     if (!shortName) return;
@@ -238,7 +222,9 @@ export function AdministratorCourseFormFields({
             {errors.display_timezone.message}
           </div>
         )}
-        {timezoneAutoFilled && <AutoFilledHint source={uiStrings.adminCourses.institutionAutoFill} />}
+        {timezoneAutoFilled && (
+          <AutoFilledHint source={uiStrings.adminCourses.institutionAutoFill} />
+        )}
       </div>
 
       <div className="col-md-6">

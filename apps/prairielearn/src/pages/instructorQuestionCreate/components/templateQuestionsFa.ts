@@ -1,4 +1,4 @@
-export const TEMPLATE_QUESTIONS_FA: Record<string, { title: string; readme: string }> = {
+export const TEMPLATE_QUESTIONS_FA: Partial<Record<string, { title: string; readme: string }>> = {
   'template/multiple-choice/distractor-pool': {
     title: 'چندگزینه‌ای: انتخاب تصادفی گزینه‌های انحرافی از مخزن',
     readme:

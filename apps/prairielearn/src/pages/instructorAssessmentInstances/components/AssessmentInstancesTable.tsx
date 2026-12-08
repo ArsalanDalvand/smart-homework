@@ -152,7 +152,10 @@ function listText(list: (string | null)[] | null): string {
 function uniqueListText(list: string[] | null): string {
   if (!list?.[0]) return '(خالی)';
   return Array.from(new Set(list))
-    .map((role) => ROLE_LABELS[role as RoleValue] ?? role)
+    .map((role) => {
+      const knownRole = ROLE_VALUES.find((value) => value === role);
+      return knownRole ? ROLE_LABELS[knownRole] : role;
+    })
     .join('، ');
 }
 
@@ -407,7 +410,7 @@ export function AssessmentInstancesTable({
         columnHelper.accessor((row) => row.role, {
           id: 'role',
           header: () => <HelpHeader label="نقش" modalId="roles" onShowHelp={setHelpModal} />,
-          cell: (info) => ROLE_LABELS[info.getValue()],
+          cell: (info) => ROLE_LABELS[info.row.original.role],
           meta: { label: 'نقش' },
           filterFn: (row, _columnId, filter: MultiSelectFilterValue<RoleValue>) =>
             applyMultiSelectFilter(filter, (values) => values.includes(row.original.role)),
@@ -471,7 +474,9 @@ export function AssessmentInstancesTable({
           const row = info.row.original;
           return (
             <span className="text-nowrap d-flex align-items-center">
-              <span className="flex-shrink-1 text-truncate">{formatTimeDisplay(row.time_remaining)}</span>
+              <span className="flex-shrink-1 text-truncate">
+                {formatTimeDisplay(row.time_remaining)}
+              </span>
               {canEdit ? (
                 <button
                   type="button"
@@ -568,7 +573,9 @@ export function AssessmentInstancesTable({
           column={header.column}
           allColumnValues={ROLE_VALUES}
           getSearchText={(value) => ROLE_LABELS[value]}
-          renderValueLabel={({ value }) => <span className="text-nowrap">{ROLE_LABELS[value]}</span>}
+          renderValueLabel={({ value }) => (
+            <span className="text-nowrap">{ROLE_LABELS[value]}</span>
+          )}
         />
       ),
     };

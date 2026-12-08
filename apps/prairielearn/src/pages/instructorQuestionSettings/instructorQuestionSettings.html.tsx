@@ -5,8 +5,6 @@ import { useController, useForm } from 'react-hook-form';
 
 import {
   imageRegistryErrorText,
-  imageRegistryHelpText,
-  imageRegistryRestrictionsText,
   isSupportedImageRegistry,
 } from '@prairielearn/docker-utils/registry';
 import { ComboBox, type ComboBoxItem, StickySaveBar, TagPicker } from '@prairielearn/ui';
@@ -88,7 +86,10 @@ function AuthorLabel({ uid, name }: { uid: string; name?: string | null }) {
 function ImageRegistryHelp({ id }: { id: string }) {
   return (
     <small id={id} className="form-text text-muted">
-      از ایمیج‌های عمومی مخازن Docker Hub (مانند <code>docker.io</code>)، GHCR (مانند <code>ghcr.io</code>)، Quay، GitLab یا Amazon ECR Public استفاده کنید. به عنوان مثال: <code>docker.io/org/image:tag</code> یا <code>ghcr.io/org/image:tag</code>. دامنه‌های سفارشی رجیستری و پورت‌های صریح پشتیبانی نمی‌شوند.
+      از ایمیج‌های عمومی مخازن Docker Hub (مانند <code>docker.io</code>)، GHCR (مانند{' '}
+      <code>ghcr.io</code>)، Quay، GitLab یا Amazon ECR Public استفاده کنید. به عنوان مثال:{' '}
+      <code>docker.io/org/image:tag</code> یا <code>ghcr.io/org/image:tag</code>. دامنه‌های سفارشی
+      رجیستری و پورت‌های صریح پشتیبانی نمی‌شوند.
     </small>
   );
 }
@@ -200,7 +201,11 @@ function getSharingControlState({
 function SharingMessageText({ message }: { message: SharingMessage }) {
   if (message === 'used-in-other-course') {
     return (
-      <> این سوال به صورت عمومی به اشتراک گذاشته شده و توسط درس دیگری در حال استفاده است، بنابراین امکان لغو اشتراک وجود ندارد.</>
+      <>
+        {' '}
+        این سوال به صورت عمومی به اشتراک گذاشته شده و توسط درس دیگری در حال استفاده است، بنابراین
+        امکان لغو اشتراک وجود ندارد.
+      </>
     );
   }
 
@@ -211,12 +216,14 @@ function SharingMessageText({ message }: { message: SharingMessage }) {
       این سوال در یک ارزیابی با اشتراک‌گذاری عمومی استفاده شده است.{' '}
       {isSharePubliclyMessage ? (
         <>
-          برای لغو اشتراک‌گذاری عمومی این سوال، ابتدا گزینه «اشتراک‌گذاری سورس‌کد به صورت عمومی» را علامت بزنید.
-          همچنین می‌توانید آزمون را از حالت اشتراک خارج کرده یا این سوال را از آزمون بردارید.
+          برای لغو اشتراک‌گذاری عمومی این سوال، ابتدا گزینه «اشتراک‌گذاری سورس‌کد به صورت عمومی» را
+          علامت بزنید. همچنین می‌توانید آزمون را از حالت اشتراک خارج کرده یا این سوال را از آزمون
+          بردارید.
         </>
       ) : (
         <>
-          برای متوقف کردن اشتراک‌گذاری سورس‌کد این سوال، ابتدا گزینه «اشتراک‌گذاری عمومی سوال» را مجدداً تیک بزنید.
+          برای متوقف کردن اشتراک‌گذاری سورس‌کد این سوال، ابتدا گزینه «اشتراک‌گذاری عمومی سوال» را مجدداً
+          تیک بزنید.
         </>
       )}
     </>
@@ -673,9 +680,7 @@ export const InstructorQuestionSettingsForm = ({
                 <option value="External">External (داوری خودکار با کانتینر داکر)</option>
                 <option value="Manual">Manual (تصحیح دستی توسط اساتید)</option>
               </select>
-              <small className="form-text text-muted">
-                روش محاسبه و تعیین نمره در این سوال.
-              </small>
+              <small className="form-text text-muted">روش محاسبه و تعیین نمره در این سوال.</small>
             </div>
 
             <div className="form-check mb-3">
@@ -691,7 +696,8 @@ export const InstructorQuestionSettingsForm = ({
                 تک‌گونه (یک مدل مسئله برای هر دانشجو)
               </label>
               <div className="small text-muted">
-                در صورت فعال بودن، دانشجو در یک آزمون فقط یک گونه تصادفی از این سوال را دریافت می‌کند و با هربار تلاش مجدد، صورت سوال تغییر نخواهد کرد.
+                در صورت فعال بودن، دانشجو در یک آزمون فقط یک گونه تصادفی از این سوال را دریافت می‌کند
+                و با هربار تلاش مجدد، صورت سوال تغییر نخواهد کرد.
               </div>
             </div>
 
@@ -708,7 +714,8 @@ export const InstructorQuestionSettingsForm = ({
                 نمایش پاسخ صحیح پس از پایان فرصت‌ها
               </label>
               <div className="small text-muted">
-                در صورت فعال بودن، پس از اتمام تمامی تلاش‌های مجاز دانشجو، پنل و پاسخ صحیح کامل به او نمایش داده خواهد شد.
+                در صورت فعال بودن، پس از اتمام تمامی تلاش‌های مجاز دانشجو، پنل و پاسخ صحیح کامل به او
+                نمایش داده خواهد شد.
               </div>
             </div>
 
@@ -725,8 +732,8 @@ export const InstructorQuestionSettingsForm = ({
                 نمره جزئی برای پاسخ‌های ناقص
               </label>
               <div className="small text-muted">
-                در صورت فعال بودن، برای پاسخ‌های چندبخشی یا کدهایی که بخشی از تست‌ها را پاس کرده‌اند نمره متناسب لحاظ می‌شود.
-                در غیر این صورت تنها نمره صفر یا ۱۰۰ تعلق می‌گیرد.
+                در صورت فعال بودن، برای پاسخ‌های چندبخشی یا کدهایی که بخشی از تست‌ها را پاس کرده‌اند
+                نمره متناسب لحاظ می‌شود. در غیر این صورت تنها نمره صفر یا ۱۰۰ تعلق می‌گیرد.
               </div>
             </div>
           </div>
@@ -778,7 +785,10 @@ export const InstructorQuestionSettingsForm = ({
                   </label>
                   <input
                     type="text"
-                    className={clsx('form-control font-monospace', errors.workspace_image && 'is-invalid')}
+                    className={clsx(
+                      'form-control font-monospace',
+                      errors.workspace_image && 'is-invalid',
+                    )}
                     id="workspace_image"
                     dir="ltr"
                     aria-describedby="workspace_image-help"
@@ -814,7 +824,8 @@ export const InstructorQuestionSettingsForm = ({
                     {...register('workspace_graded_files')}
                   />
                   <small className="form-text text-muted">
-                    فایل‌ها یا پوشه‌هایی که پس از ثبت پاسخ دانشجو از محیط ابری کپی شده و ذخیره می‌شوند (با کاما جدا کنید).
+                    فایل‌ها یا پوشه‌هایی که پس از ثبت پاسخ دانشجو از محیط ابری کپی شده و ذخیره می‌شوند
+                    (با کاما جدا کنید).
                   </small>
                 </div>
 
@@ -841,7 +852,10 @@ export const InstructorQuestionSettingsForm = ({
                     متغیرهای محیطی (JSON)
                   </label>
                   <textarea
-                    className={clsx('form-control font-monospace', errors.workspace_environment && 'is-invalid')}
+                    className={clsx(
+                      'form-control font-monospace',
+                      errors.workspace_environment && 'is-invalid',
+                    )}
                     id="workspace_environment"
                     dir="ltr"
                     disabled={!canEdit}
@@ -860,7 +874,8 @@ export const InstructorQuestionSettingsForm = ({
                     </div>
                   )}
                   <small className="form-text text-muted">
-                    متغیرهای محیطی کانتینر به صورت یک شیء معتبر JSON (مثلا <code>{'{"PORT":"8080"}'}</code>).
+                    متغیرهای محیطی کانتینر به صورت یک شیء معتبر JSON (مثلا{' '}
+                    <code>{'{"PORT":"8080"}'}</code>).
                   </small>
                 </div>
 
@@ -877,7 +892,8 @@ export const InstructorQuestionSettingsForm = ({
                     دسترسی به شبکه و اینترنت
                   </label>
                   <div className="small text-muted">
-                    آیا محیط ابری اجازه ارتباط با شبکه بیرونی را داشته باشد یا خیر (پیش‌فرض: غیرفعال).
+                    آیا محیط ابری اجازه ارتباط با شبکه بیرونی را داشته باشد یا خیر (پیش‌فرض:
+                    غیرفعال).
                   </div>
                 </div>
 
@@ -888,7 +904,10 @@ export const InstructorQuestionSettingsForm = ({
                   <input
                     type="number"
                     step="1"
-                    className={clsx('form-control font-monospace', errors.workspace_port && 'is-invalid')}
+                    className={clsx(
+                      'form-control font-monospace',
+                      errors.workspace_port && 'is-invalid',
+                    )}
                     id="workspace_port"
                     dir="ltr"
                     disabled={!canEdit}
@@ -920,7 +939,10 @@ export const InstructorQuestionSettingsForm = ({
                   </label>
                   <input
                     type="text"
-                    className={clsx('form-control font-monospace', errors.workspace_home && 'is-invalid')}
+                    className={clsx(
+                      'form-control font-monospace',
+                      errors.workspace_home && 'is-invalid',
+                    )}
                     id="workspace_home"
                     dir="ltr"
                     disabled={!canEdit}
@@ -965,7 +987,9 @@ export const InstructorQuestionSettingsForm = ({
         <div className="card" style={{ fontFamily: 'var(--font-persian)' }}>
           <div className="card-body">
             {isExternalGrading ? (
-              <h2 className="h5 card-title mb-0">تصحیح خودکار با کانتینر داکر (External Grading)</h2>
+              <h2 className="h5 card-title mb-0">
+                تصحیح خودکار با کانتینر داکر (External Grading)
+              </h2>
             ) : (
               <div className="form-check">
                 <input
@@ -998,7 +1022,10 @@ export const InstructorQuestionSettingsForm = ({
                   </label>
                   <input
                     type="text"
-                    className={clsx('form-control font-monospace', errors.external_grading_image && 'is-invalid')}
+                    className={clsx(
+                      'form-control font-monospace',
+                      errors.external_grading_image && 'is-invalid',
+                    )}
                     id="external_grading_image"
                     dir="ltr"
                     aria-describedby="external_grading_image-help"
@@ -1036,7 +1063,8 @@ export const InstructorQuestionSettingsForm = ({
                     {...register('external_grading_entrypoint')}
                   />
                   <small className="form-text text-muted">
-                    دستور یا برنامه آغازین فرآیند داوری. در صورت خالی بودن، نقطه ورود پیش‌فرض ایمیج اجرا می‌شود.
+                    دستور یا برنامه آغازین فرآیند داوری. در صورت خالی بودن، نقطه ورود پیش‌فرض ایمیج
+                    اجرا می‌شود.
                   </small>
                 </div>
 
@@ -1054,7 +1082,8 @@ export const InstructorQuestionSettingsForm = ({
                     {...register('external_grading_files')}
                   />
                   <small className="form-text text-muted">
-                    فایل‌ها یا پوشه‌هایی که از پوشه <code>serverFilesCourse</code> به فرآیند داوری کپی می‌شوند (با کاما جدا کنید).
+                    فایل‌ها یا پوشه‌هایی که از پوشه <code>serverFilesCourse</code> به فرآیند داوری کپی
+                    می‌شوند (با کاما جدا کنید).
                   </small>
                 </div>
 
@@ -1146,7 +1175,8 @@ export const InstructorQuestionSettingsForm = ({
                     دسترسی کانتینر داوری به شبکه و اینترنت
                   </label>
                   <div className="small text-muted">
-                    آیا کانتینر داور خودکار در حین اجرا اجازه دسترسی به اینترنت را دارد یا خیر (پیش‌فرض: غیرفعال جهت امنیت).
+                    آیا کانتینر داور خودکار در حین اجرا اجازه دسترسی به اینترنت را دارد یا خیر
+                    (پیش‌فرض: غیرفعال جهت امنیت).
                   </div>
                 </div>
               </div>
@@ -1178,7 +1208,8 @@ export const InstructorQuestionSettingsForm = ({
                 onBlur={sharePubliclyInput.onBlur}
               />
               <small id="share_publicly-description" className="form-text text-muted d-block mb-2">
-                تمامی دروس و کاربران سامانه امکان مشاهده، درون‌ریزی و استفاده از این سوال را خواهند داشت.
+                تمامی دروس و کاربران سامانه امکان مشاهده، درون‌ریزی و استفاده از این سوال را خواهند
+                داشت.
                 {sharePubliclyMessage && <SharingMessageText message={sharePubliclyMessage} />}
               </small>
 
@@ -1278,7 +1309,7 @@ export const InstructorQuestionSettingsForm = ({
                     publicLink={publicLink}
                     sharingMessage={
                       question.share_source_publicly
-                        ? "سورس‌کد این سوال به صورت عمومی به اشتراک گذاشته شده است."
+                        ? 'سورس‌کد این سوال به صورت عمومی به اشتراک گذاشته شده است.'
                         : 'این سوال به صورت عمومی به اشتراک گذاشته شده است.'
                     }
                     publicLinkMessage="پیوند اختصاصی جهت مشاهده این سوال توسط سایر اساتید و مدرسان."

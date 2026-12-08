@@ -1624,6 +1624,18 @@ export const StripeCheckoutSessionSchema = z.object({
 });
 export type StripeCheckoutSession = z.infer<typeof StripeCheckoutSessionSchema>;
 
+export const StudentDailyPulseAttemptSchema = z.object({
+  course_instance_id: IdSchema,
+  created_at: DateFromISOString,
+  id: IdSchema,
+  is_correct: z.boolean(),
+  jalali_day_key: z.string(),
+  puzzle_id: z.string(),
+  selected_option: z.number(),
+  user_id: IdSchema,
+});
+export type StudentDailyPulseAttempt = z.infer<typeof StudentDailyPulseAttemptSchema>;
+
 export const StudentLabelSchema = z.object({
   color: z.string(),
   course_instance_id: IdSchema,
@@ -1639,6 +1651,54 @@ export const StudentLabelEnrollmentSchema = z.object({
   student_label_id: IdSchema,
 });
 export type StudentLabelEnrollment = z.infer<typeof StudentLabelEnrollmentSchema>;
+
+export const StudentPublicProfileSchema = z.object({
+  avatar_color: z.string(),
+  avatar_image: z.instanceof(Uint8Array).nullable(),
+  avatar_mime_type: z.string().nullable(),
+  avatar_preset: z.string(),
+  avatar_updated_at: DateFromISOString.nullable(),
+  banner_theme: z.string(),
+  bio: z.string().nullable(),
+  display_alias: z.string().nullable(),
+  favorite_topic: z.string().nullable(),
+  featured_title: z.string(),
+  github_username: z.string().nullable(),
+  pinned_badge_ids: z.array(z.string()),
+  show_activity_stats: z.boolean(),
+  show_on_leaderboard: z.boolean(),
+  show_passport_details: z.boolean(),
+  status_emoji: z.string(),
+  updated_at: DateFromISOString,
+  user_id: IdSchema,
+});
+export type StudentPublicProfile = z.infer<typeof StudentPublicProfileSchema>;
+
+export const StudentSubmissionKudosSchema = z.object({
+  assessment_question_id: IdSchema,
+  awarded_by_user_id: IdSchema,
+  course_instance_id: IdSchema,
+  created_at: DateFromISOString,
+  id: IdSchema,
+  kudos_type: z.enum(['clean_code', 'creative_solution']),
+  note: z.string().nullable(),
+  student_spotlight_opt_in: z.boolean(),
+  student_user_id: IdSchema,
+  submission_id: IdSchema,
+});
+export type StudentSubmissionKudos = z.infer<typeof StudentSubmissionKudosSchema>;
+
+export const StudentWeeklyGoalSchema = z.object({
+  course_instance_id: IdSchema,
+  created_at: DateFromISOString,
+  id: IdSchema,
+  target_questions: z.number(),
+  tier: z.enum(['light', 'balanced', 'pro']),
+  updated_at: DateFromISOString,
+  user_id: IdSchema,
+  week_start_key: z.string(),
+});
+export type StudentWeeklyGoal = z.infer<typeof StudentWeeklyGoalSchema>;
 
 export const SubmissionSchema = z.object({
   auth_user_id: IdSchema.nullable(),
@@ -1711,6 +1771,14 @@ export const UserSchema = z.object({
   uin: z.string().nullable(),
 });
 export type User = z.infer<typeof UserSchema>;
+
+export const UserPasswordSchema = z.object({
+  created_at: DateFromISOString,
+  password_hash: z.string(),
+  updated_at: DateFromISOString,
+  user_id: IdSchema,
+});
+export type UserPassword = z.infer<typeof UserPasswordSchema>;
 
 export const UserSessionSchema = z.object({
   created_at: DateFromISOString,
@@ -1937,12 +2005,17 @@ export const TableNames = [
   'sharing_set_questions',
   'sharing_sets',
   'stripe_checkout_sessions',
+  'student_daily_pulse_attempts',
   'student_label_enrollments',
   'student_labels',
+  'student_public_profiles',
+  'student_submission_kudos',
+  'student_weekly_goals',
   'submissions',
   'tags',
   'time_series',
   'topics',
+  'user_passwords',
   'user_sessions',
   'user_settings',
   'users',

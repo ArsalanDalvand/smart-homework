@@ -603,7 +603,7 @@ export function getZoneMixedToolsWarning({
       if (effectiveValue) {
         seenEnabled = true;
       } else if (seenEnabled && currentZone.trackingId === zone.trackingId) {
-        const toolLabel = tool === 'calculator' ? 'ماشین‌حساب' : tool[0].toUpperCase() + tool.slice(1);
+        const toolLabel = { calculator: 'ماشین‌حساب' }[tool];
         return `${toolLabel} در یک بخش قبلی فعال است، بنابراین دانشجویان همچنان می‌توانند از سوالات قبلی به آن دسترسی داشته باشند.`;
       }
     }

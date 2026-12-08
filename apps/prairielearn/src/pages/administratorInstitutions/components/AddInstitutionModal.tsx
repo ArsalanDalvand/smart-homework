@@ -2,11 +2,9 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { Modal } from 'react-bootstrap';
 import { useForm } from 'react-hook-form';
-import ReactMarkdown from 'react-markdown';
 
 import { getAppError } from '@prairielearn/trpc/client';
 import { AppErrorAlert } from '@prairielearn/trpc/react';
-import { OverlayTrigger } from '@prairielearn/ui';
 import { type Timezone, formatTimezone } from '@prairielearn/utils/timezone';
 
 import { uiStrings } from '../../../lib/branding.js';
@@ -90,7 +88,7 @@ export function AddInstitutionModal({
   }
 
   return (
-    <Modal show={show} onHide={onClose} style={{ fontFamily: 'var(--font-persian)' }}>
+    <Modal show={show} style={{ fontFamily: 'var(--font-persian)' }} onHide={onClose}>
       <Modal.Header closeButton>
         <Modal.Title>{uiStrings.adminInstitutions.modalTitle}</Modal.Title>
       </Modal.Header>
@@ -109,7 +107,9 @@ export function AddInstitutionModal({
               aria-describedby="short_name_help"
               aria-invalid={errors.short_name ? true : undefined}
               aria-errormessage={errors.short_name ? 'short_name-error' : undefined}
-              {...register('short_name', { required: uiStrings.adminInstitutions.shortNameRequired })}
+              {...register('short_name', {
+                required: uiStrings.adminInstitutions.shortNameRequired,
+              })}
             />
             {errors.short_name && (
               <div id="short_name-error" className="invalid-feedback">
@@ -165,6 +165,16 @@ export function AddInstitutionModal({
                   </option>
                 ))}
               </select>
+              {aiSecretsConfigured && (
+                <button
+                  type="button"
+                  className="btn btn-outline-primary text-nowrap"
+                  disabled={timezoneQuery.isFetching}
+                  onClick={() => void handleSuggestTimezone()}
+                >
+                  {timezoneQuery.isFetching ? 'در حال پیشنهاد…' : 'پیشنهاد منطقه زمانی'}
+                </button>
+              )}
             </div>
             {errors.display_timezone && (
               <div id="display_timezone-error" className="invalid-feedback d-block">

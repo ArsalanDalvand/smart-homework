@@ -1,0 +1,22 @@
+columns
+    course_instance_id: bigint not null
+    created_at: timestamp with time zone not null default CURRENT_TIMESTAMP
+    id: bigint not null default nextval('student_weekly_goals_id_seq'::regclass)
+    target_questions: integer not null
+    tier: text not null
+    updated_at: timestamp with time zone not null default CURRENT_TIMESTAMP
+    user_id: bigint not null
+    week_start_key: text not null
+
+indexes
+    student_weekly_goals_pkey: PRIMARY KEY (id) USING btree (id)
+    student_weekly_goals_course_instance_id_user_id_week_start__key: UNIQUE (course_instance_id, user_id, week_start_key) USING btree (course_instance_id, user_id, week_start_key)
+    student_weekly_goals_ci_user_week_idx: USING btree (course_instance_id, user_id, week_start_key)
+
+check constraints
+    student_weekly_goals_target_questions_check: CHECK (target_questions > 0 AND target_questions <= 50)
+    student_weekly_goals_tier_check: CHECK (tier = ANY (ARRAY['light'::text, 'balanced'::text, 'pro'::text]))
+
+foreign-key constraints
+    student_weekly_goals_course_instance_id_fkey: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON DELETE CASCADE
+    student_weekly_goals_user_id_fkey: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE

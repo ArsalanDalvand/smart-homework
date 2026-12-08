@@ -57,15 +57,19 @@ export function InstructorInstanceAdminLti13NoInstances({
             lti13_instances.length === 0
               ? html`
                   <p>
-                    هیچ سامانه مدیریت یادگیری (LMS) در موسسه شما برای یکپارچه‌سازی با سامانه در دسترس نیست. لطفاً برای راه‌اندازی اتصال با مدیران فناوری اطلاعات خود تماس بگیرید. می‌توانید آن‌ها را به
+                    هیچ سامانه مدیریت یادگیری (LMS) در موسسه شما برای یکپارچه‌سازی با سامانه در دسترس
+                    نیست. لطفاً برای راه‌اندازی اتصال با مدیران فناوری اطلاعات خود تماس بگیرید.
+                    می‌توانید آن‌ها را به
                     <a target="_blank" href="https://docs.prairielearn.com/lti13/" rel="noreferrer"
                       >مستندات</a
-                    > ارجاع دهید.
+                    >
+                    ارجاع دهید.
                   </p>
                 `
               : html`
                   <p>
-                    سامانه‌های مدیریت یادگیری (LMS) زیر در موسسه شما برای یکپارچه‌سازی با سامانه در دسترس هستند:
+                    سامانه‌های مدیریت یادگیری (LMS) زیر در موسسه شما برای یکپارچه‌سازی با سامانه در
+                    دسترس هستند:
                   </p>
 
                   <ul>
@@ -192,10 +196,12 @@ export function InstructorInstanceAdminLti13({
                     })
                   : html`
                       <p>
-                        سامانه متادیتای کافی LTI برای اتصال تکالیف و ارسال خودکار نمرات را در اختیار ندارد.
+                        سامانه متادیتای کافی LTI برای اتصال تکالیف و ارسال خودکار نمرات را در اختیار
+                        ندارد.
                       </p>
                       <p>
-                        برای به‌روزرسانی متادیتا، به LMS بازگردید و به عنوان مدرس یک اتصال جدید از طریق LTI برقرار کنید، سپس به این صفحه برگردید.
+                        برای به‌روزرسانی متادیتا، به LMS بازگردید و به عنوان مدرس یک اتصال جدید از
+                        طریق LTI برقرار کنید، سپس به این صفحه برگردید.
                       </p>
                     `
               }
@@ -236,7 +242,6 @@ function LinkedAssessments({
   allowBulkAssignmentCreation: boolean;
 }): HtmlSafeString {
   const { urlPrefix } = resLocals;
-  const { assessments_group_by } = resLocals.course_instance;
   const assessmentGroups: AssessmentRow[][] = [];
   assessments.forEach((row) => {
     if (row.start_new_assessment_group || assessmentGroups.length === 0) {
@@ -273,7 +278,8 @@ function LinkedAssessments({
                     id: `bulk-${group.assessment_set_id}-${group.assessment_module_id}`,
                     title: `عملیات گروهی ${group.assessment_group_heading}`,
                     body: html`<p>
-                        این عملیات گروهی به صورت یکجا روی تمام آزمون‌ها و تکالیف این گروه که امکان‌پذیر باشد اعمال می‌شوند.
+                        این عملیات گروهی به صورت یکجا روی تمام آزمون‌ها و تکالیف این گروه که
+                        امکان‌پذیر باشد اعمال می‌شوند.
                       </p>
 
                       <form method="POST">
@@ -500,11 +506,11 @@ export function LineitemsInputs(lineitems: Lineitems) {
   const disclaimer = html`
     <details>
       <summary>چرا تکلیف من اینجا نمایش داده نمی‌شود؟</summary>
+      <p>سامانه فقط می‌تواند تکالیفی در LMS را دریافت کند که به سامانه متصل شده باشند.</p>
       <p>
-        سامانه فقط می‌تواند تکالیفی در LMS را دریافت کند که به سامانه متصل شده باشند.
-      </p>
-      <p>
-        در Canvas، نوع ارسال تکلیف (Submission Type) را به «External Tool» تغییر دهید و نشانی External Tool را روی پیوند دانشجویی آزمون تنظیم کنید (این پیوند در صفحه تنظیمات مدرس آزمون قرار دارد). سپس به اینجا بازگردید و فهرست را بازنشانی کنید.
+        در Canvas، نوع ارسال تکلیف (Submission Type) را به «External Tool» تغییر دهید و نشانی
+        External Tool را روی پیوند دانشجویی آزمون تنظیم کنید (این پیوند در صفحه تنظیمات مدرس آزمون
+        قرار دارد). سپس به اینجا بازگردید و فهرست را بازنشانی کنید.
       </p>
     </details>
   `;

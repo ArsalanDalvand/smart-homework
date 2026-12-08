@@ -146,7 +146,6 @@ function ToolCall({ part }: { part: QuestionGenerationToolUIPart }) {
 
       case 'tool-getExampleQuestions': {
         const questionCount = part.input?.qids?.length || 0;
-        const pluralQuestions = questionCount === 1 ? 'question' : 'questions';
         return getStatusForState(part.state, {
           streaming: 'در حال دریافت سوالات نمونه...',
           pending: `در حال خواندن ${questionCount} سوال نمونه...`,
@@ -347,11 +346,7 @@ function Message({
   });
 
   return (
-    <div
-      className="d-flex flex-column gap-2 mb-3"
-      role="article"
-      aria-label="پیام از سامانه"
-    >
+    <div className="d-flex flex-column gap-2 mb-3" role="article" aria-label="پیام از سامانه">
       <MessageParts parts={message.parts} />
       {message.metadata?.status === 'canceled' && (
         <div className="small text-muted fst-italic">
@@ -359,7 +354,9 @@ function Message({
           تولید متوقف شد
         </div>
       )}
-      {isLastMessage && showSpinner && <ProgressStatus state="streaming" statusText="در حال انجام..." />}
+      {isLastMessage && showSpinner && (
+        <ProgressStatus state="streaming" statusText="در حال انجام..." />
+      )}
       {jobLogsUrl && (
         <a className="small" href={jobLogsUrl} target="_blank" rel="noreferrer">
           مشاهده گزارش‌های کار (فقط برای مدیران قابل مشاهده است)
@@ -402,9 +399,7 @@ function Messages({
               })}
               aria-hidden="true"
             />
-            <span>
-              {excludedMessages.length} پیام قبلی از زمینه (Context) حذف شده است
-            </span>
+            <span>{excludedMessages.length} پیام قبلی از زمینه (Context) حذف شده است</span>
           </button>
           {showExcluded && (
             <div className="mt-2" style={{ opacity: 0.6 }}>
@@ -742,7 +737,8 @@ export function AiQuestionGenerationChat({
         </Modal.Header>
         <Modal.Body>
           <p>
-            شما تغییرات ذخیره‌نشده‌ای در فایل‌های سوال دارید. در صورت ادامه، با به‌روزرسانی فایل‌ها توسط هوش مصنوعی، تغییرات شما از بین خواهد رفت.
+            شما تغییرات ذخیره‌نشده‌ای در فایل‌های سوال دارید. در صورت ادامه، با به‌روزرسانی فایل‌ها توسط
+            هوش مصنوعی، تغییرات شما از بین خواهد رفت.
           </p>
         </Modal.Body>
         <Modal.Footer>

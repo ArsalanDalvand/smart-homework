@@ -80,9 +80,15 @@ referenced by
     pt_enrollments: FOREIGN KEY (user_id) REFERENCES users(id)
     query_runs: FOREIGN KEY (authn_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
     question_score_logs: FOREIGN KEY (auth_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
+    student_daily_pulse_attempts: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    student_public_profiles: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    student_submission_kudos: FOREIGN KEY (awarded_by_user_id) REFERENCES users(id) ON DELETE CASCADE
+    student_submission_kudos: FOREIGN KEY (student_user_id) REFERENCES users(id) ON DELETE CASCADE
+    student_weekly_goals: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     submissions: FOREIGN KEY (auth_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
     team_user_roles: FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
     team_users: FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
+    user_passwords: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     user_sessions: FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
     user_settings: FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
     variants: FOREIGN KEY (authn_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE

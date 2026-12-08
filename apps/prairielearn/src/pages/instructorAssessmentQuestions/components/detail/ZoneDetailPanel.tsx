@@ -216,9 +216,7 @@ export function ZoneDetailPanel({
           تعداد انتخاب یا بهترین سوالات از تعداد سوالات موجود در این بخش بیشتر است.
         </div>
       )}
-      <div className="text-muted small">
-        {zoneQuestionCount} سوال قابل انتخاب در بخش
-      </div>
+      <div className="text-muted small">{zoneQuestionCount} سوال قابل انتخاب در بخش</div>
 
       <DetailSectionHeader>تنظیمات</DetailSectionHeader>
 
@@ -335,7 +333,7 @@ export function ZoneDetailPanel({
       <DetailSectionHeader>ابزارها</DetailSectionHeader>
       <Wrapper className={clsx(!editMode && 'mb-0')}>
         {EnumAssessmentToolSchema.options.map((tool) => {
-          const toolLabel = tool === 'calculator' ? 'ماشین‌حساب' : tool[0].toUpperCase() + tool.slice(1);
+          const toolLabel = { calculator: 'ماشین‌حساب' }[tool];
           const fieldName = `tool_${tool}` as const;
           const inheritedValue = assessmentToolDefaults[tool] ?? false;
           const isInherited = !overriddenTools.has(tool);

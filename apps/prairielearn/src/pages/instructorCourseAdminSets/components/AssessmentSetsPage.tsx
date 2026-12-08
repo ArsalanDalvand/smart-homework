@@ -105,7 +105,10 @@ function AssessmentSetsTable({
 }) {
   return (
     <ReorderableRowsContext rows={rows} onReorder={onReorder}>
-      <table className="table table-sm table-hover table-striped" aria-label="مجموعه‌ها و دسته‌های ارزیابی">
+      <table
+        className="table table-sm table-hover table-striped"
+        aria-label="مجموعه‌ها و دسته‌های ارزیابی"
+      >
         <thead>
           <tr>
             {allowEdit && (
@@ -269,7 +272,6 @@ export function AssessmentSetsPage({
             isSaving={isSubmitting}
             visible={form.formState.isDirty}
             fullWidth
-            saveLabel="ذخیره تغییرات دسته‌ها"
             onCancel={() => form.reset()}
           />
         )}

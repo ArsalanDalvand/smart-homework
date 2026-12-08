@@ -1,0 +1,21 @@
+columns
+    course_instance_id: bigint not null
+    created_at: timestamp with time zone not null default CURRENT_TIMESTAMP
+    id: bigint not null default nextval('student_daily_pulse_attempts_id_seq'::regclass)
+    is_correct: boolean not null
+    jalali_day_key: text not null
+    puzzle_id: text not null
+    selected_option: integer not null
+    user_id: bigint not null
+
+indexes
+    student_daily_pulse_attempts_pkey: PRIMARY KEY (id) USING btree (id)
+    student_daily_pulse_attempts_course_instance_id_user_id_jal_key: UNIQUE (course_instance_id, user_id, jalali_day_key) USING btree (course_instance_id, user_id, jalali_day_key)
+    student_daily_pulse_attempts_ci_user_day_idx: USING btree (course_instance_id, user_id, jalali_day_key)
+
+check constraints
+    student_daily_pulse_attempts_selected_option_check: CHECK (selected_option >= 0 AND selected_option <= 3)
+
+foreign-key constraints
+    student_daily_pulse_attempts_course_instance_id_fkey: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON DELETE CASCADE
+    student_daily_pulse_attempts_user_id_fkey: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE

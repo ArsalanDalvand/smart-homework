@@ -18,8 +18,7 @@ import { TEMPLATE_QUESTIONS_FA } from './templateQuestionsFa.js';
 export const ZONE_INFO: Partial<Record<string, { heading: string; description: string }>> = {
   'Basic questions: no randomization': {
     heading: 'سوال‌های پایه',
-    description:
-      'این سوال‌ها دارای متن و پاسخ ثابت هستند و برای شروع سریع بسیار مناسب‌اند.',
+    description: 'این سوال‌ها دارای متن و پاسخ ثابت هستند و برای شروع سریع بسیار مناسب‌اند.',
   },
   'Intermediate questions: randomization without Python': {
     heading: 'سوال‌های متوسط (تصادفی بدون کد)',
@@ -482,9 +481,7 @@ export function CreateQuestionForm({
 
           <div className="mb-3 mt-4">
             <h2 className="h5 mb-1">انتخاب نقطه شروع</h2>
-            <p className="text-muted mb-3">
-              برای شروع سریع یک قالب انتخاب کنید یا از صفر بسازید.
-            </p>
+            <p className="text-muted mb-3">برای شروع سریع یک قالب انتخاب کنید یا از صفر بسازید.</p>
             <RadioCardGroup
               label="انتخاب نقطه شروع"
               value={startFrom}
@@ -510,7 +507,8 @@ export function CreateQuestionForm({
                 <>
                   {startFrom === 'course' && (
                     <p className="text-muted small mb-3">
-                      قالب‌های درس نقاط شروع قابل استفاده مجدد در همین درس هستند. هر سوالی که QID آن با <code>template/</code> شروع شود اینجا نمایش داده می‌شود.
+                      قالب‌های درس نقاط شروع قابل استفاده مجدد در همین درس هستند. هر سوالی که QID آن
+                      با <code>template/</code> شروع شود اینجا نمایش داده می‌شود.
                     </p>
                   )}
                   <input
@@ -525,9 +523,7 @@ export function CreateQuestionForm({
 
                   {/* Live region for search result count */}
                   <div className="visually-hidden" aria-live="polite" aria-atomic="true">
-                    {searchQuery
-                      ? `${totalFilteredCount} قالب یافت شد`
-                      : ''}
+                    {searchQuery ? `${totalFilteredCount} قالب یافت شد` : ''}
                   </div>
 
                   {/* PrairieLearn templates */}
@@ -621,11 +617,11 @@ export function CreateQuestionForm({
               <div
                 style={{
                   height: '2rem',
-                  background: 'linear-gradient(to bottom, rgba(255,255,255,0), white)',
+                  background: 'linear-gradient(to bottom, transparent, var(--bs-body-bg))',
                   pointerEvents: 'none',
                 }}
               />
-              <div className="d-grid pb-3" style={{ backgroundColor: 'white' }}>
+              <div className="d-grid pb-3" style={{ backgroundColor: 'var(--bs-body-bg)' }}>
                 <button
                   type="submit"
                   className="btn btn-primary text-center"
@@ -653,7 +649,9 @@ function EmptySearchState({
 }) {
   return (
     <div className="text-center py-4">
-      <p className="text-muted mb-2">هیچ قالبی مطابق با جستجو{query ? ` «${query}»` : ''} پیدا نشد.</p>
+      <p className="text-muted mb-2">
+        هیچ قالبی مطابق با جستجو{query ? ` «${query}»` : ''} پیدا نشد.
+      </p>
       <button type="button" className="btn btn-link btn-sm" onClick={onStartFromScratch}>
         شروع از صفر
       </button>
@@ -666,7 +664,8 @@ function EmptyCourseTemplatesState() {
     <div className="text-center py-4">
       <p className="mb-1">این درس هنوز هیچ قالبی ندارد.</p>
       <p className="small mb-0">
-        قالب‌های درس نقاط شروع قابل استفاده مجدد در درس شما هستند. برای ساخت یک قالب، سوالی با QID شروع‌شونده با <code>template/</code> اضافه کنید.
+        قالب‌های درس نقاط شروع قابل استفاده مجدد در درس شما هستند. برای ساخت یک قالب، سوالی با QID
+        شروع‌شونده با <code>template/</code> اضافه کنید.
       </p>
     </div>
   );

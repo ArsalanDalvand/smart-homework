@@ -1,0 +1,27 @@
+columns
+    assessment_question_id: bigint not null
+    awarded_by_user_id: bigint not null
+    course_instance_id: bigint not null
+    created_at: timestamp with time zone not null default CURRENT_TIMESTAMP
+    id: bigint not null default nextval('student_submission_kudos_id_seq'::regclass)
+    kudos_type: text not null
+    note: text
+    student_spotlight_opt_in: boolean not null default false
+    student_user_id: bigint not null
+    submission_id: bigint not null
+
+indexes
+    student_submission_kudos_pkey: PRIMARY KEY (id) USING btree (id)
+    student_submission_kudos_submission_id_kudos_type_key: UNIQUE (submission_id, kudos_type) USING btree (submission_id, kudos_type)
+    student_submission_kudos_ci_student_idx: USING btree (course_instance_id, student_user_id)
+    student_submission_kudos_spotlight_idx: USING btree (course_instance_id, assessment_question_id, student_spotlight_opt_in)
+
+check constraints
+    student_submission_kudos_kudos_type_check: CHECK (kudos_type = ANY (ARRAY['clean_code'::text, 'creative_solution'::text]))
+
+foreign-key constraints
+    student_submission_kudos_assessment_question_id_fkey: FOREIGN KEY (assessment_question_id) REFERENCES assessment_questions(id) ON DELETE CASCADE
+    student_submission_kudos_awarded_by_user_id_fkey: FOREIGN KEY (awarded_by_user_id) REFERENCES users(id) ON DELETE CASCADE
+    student_submission_kudos_course_instance_id_fkey: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON DELETE CASCADE
+    student_submission_kudos_student_user_id_fkey: FOREIGN KEY (student_user_id) REFERENCES users(id) ON DELETE CASCADE
+    student_submission_kudos_submission_id_fkey: FOREIGN KEY (submission_id) REFERENCES submissions(id) ON DELETE CASCADE

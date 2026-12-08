@@ -11,11 +11,11 @@
  */
 
 const COLORS = {
-  bg: '#f8f9fa',
-  shape: '#dee2e6',
-  shapeDark: '#ced4da',
-  accent: '#8aadc8',
-  accentDark: '#6b93b3',
+  bg: 'var(--bs-tertiary-bg)',
+  shape: 'var(--bs-border-color)',
+  shapeDark: 'var(--bs-secondary-color)',
+  accent: 'var(--bs-info)',
+  accentDark: 'var(--bs-link-color)',
 };
 
 function TextLines({ count = 2, widths }: { count?: number; widths?: string[] }) {
@@ -134,7 +134,7 @@ function InputField({ width = '100%', text }: { width?: string; text?: string })
         width,
         border: `2px solid ${COLORS.shapeDark}`,
         borderRadius: 4,
-        backgroundColor: 'white',
+        backgroundColor: 'var(--bs-body-bg)',
         display: 'flex',
         alignItems: 'center',
         paddingLeft: 6,
@@ -184,7 +184,7 @@ function DropdownPreview() {
             minWidth: 50,
             border: `2px solid ${COLORS.accentDark}`,
             borderRadius: 4,
-            backgroundColor: 'white',
+            backgroundColor: 'var(--bs-body-bg)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -293,7 +293,7 @@ function MatchingRow({
           minWidth: 40,
           border: `2px solid ${selected ? COLORS.accentDark : COLORS.shapeDark}`,
           borderRadius: 4,
-          backgroundColor: 'white',
+          backgroundColor: 'var(--bs-body-bg)',
           display: 'flex',
           alignItems: 'center',
           paddingLeft: 4,
@@ -343,7 +343,7 @@ function DragBlock({ width, accent = false }: { width: string; accent?: boolean 
         width,
         border: `2px solid ${accent ? COLORS.accentDark : COLORS.shapeDark}`,
         borderRadius: 4,
-        backgroundColor: 'white',
+        backgroundColor: 'var(--bs-body-bg)',
         display: 'flex',
         alignItems: 'center',
         paddingLeft: 5,
@@ -419,7 +419,7 @@ function RichTextEditorPreview() {
       <div
         style={{
           height: 36,
-          backgroundColor: 'white',
+          backgroundColor: 'var(--bs-body-bg)',
           padding: '6px 8px',
           display: 'flex',
           flexDirection: 'column',
@@ -439,7 +439,7 @@ function FileEditorPreview() {
       style={{
         border: `2px solid ${COLORS.shapeDark}`,
         borderRadius: 4,
-        backgroundColor: 'white',
+        backgroundColor: 'var(--bs-body-bg)',
         overflow: 'hidden',
       }}
     >

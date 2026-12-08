@@ -324,7 +324,8 @@ function AssessmentModulesCard({
 
             {requiresReload && (
               <Alert variant="warning" className="m-3">
-                تغییرات شما ذخیره شد اما بارگذاری مجدد پودمان‌ها با خطا مواجه شد. لطفا قبل از ایجاد تغییرات جدید، صفحه را بازخوانی فرمایید.{' '}
+                تغییرات شما ذخیره شد اما بارگذاری مجدد پودمان‌ها با خطا مواجه شد. لطفا قبل از ایجاد
+                تغییرات جدید، صفحه را بازخوانی فرمایید.{' '}
                 <button
                   type="button"
                   className="btn btn-link alert-link p-0 align-baseline"
@@ -355,8 +356,8 @@ function AssessmentModulesCard({
             {canEdit && duplicateNames.length > 0 && (
               <div className="alert alert-warning m-3" role="alert">
                 <i className="fa fa-exclamation-triangle me-1" aria-hidden="true" />{' '}
-                <strong>نام‌های تکراری شناسایی شد:</strong> {duplicateNames.join(', ')}. عناوین پودمان‌ها
-                باید یکتا باشند؛ لطفا قبل از ذخیره، موارد تکراری را اصلاح فرمایید.
+                <strong>نام‌های تکراری شناسایی شد:</strong> {duplicateNames.join(', ')}. عناوین
+                پودمان‌ها باید یکتا باشند؛ لطفا قبل از ذخیره، موارد تکراری را اصلاح فرمایید.
               </div>
             )}
 
@@ -373,17 +374,19 @@ function AssessmentModulesCard({
             </div>
 
             <div className="card-footer text-muted small">
-              از پودمان‌ها می‌توان برای گروه‌بندی و دسته‌بندی ارزیابی‌ها بر اساس فصل، موضوع، پودمان آموزشی یا سرفصل‌های درسی استفاده نمود.
+              از پودمان‌ها می‌توان برای گروه‌بندی و دسته‌بندی ارزیابی‌ها بر اساس فصل، موضوع، پودمان
+              آموزشی یا سرفصل‌های درسی استفاده نمود.
             </div>
           </div>
         </fieldset>
         {canEdit && (
           <StickySaveBar
             isSaving={saveMutation.isPending}
-            saveDisabledReason={duplicateNames.length > 0 ? 'عناوین پودمان‌ها باید یکتا باشند.' : null}
+            saveDisabledReason={
+              duplicateNames.length > 0 ? 'عناوین پودمان‌ها باید یکتا باشند.' : null
+            }
             visible={form.formState.isDirty}
             fullWidth
-            saveLabel="ذخیره پودمان‌ها"
             onCancel={() => {
               form.reset();
               saveMutation.reset();

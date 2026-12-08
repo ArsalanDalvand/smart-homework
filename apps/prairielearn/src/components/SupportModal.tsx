@@ -1,7 +1,6 @@
 import { html } from '@prairielearn/html';
 
 import { platformBranding, uiStrings } from '../lib/branding.js';
-import { config } from '../lib/config.js';
 
 import { Modal } from './Modal.js';
 
@@ -13,9 +12,7 @@ export function SupportModal() {
     form: false,
     body: html`
       <div style="font-family: var(--font-persian);">
-        <p class="text-muted">
-          ${uiStrings.support.intro}
-        </p>
+        <p class="text-muted">${uiStrings.support.intro}</p>
         <div class="row row-cols-1 row-cols-md-2 g-3">
           ${SupportOptionCard({
             title: uiStrings.support.docsTitle,
@@ -47,7 +44,9 @@ export function SupportModal() {
             newTab: false,
           })}
         </div>
-        <div class="mt-3 p-3 bg-light rounded-3 border d-flex flex-column flex-sm-row align-items-center justify-content-between gap-2">
+        <div
+          class="mt-3 p-3 bg-light rounded-3 border d-flex flex-column flex-sm-row align-items-center justify-content-between gap-2"
+        >
           <div class="d-flex align-items-center gap-2">
             <i class="bi bi-globe text-primary fs-4"></i>
             <div>
@@ -55,14 +54,21 @@ export function SupportModal() {
               <div class="text-muted small">${uiStrings.support.portalDesc}</div>
             </div>
           </div>
-          <a href="${platformBranding.portalUrl}" target="_blank" rel="noreferrer" class="btn btn-outline-primary btn-sm flex-shrink-0">
+          <a
+            href="${platformBranding.portalUrl}"
+            target="_blank"
+            rel="noreferrer"
+            class="btn btn-outline-primary btn-sm flex-shrink-0"
+          >
             ${uiStrings.support.portalAction}
           </a>
         </div>
       </div>
     `,
     footer: html`
-      <button type="button" class="btn btn-secondary px-4" data-bs-dismiss="modal">${uiStrings.common.close}</button>
+      <button type="button" class="btn btn-secondary px-4" data-bs-dismiss="modal">
+        ${uiStrings.common.close}
+      </button>
     `,
   });
 }

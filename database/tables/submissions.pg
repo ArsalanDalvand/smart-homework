@@ -40,3 +40,4 @@ foreign-key constraints
 
 referenced by
     grading_jobs: FOREIGN KEY (submission_id) REFERENCES submissions(id) ON UPDATE CASCADE ON DELETE CASCADE
+    student_submission_kudos: FOREIGN KEY (submission_id) REFERENCES submissions(id) ON DELETE CASCADE

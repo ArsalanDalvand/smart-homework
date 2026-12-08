@@ -63,7 +63,6 @@ export function DeleteQuestionsModal({
     },
   });
   const appError = getAppError<QuestionsError['DeleteQuestions']>(mutation.error);
-  const isPlural = selectedQuestions.length !== 1;
 
   // Questions used by other courses can never be deleted, so once that error
   // stands the deletion can't succeed; hide the delete action and steer the
@@ -75,27 +74,22 @@ export function DeleteQuestionsModal({
       show={show}
       size="lg"
       aria-labelledby="bulk-delete-questions-modal-title"
-      onHide={onHide}
-      onExited={() => mutation.reset()}
       contentClassName="text-end"
       dir="rtl"
       style={{ fontFamily: 'var(--font-persian)' }}
+      onHide={onHide}
+      onExited={() => mutation.reset()}
     >
       <Modal.Header closeButton>
         <Modal.Title id="bulk-delete-questions-modal-title">حذف سوالات انتخاب‌شده</Modal.Title>
       </Modal.Header>
       <Modal.Body>
         <p>
-          آیا از حذف{' '}
-          <strong>
-            {selectedQuestions.length} سوال
-          </strong>{' '}
-          اطمینان دارید؟
+          آیا از حذف <strong>{selectedQuestions.length} سوال</strong> اطمینان دارید؟
         </p>
         {affectedAssessmentCount > 0 && (
           <Alert variant="info" className="mb-3">
-            <strong>{affectedAssessmentCount}</strong>{' '}
-            آزمون تحت تاثیر قرار خواهند گرفت.
+            <strong>{affectedAssessmentCount}</strong> آزمون تحت تاثیر قرار خواهند گرفت.
             {emptiedZoneCount > 0 && (
               <>
                 {' '}

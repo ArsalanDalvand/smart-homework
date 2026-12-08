@@ -1,7 +1,7 @@
 import { Temporal } from '@js-temporal/polyfill';
 import { useMutation } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Alert, Modal } from 'react-bootstrap';
 import { Controller, useForm } from 'react-hook-form';
 import z from 'zod';
@@ -36,7 +36,7 @@ export function ExtensionModifyModal({
   onSuccess,
 }: {
   data: ExtensionModifyModalData | null;
-  currentUnpublishText: string;
+  currentUnpublishText: ReactNode;
   courseInstanceEndDate: Date | null;
   courseInstanceTimezone: string;
   csrfToken: string;
@@ -249,12 +249,12 @@ export function ExtensionModifyModal({
                 <JalaliDateTimePicker
                   id="ext-date"
                   name={field.name}
-                  value={field.value ?? ''}
-                  onChange={field.onChange}
-                  onBlur={field.onBlur}
+                  value={field.value}
                   timezone={courseInstanceTimezone}
                   className={clsx(errors.end_date && 'is-invalid')}
                   aria-invalid={!!errors.end_date}
+                  onChange={field.onChange}
+                  onBlur={field.onBlur}
                 />
               )}
             />

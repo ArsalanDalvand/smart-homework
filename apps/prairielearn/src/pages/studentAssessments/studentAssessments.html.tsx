@@ -396,7 +396,7 @@ export function StudentAssessments({
       );
       if (!curSeg?.endDate) continue;
       radarItems.push({
-        title: row.title,
+        title: row.title ?? row.label,
         label: row.label,
         href: `${urlPrefix}${row.link}`,
         endDateIso: curSeg.endDate.toISOString(),

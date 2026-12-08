@@ -76,7 +76,7 @@ function jalCal(jy: number): JalaliCalInfo {
   const bl = JALALI_BREAKS.length;
   const gy = jy + 621;
   let leapJ = -14;
-  let jp = JALALI_BREAKS[0];
+  let jp: number = JALALI_BREAKS[0];
 
   if (jy < jp || jy >= JALALI_BREAKS[bl - 1]) {
     throw new RangeError(`Jalali year out of supported range: ${jy}`);
@@ -214,9 +214,7 @@ function pad4(n: number): string {
 
 export function isoLocalToJalaliParts(isoStr: string): JalaliDateTimeParts | null {
   if (!isoStr || typeof isoStr !== 'string') return null;
-  const match = isoStr
-    .trim()
-    .match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/);
+  const match = isoStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/);
   if (!match) return null;
 
   const gy = Number(match[1]);
@@ -224,7 +222,7 @@ export function isoLocalToJalaliParts(isoStr: string): JalaliDateTimeParts | nul
   const gd = Number(match[3]);
   const hour = Number(match[4]);
   const minute = Number(match[5]);
-  const second = match[6] !== undefined ? Number(match[6]) : 0;
+  const second = Number(match[6] || '0');
 
   if (
     gm < 1 ||
@@ -286,7 +284,7 @@ function resolveDate(date: Date | string | PlainDateTimeLike, timezone: string):
     const parsed = new Date(date);
     return Number.isNaN(parsed.getTime()) ? null : parsed;
   }
-  if (date && typeof date === 'object' && typeof date.toZonedDateTime === 'function') {
+  if (typeof date.toZonedDateTime === 'function') {
     const ms = date.toZonedDateTime(timezone).epochMilliseconds;
     const parsed = new Date(ms);
     return Number.isNaN(parsed.getTime()) ? null : parsed;

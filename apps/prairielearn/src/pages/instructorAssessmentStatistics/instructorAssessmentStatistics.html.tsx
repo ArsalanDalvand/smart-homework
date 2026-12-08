@@ -1,15 +1,11 @@
 import { range } from 'es-toolkit';
 import { z } from 'zod';
 
-import {
-  SECOND_IN_MILLISECONDS,
-  formatInterval,
-} from '@prairielearn/formatter';
+import { SECOND_IN_MILLISECONDS, formatInterval } from '@prairielearn/formatter';
 import { DateFromISOString, IdSchema } from '@prairielearn/zod';
 
 import { FriendlyDate } from '../../components/FriendlyDate.js';
 import { Scorebar } from '../../components/Scorebar.js';
-import { formatJalaliFriendly } from '../../lib/jalali.js';
 import {
   getAssessmentStatisticsDownloadUrl,
   getManualGradingAssessmentQuestionUrl,
@@ -30,6 +26,7 @@ import {
   ZoneSchema,
 } from '../../lib/db-types.js';
 import { formatFloat } from '../../lib/format.js';
+import { formatJalaliFriendly } from '../../lib/jalali.js';
 import { STAT_DESCRIPTIONS } from '../shared/assessmentStatDescriptions.js';
 
 export const AssessmentScoreHistogramByDateSchema = z.object({
@@ -138,10 +135,7 @@ export function InstructorAssessmentStatistics({
               </div>
 
               <div className="table-responsive">
-                <table
-                  className="table table-sm table-hover"
-                  aria-label="آمار نمرات آزمون"
-                >
+                <table className="table table-sm table-hover" aria-label="آمار نمرات آزمون">
                   <tbody>
                     <tr>
                       <td>تعداد شرکت‌کنندگان (دانشجویان)</td>
@@ -230,10 +224,7 @@ export function InstructorAssessmentStatistics({
               </div>
 
               <div className="table-responsive">
-                <table
-                  className="table table-sm table-hover"
-                  aria-label="آمار مدت زمان آزمون"
-                >
+                <table className="table table-sm table-hover" aria-label="آمار مدت زمان آزمون">
                   <tbody>
                     <tr>
                       <td>میانگین زمان پاسخگویی</td>
@@ -300,7 +291,8 @@ export function InstructorAssessmentStatistics({
 
               <div className="card-footer">
                 <small>
-                  هر نقطه بیانگر آزمون یک دانشجو است. نقاط خارج از محدوده در حاشیه نمودار ترسیم شده‌اند.
+                  هر نقطه بیانگر آزمون یک دانشجو است. نقاط خارج از محدوده در حاشیه نمودار ترسیم
+                  شده‌اند.
                 </small>
               </div>
             </>
@@ -320,7 +312,10 @@ export function InstructorAssessmentStatistics({
                       // The date is already extracted from the timestamp in the
                       // query and returned as UTC, so we can safely format it
                       // without worrying about timezones here.
-                      label: formatJalaliFriendly(day.date, 'UTC', { dateOnly: true, includeTz: false }),
+                      label: formatJalaliFriendly(day.date, 'UTC', {
+                        dateOnly: true,
+                        includeTz: false,
+                      }),
                       mean: day.mean_score_perc,
                       histogram: day.histogram,
                     })),
@@ -351,8 +346,8 @@ export function InstructorAssessmentStatistics({
                   </a>
                   .
                   <br />
-                  هر ستون روزانه یک هیستوگرام از نمرات کسب‌شده در آن روز را نمایش می‌دهد.
-                  خطوط افقی مشکی پررنگ، نشان‌دهنده میانگین نمرات در هر روز هستند.
+                  هر ستون روزانه یک هیستوگرام از نمرات کسب‌شده در آن روز را نمایش می‌دهد. خطوط افقی
+                  مشکی پررنگ، نشان‌دهنده میانگین نمرات در هر روز هستند.
                 </small>
               </div>
             </>
@@ -382,10 +377,7 @@ export function InstructorAssessmentStatistics({
         <details open>
           <summary>آمار کلی سوالات</summary>
           <div className="table-responsive">
-            <table
-              className="table table-sm table-hover tablesorter"
-              aria-label="آمار سوالات"
-            >
+            <table className="table table-sm table-hover tablesorter" aria-label="آمار سوالات">
               <thead>
                 <tr>
                   <th className="text-center">سوال</th>
@@ -478,7 +470,7 @@ export function InstructorAssessmentStatistics({
                   assessmentId: assessment.id,
                   filename: filenames.questionStatsCsvFilename,
                 })}
-                class="fw-bold"
+                className="fw-bold"
                 dir="ltr"
               >
                 {filenames.questionStatsCsvFilename}
@@ -487,16 +479,23 @@ export function InstructorAssessmentStatistics({
             <div className="small">
               <ul className="mb-0">
                 <li className="mb-1">
-                  <strong>میانگین نمره:</strong> میانگین نمرات تمامی دانشجویان در این سوال. در یک آزمون متعادل، وجود سوالاتی با تنوع سختی (آسان با میانگین بالای ۹۰٪ و چالش‌برانگیز با میانگین زیر ۵۰٪) مطلوب است.
+                  <strong>میانگین نمره:</strong> میانگین نمرات تمامی دانشجویان در این سوال. در یک
+                  آزمون متعادل، وجود سوالاتی با تنوع سختی (آسان با میانگین بالای ۹۰٪ و چالش‌برانگیز با
+                  میانگین زیر ۵۰٪) مطلوب است.
                 </li>
                 <li className="mb-1">
-                  <strong>ضریب تمیز:</strong> ضریب همبستگی بین نمرات کسب‌شده در این سوال و نمره کل آزمون. این مقدار مطلوب است بالای ۲۰٪ باشد مگر برای سوالات بسیار ساده (میانگین بالای ۹۵٪). مقادیر بالاتر همواره بیانگر قدرت تفکیک بهتر دانشجویان قوی از ضعیف است.
+                  <strong>ضریب تمیز:</strong> ضریب همبستگی بین نمرات کسب‌شده در این سوال و نمره کل
+                  آزمون. این مقدار مطلوب است بالای ۲۰٪ باشد مگر برای سوالات بسیار ساده (میانگین بالای
+                  ۹۵٪). مقادیر بالاتر همواره بیانگر قدرت تفکیک بهتر دانشجویان قوی از ضعیف است.
                 </li>
                 <li className="mb-1">
-                  <strong>تلاش‌های تصحیح خودکار:</strong> میانگین دفعات ارسال و تلاش خودکار دانشجویان برای حل سوال.
+                  <strong>تلاش‌های تصحیح خودکار:</strong> میانگین دفعات ارسال و تلاش خودکار دانشجویان
+                  برای حل سوال.
                 </li>
                 <li className="mb-1">
-                  <strong>نمرات پنجک‌ها (Quintiles):</strong> میانگین نمرات سوال برای دانشجویان ۲۰٪ ضعیف‌تر (سمت چپ) تا ۲۰٪ برتر کلاس (سمت راست). در سوالات مطلوب، پنجک اول کمترین نمره و پنجک آخر بیشترین نمره را خواهد داشت.
+                  <strong>نمرات پنجک‌ها (Quintiles):</strong> میانگین نمرات سوال برای دانشجویان ۲۰٪
+                  ضعیف‌تر (سمت چپ) تا ۲۰٪ برتر کلاس (سمت راست). در سوالات مطلوب، پنجک اول کمترین نمره و
+                  پنجک آخر بیشترین نمره را خواهد داشت.
                 </li>
               </ul>
             </div>
@@ -529,7 +528,8 @@ export function InstructorAssessmentStatistics({
                     <strong>میانگین نمره:</strong> میانگین نمرات تمامی دانشجویان در این سوال.
                   </li>
                   <li className="mb-1">
-                    <strong>ضریب تمیز:</strong> ضریب همبستگی بین نمرات سوال و نمره نهایی آزمون جهت تفکیک دانشجویان.
+                    <strong>ضریب تمیز:</strong> ضریب همبستگی بین نمرات سوال و نمره نهایی آزمون جهت
+                    تفکیک دانشجویان.
                   </li>
                 </ul>
               </div>
@@ -760,7 +760,7 @@ export function InstructorAssessmentStatistics({
                   assessmentId: assessment.id,
                   filename: filenames.questionStatsCsvFilename,
                 })}
-                class="fw-bold"
+                className="fw-bold"
                 dir="ltr"
               >
                 {filenames.questionStatsCsvFilename}
@@ -776,8 +776,9 @@ export function InstructorAssessmentStatistics({
                 ))}
               </ul>
               <p className="mb-0 text-muted">
-                در صورتی که یک دانشجو این آزمون را چندین بار شرکت کرده باشد (برای مثال در آزمون‌های تمرینی)،
-                محاسبه آمار و ارقام فوق ابتدا با میانگین‌گیری از آزمون‌های هر دانشجو و سپس میانگین‌گیری بین کل دانشجویان صورت می‌پذیرد.
+                در صورتی که یک دانشجو این آزمون را چندین بار شرکت کرده باشد (برای مثال در آزمون‌های
+                تمرینی)، محاسبه آمار و ارقام فوق ابتدا با میانگین‌گیری از آزمون‌های هر دانشجو و سپس
+                میانگین‌گیری بین کل دانشجویان صورت می‌پذیرد.
               </p>
             </div>
           </div>
