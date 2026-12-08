@@ -6,7 +6,7 @@ import {
   compiledStylesheetTag,
   nodeModulesAssetPath,
 } from '../lib/assets.js';
-import { getEffectiveTitleSuffix } from '../lib/branding.js';
+import { type InstitutionBrandContext, getEffectiveTitleSuffix } from '../lib/branding.js';
 import { config } from '../lib/config.js';
 import {
   type Assessment,
@@ -20,6 +20,7 @@ const THEME_INIT_SCRIPT =
 
 interface TitleOptions {
   resLocals: {
+    institution?: InstitutionBrandContext;
     assessment?: Assessment;
     assessment_set?: AssessmentSet;
     instance_question_info?: { question_number: string };
@@ -39,13 +40,9 @@ export function HeadContents(titleOptions: TitleOptions) {
     <meta charset="utf-8" />
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    ${
-      titleOptions.isStudentSurface
-        ? html`<script>
-            ${unsafeHtml(THEME_INIT_SCRIPT)};
-          </script>`
-        : ''
-    }
+    <script>
+      ${unsafeHtml(THEME_INIT_SCRIPT)};
+    </script>
     ${
       config.cookieDomain
         ? html`<meta name="cookie-domain" content="${config.cookieDomain}" />`
@@ -70,13 +67,10 @@ export function HeadContents(titleOptions: TitleOptions) {
     />
     <link href="${assetPath('fonts/fonts.css')}" rel="stylesheet" />
     <link href="${assetPath('stylesheets/smart-theme.css')}" rel="stylesheet" />
-    ${
-      titleOptions.isStudentSurface
-        ? html`<script defer src="${assetPath('javascripts/smart-theme.js')}"></script>`
-        : ''
-    }
+    <script defer src="${assetPath('javascripts/smart-theme.js')}"></script>
     ${compiledStylesheetTag('prairielearn-ui.css')} ${compiledScriptTag('application.ts')}
     ${compiledScriptTag('navbarClient.ts')}
+    ${!titleOptions.isStudentSurface ? html`<link href="${assetPath('stylesheets/staff.css')}" rel="stylesheet" />` : ''}
   `;
 }
 

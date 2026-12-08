@@ -1,7 +1,7 @@
 (function () {
   var STORAGE_KEY = 'sh-theme';
   var root = document.documentElement;
-  if (!root || root.getAttribute('data-surface') !== 'student') return;
+  if (!root) return;
 
   var mediaQuery =
     typeof window.matchMedia === 'function'

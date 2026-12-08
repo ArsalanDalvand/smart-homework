@@ -51,7 +51,7 @@ const fuzzyFilter: TanstackTableFilterFn<SafeQuestionsPageData> = (row, columnId
 };
 
 const DEFAULT_SORT: SortingState = [];
-const DEFAULT_PINNING: ColumnPinningState = { start: ['qid'], end: [] };
+const DEFAULT_PINNING: ColumnPinningState = { start: ['title'], end: [] };
 const HIDDEN_BY_DEFAULT = new Set([
   'display_type',
   'grading_method',
@@ -124,7 +124,7 @@ export function QuestionsTable<TQueryKey extends readonly unknown[]>({
     parseAsSortingState.withDefault(DEFAULT_SORT),
   );
   const defaultPinning: ColumnPinningState = {
-    start: rowSelectionEnabled ? ['select', 'qid'] : DEFAULT_PINNING.start,
+    start: rowSelectionEnabled ? ['select', 'title'] : DEFAULT_PINNING.start,
     end: DEFAULT_PINNING.end,
   };
   const [columnPinning, setColumnPinning] = useQueryState(
@@ -369,7 +369,7 @@ export function QuestionsTable<TQueryKey extends readonly unknown[]>({
       <TanstackTableCard
         table={table}
         title="بانک سوالات درس"
-        className={appError ? undefined : 'h-100'}
+        className={appError ? 'sh-question-bank' : 'sh-question-bank h-100'}
         singularLabel="سوال"
         pluralLabel="سوال"
         downloadButtonOptions={{
@@ -416,11 +416,15 @@ export function QuestionsTable<TQueryKey extends readonly unknown[]>({
           filters,
           emptyState: (
             <TanstackTableEmptyState iconName="bi-file-earmark-code">
-              <div className="d-flex flex-column align-items-center gap-3" style={{ fontFamily: 'var(--font-persian)' }}>
+              <div
+                className="d-flex flex-column align-items-center gap-3"
+                style={{ fontFamily: 'var(--font-persian)' }}
+              >
                 <div className="text-center">
                   <h5 className="mb-2">هیچ سوالی یافت نشد</h5>
                   <p className="text-muted mb-0" style={{ textWrap: 'balance' }}>
-                    سوالات، مسائل یا تمرین‌هایی هستند که میزان یادگیری و تسلط دانشجویان را در یک مفهوم خاص می‌سنجند.
+                    سوالات، مسائل یا تمرین‌هایی هستند که میزان یادگیری و تسلط دانشجویان را در یک مفهوم
+                    خاص می‌سنجند.
                   </p>
                   <p className="text-muted">
                     جهت کسب اطلاعات بیشتر، به بخش مستندات سوالات مراجعه فرمایید.

@@ -61,6 +61,18 @@ export function Navbar({
         (navbarResLocals.authz_data?.authn_has_course_permission_preview ||
           navbarResLocals.authz_data?.authn_has_course_instance_permission_view)));
 
+  const isStaffStudentPreview =
+    navbarType === 'student' &&
+    Boolean(
+      navbarResLocals.course_instance &&
+      (navbarResLocals.authz_data?.authn_has_course_permission_preview ||
+        navbarResLocals.authz_data?.authn_has_course_instance_permission_view),
+    );
+  const previewWithoutRules = Boolean(
+    navbarResLocals.authz_data?.has_course_permission_preview ||
+    navbarResLocals.authz_data?.has_course_instance_permission_view,
+  );
+
   return html`
     ${
       config.devMode && __csrf_token
@@ -112,6 +124,23 @@ export function Navbar({
       aria-label="ناوبری سراسری"
     >
       <div class="container-fluid position-relative">
+        ${
+          !isStudentSurface
+            ? html`
+                <button
+                  type="button"
+                  class="sh-theme-toggle order-md-last"
+                  data-sh-theme-toggle
+                  aria-label="تغییر به حالت تاریک"
+                  title="تغییر به حالت تاریک"
+                  aria-pressed="false"
+                >
+                  <i class="bi bi-moon sh-icon-moon" aria-hidden="true"></i>
+                  <i class="bi bi-sun sh-icon-sun" aria-hidden="true"></i>
+                </button>
+              `
+            : ''
+        }
         ${
           sideNavEnabled
             ? html`
@@ -302,6 +331,26 @@ export function Navbar({
       </div>
     </nav>
 
+    ${
+      isStaffStudentPreview
+        ? html`
+            <aside
+              class="sh-view-mode-notice"
+              aria-label="وضعیت نمای دانشجو"
+              data-preview-mode="${previewWithoutRules ? 'unrestricted' : 'student'}"
+            >
+              <i class="bi bi-eye" aria-hidden="true"></i>
+              <strong
+                >${previewWithoutRules ? 'نمای دانشجو بدون محدودیت' : 'پیش‌نمایش دانشجو'}</strong
+              >
+              <span
+                >${previewWithoutRules ? 'قوانین دسترسی در این پیش‌نمایش اعمال نمی‌شوند.' : 'زمان‌بندی و قوانین دسترسی دانشجو اعمال می‌شوند.'}</span
+              >
+              <small>تغییر نما از منوی حساب</small>
+            </aside>
+          `
+        : ''
+    }
     ${showSupport ? SupportModal() : ''}
     ${
       navbarType === 'instructor' && course?.announcement_html && course.announcement_color
@@ -547,7 +596,9 @@ function UserDropdownMenu({
     displayedName = html`${displayedName}
     ${
       isStudentSurface
-        ? html`<span class="sh-role-pill ms-1">دانشجو</span>`
+        ? html`<span class="sh-role-pill ms-1"
+            >${authz_data.has_course_permission_preview || authz_data.has_course_instance_permission_view ? 'دانشجو بدون محدودیت' : 'نمای دانشجو'}</span
+          >`
         : html`<span class="badge text-bg-warning">دانشجو</span>`
     }`;
   } else if (authz_data?.overrides?.length > 0) {
@@ -827,7 +878,7 @@ function ViewTypeMenu({ resLocals }: { resLocals: UntypedResLocals }) {
     <h6 class="dropdown-header">${headingAuthnViewTypeMenu}</h6>
 
     <a
-      class="dropdown-item viewtype-dropdown-item"
+      class="dropdown-item viewtype-dropdown-item ${authnViewTypeMenuChecked === 'instructor' ? 'is-active' : ''}"
       href="${instructorLink}"
       id="navbar-user-view-authn-instructor"
     >
@@ -843,26 +894,28 @@ function ViewTypeMenu({ resLocals }: { resLocals: UntypedResLocals }) {
     </a>
 
     <a
-      class="dropdown-item viewtype-dropdown-item"
+      class="dropdown-item viewtype-dropdown-item ${authnViewTypeMenuChecked === 'student' ? 'is-active' : ''}"
       href="${studentLink}"
       id="navbar-user-view-authn-student"
     >
       <span class="${authnViewTypeMenuChecked !== 'student' ? 'invisible' : ''}">&check;</span>
-      <span class="ps-3">نمای دانشجو <span class="badge text-bg-warning ms-1">دانشجو</span></span>
+      <span class="sh-view-option-copy"
+        ><strong>نمای دانشجو</strong><small>با زمان‌بندی و قوانین دسترسی دانشجو</small></span
+      >
     </a>
 
     <a
-      class="dropdown-item viewtype-dropdown-item"
+      class="dropdown-item viewtype-dropdown-item ${authnViewTypeMenuChecked === 'student-no-rules' ? 'is-active' : ''}"
       href="${studentLink}"
       id="navbar-user-view-authn-student-no-rules"
     >
       <span class="${authnViewTypeMenuChecked !== 'student-no-rules' ? 'invisible' : ''}">
         &check;
       </span>
-      <span class="ps-3">
-        نمای دانشجو بدون محدودیت‌های دسترسی
-        <span class="badge text-bg-warning ms-1">دانشجو</span>
-      </span>
+      <span class="sh-view-option-copy"
+        ><strong>نمای دانشجو بدون محدودیت</strong
+        ><small>پیش‌نمایش آموزشی بدون اعمال قوانین دسترسی</small></span
+      >
     </a>
 
     ${

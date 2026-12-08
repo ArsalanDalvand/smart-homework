@@ -1,6 +1,6 @@
 import { Hydrate } from '@prairielearn/react/server';
 
-import { platformBranding, uiStrings } from '../../lib/branding.js';
+import { uiStrings } from '../../lib/branding.js';
 import { type StaffInstitution } from '../../lib/client/safe-db-types.js';
 import { type NewsItem } from '../../lib/db-types.js';
 
@@ -34,8 +34,28 @@ export function Home({
   now: Date;
 }) {
   return (
-    <div className="pt-4 mx-auto" style={{ maxWidth: 1000, fontFamily: 'var(--font-persian)' }}>
-      <h1 className="visually-hidden">{platformBranding.brandName}</h1>
+    <div
+      className="sh-home pt-4 mx-auto"
+      style={{ maxWidth: 1120, fontFamily: 'var(--font-persian)' }}
+    >
+      <header className="sh-home-header mb-4">
+        <h1 className="h3 fw-bold mb-2">درس‌ها و دوره‌های من</h1>
+        <p className="text-muted mb-0">
+          درس خود را انتخاب کنید؛ تمرین‌ها، سؤال‌ها و نمره‌ها از همین‌جا در دسترس‌اند.
+        </p>
+        <div className="sh-home-summary" aria-label="خلاصه دسترسی‌های شما">
+          {instructorCourses.length > 0 && (
+            <span>
+              <i className="bi bi-person-workspace" aria-hidden="true" />{' '}
+              {instructorCourses.length.toLocaleString('fa-IR')} درس تحت مدیریت
+            </span>
+          )}
+          <span>
+            <i className="bi bi-journal-bookmark" aria-hidden="true" />{' '}
+            {studentCourses.length.toLocaleString('fa-IR')} دوره دانشجویی
+          </span>
+        </div>
+      </header>
       <DevModeCard isDevMode={isDevMode} />
       <AdminInstitutionsCard adminInstitutions={adminInstitutions} />
       <NewsAlert newsItems={unreadNewsItems} csrfToken={csrfToken} blogUrl={blogUrl} now={now} />
@@ -59,15 +79,13 @@ function DevModeCard({ isDevMode }: { isDevMode: boolean }) {
   if (!isDevMode) return null;
 
   return (
-    <div className="card mb-4" style={{ fontFamily: 'var(--font-persian)' }}>
-      <div className="card-header bg-primary text-white">
-        <h2>{uiStrings.home.devModeTitle}</h2>
-      </div>
-      <div className="card-body">
+    <details className="alert alert-info mb-4">
+      <summary className="fw-bold">{uiStrings.home.devModeTitle}</summary>
+      <div className="mt-3">
         <p>{uiStrings.home.devModeNotice}</p>
         <p className="mb-0 text-muted">{uiStrings.home.devModeHint}</p>
       </div>
-    </div>
+    </details>
   );
 }
 
@@ -118,43 +136,56 @@ function InstructorCoursesCard({ instructorCourses, urlPrefix }: InstructorCours
         </a>
       </div>
 
-      <div className="table-responsive">
-        <table
-          className="table table-sm table-hover table-striped"
-          aria-label={uiStrings.home.instructorCoursesTitle}
-        >
-          <tbody>
-            {instructorCourses.map((course) => (
-              <tr key={course.id}>
-                <td className="w-50 align-middle">
+      <ul className="sh-home-course-list list-unstyled mb-0">
+        {instructorCourses.map((course) => (
+          <li key={course.id} className="sh-home-course">
+            <div className="sh-home-course-heading">
+              <span className="sh-course-symbol" aria-hidden="true">
+                <i className="bi bi-journal-code" />
+              </span>
+              <div>
+                <span className="sh-course-code" dir="auto">
+                  {course.short_name}
+                </span>
+                <h3 className="h6 mb-0">
                   {course.can_open_course ? (
-                    <a href={`${urlPrefix}/course/${course.id}`}>
-                      {course.short_name}: {course.title}
-                    </a>
+                    <a href={`${urlPrefix}/course/${course.id}`}>{course.title}</a>
                   ) : (
-                    `${course.short_name}: ${course.title}`
+                    course.title
                   )}
-                </td>
-                <td className="js-course-instance-list">
+                </h3>
+              </div>
+              {course.can_open_course && (
+                <a
+                  className="sh-course-bank-link"
+                  href={`${urlPrefix}/course/${course.id}/course_admin/questions`}
+                >
+                  <i className="bi bi-collection" aria-hidden="true" /> بانک سؤال
+                </a>
+              )}
+            </div>
+            <div className="sh-home-course-terms">
+              <span className="text-muted small">دوره‌های ارائه</span>
+              <CourseInstanceList
+                courseInstances={course.course_instances.filter((ci) => !ci.expired)}
+                urlPrefix={urlPrefix}
+              />
+              {course.course_instances.some((ci) => ci.expired) && (
+                <details>
+                  <summary className="text-muted small">{uiStrings.home.pastTerms}</summary>
                   <CourseInstanceList
-                    courseInstances={course.course_instances.filter((ci) => !ci.expired)}
+                    courseInstances={course.course_instances.filter((ci) => ci.expired)}
                     urlPrefix={urlPrefix}
                   />
-                  {course.course_instances.some((ci) => ci.expired) && (
-                    <details>
-                      <summary className="text-muted small">{uiStrings.home.pastTerms}</summary>
-                      <CourseInstanceList
-                        courseInstances={course.course_instances.filter((ci) => ci.expired)}
-                        urlPrefix={urlPrefix}
-                      />
-                    </details>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+                </details>
+              )}
+              {course.course_instances.length === 0 && (
+                <span className="text-muted small">هنوز دوره‌ای ارائه نشده است.</span>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

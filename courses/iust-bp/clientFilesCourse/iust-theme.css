@@ -4,27 +4,26 @@
    Version: 2.1.0
    ========================================================================== */
 
-@import url('https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css');
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap');
-
 :root {
-  --iust-navy-deep: #0C2340;
-  --iust-navy-primary: #1A0959;
-  --iust-navy-light: #253D6B;
+  --iust-navy-deep: #0c2340;
+  --iust-navy-primary: #1a0959;
+  --iust-navy-light: #253d6b;
   --iust-teal-primary: #008080;
-  --iust-teal-light: #00A896;
+  --iust-teal-light: #00a896;
   --iust-teal-accent: #028090;
-  --iust-gold: #D4AF37;
-  --iust-light-bg: #F8FAFC;
-  --iust-card-border: #E2E8F0;
-  --iust-text-dark: #1E293B;
-  --iust-text-muted: #64748B;
-  --iust-success: #10B981;
-  --iust-warning: #F59E0B;
-  --iust-danger: #EF4444;
+  --iust-gold: #d4af37;
+  --iust-light-bg: #f8fafc;
+  --iust-card-border: #e2e8f0;
+  --iust-text-dark: #1e293b;
+  --iust-text-muted: #64748b;
+  --iust-success: #10b981;
+  --iust-warning: #f59e0b;
+  --iust-danger: #ef4444;
 
-  --iust-font-sans: 'Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-  --iust-font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', Menlo, Monaco, Consolas, monospace;
+  --iust-font-sans:
+    'Vazirmatn', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --iust-font-mono:
+    'JetBrains Mono', 'Fira Code', 'Cascadia Code', Menlo, Monaco, Consolas, monospace;
 }
 
 /* Persian RTL Container */
@@ -88,9 +87,9 @@
   display: inline-block;
   padding: 0.15em 0.45em;
   margin: 0 0.25em;
-  background-color: #F1F5F9;
+  background-color: #f1f5f9;
   color: var(--iust-navy-deep);
-  border: 1px solid #CBD5E1;
+  border: 1px solid #cbd5e1;
   border-radius: 5px;
   vertical-align: baseline;
   unicode-bidi: isolate;
@@ -99,7 +98,7 @@
 /* Ace Editor Custom Polish */
 .ace_editor {
   border-radius: 10px !important;
-  border: 1px solid #CBD5E1 !important;
+  border: 1px solid #cbd5e1 !important;
   font-family: var(--iust-font-mono) !important;
   line-height: 1.6 !important;
   box-shadow: 0 4px 6px -1px rgba(12, 35, 64, 0.08);
@@ -117,11 +116,13 @@
 
 /* Hero / Header Section */
 .iust-hero-banner {
-  background: linear-gradient(135deg, #0C2340 0%, #1A0959 50%, #004D40 100%);
-  color: #FFFFFF;
+  background: linear-gradient(135deg, #0c2340 0%, #1a0959 50%, #004d40 100%);
+  color: #ffffff;
   border-radius: 12px;
   padding: 2.2rem 2.5rem;
-  box-shadow: 0 10px 25px -5px rgba(12, 35, 64, 0.25), 0 8px 10px -6px rgba(12, 35, 64, 0.2);
+  box-shadow:
+    0 10px 25px -5px rgba(12, 35, 64, 0.25),
+    0 8px 10px -6px rgba(12, 35, 64, 0.2);
   margin-bottom: 2rem;
   position: relative;
   overflow: hidden;
@@ -129,7 +130,7 @@
 }
 
 .iust-hero-banner::before {
-  content: "";
+  content: '';
   position: absolute;
   top: -50px;
   left: -50px;
@@ -164,7 +165,7 @@
 
 .iust-title-group .iust-subtitle {
   font-size: 1rem;
-  color: #94A3B8;
+  color: #94a3b8;
   display: flex;
   align-items: center;
   gap: 0.75rem;
@@ -179,13 +180,13 @@
   font-weight: 600;
   border-radius: 9999px;
   background: rgba(0, 168, 150, 0.2);
-  color: #5EEAD4;
+  color: #5eead4;
   border: 1px solid rgba(94, 234, 212, 0.3);
 }
 
 .iust-badge-gold {
   background: rgba(212, 175, 55, 0.2);
-  color: #FDE047;
+  color: #fde047;
   border: 1px solid rgba(253, 224, 71, 0.3);
 }
 
@@ -198,12 +199,14 @@
 }
 
 .iust-card {
-  background: #FFFFFF;
+  background: #ffffff;
   border: 1px solid var(--iust-card-border);
   border-radius: 10px;
   padding: 1.4rem;
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.04);
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .iust-card:hover {
@@ -239,7 +242,8 @@
   margin: 0;
 }
 
-.iust-card p, .iust-card ul {
+.iust-card p,
+.iust-card ul {
   font-size: 0.92rem;
   color: #334155;
   margin-bottom: 0;
@@ -255,23 +259,23 @@
 
 /* Question Task & Hint Components */
 .bp-alert-warning {
-  background-color: #FFFBEB;
-  border-right: 4px solid #F59E0B;
+  background-color: #fffbeb;
+  border-right: 4px solid #f59e0b;
   padding: 12px 16px;
   border-radius: 6px;
   margin: 12px 0;
-  color: #92400E;
+  color: #92400e;
   font-size: 0.93rem;
 }
 
 .bp-table th {
-  background-color: #F1F5F9;
+  background-color: #f1f5f9;
   color: var(--iust-navy-deep);
   font-weight: 600;
 }
 
 .bp-hint-card {
-  border: 1px solid #E2E8F0;
+  border: 1px solid #e2e8f0;
   border-radius: 8px;
   margin-top: 10px;
   overflow: hidden;
@@ -282,14 +286,14 @@
   text-align: right;
   padding: 10px 15px;
   font-weight: 600;
-  background-color: #F8FAFC;
+  background-color: #f8fafc;
   border: none;
   color: #028090;
   transition: background-color 0.15s ease;
 }
 
 .bp-hint-btn:hover {
-  background-color: #F0FDFA;
+  background-color: #f0fdfa;
 }
 
 /* Alert Boxes */
@@ -304,21 +308,21 @@
 }
 
 .iust-alert-info {
-  background-color: #F0FDF4;
+  background-color: #f0fdf4;
   border-right: 4px solid var(--iust-teal-light);
-  color: #065F46;
+  color: #065f46;
 }
 
 .iust-alert-warning {
-  background-color: #FFFBEB;
+  background-color: #fffbeb;
   border-right: 4px solid var(--iust-warning);
-  color: #92400E;
+  color: #92400e;
 }
 
 /* Footer Section */
 .iust-footer-section {
   background: var(--iust-navy-deep);
-  color: #E2E8F0;
+  color: #e2e8f0;
   border-radius: 10px;
   padding: 1.5rem 2rem;
   margin-top: 2rem;
@@ -345,7 +349,7 @@
   align-items: center;
   gap: 0.5rem;
   background: rgba(255, 255, 255, 0.08);
-  color: #FFFFFF !important;
+  color: #ffffff !important;
   text-decoration: none !important;
   padding: 0.5rem 1rem;
   border-radius: 6px;
@@ -356,10 +360,96 @@
 
 .iust-footer-btn:hover {
   background: var(--iust-teal-primary);
-  color: #FFFFFF;
+  color: #ffffff;
 }
 
 .iust-copyright {
   font-size: 0.85rem;
-  color: #94A3B8;
+  color: #94a3b8;
+}
+
+/* Match the learning platform theme without loading external font stylesheets. */
+.iust-rtl-container,
+.bp-task-box {
+  --iust-font-sans: var(--font-persian, sans-serif);
+  --iust-font-mono: var(--font-code, monospace);
+  --iust-text-dark: var(--bs-body-color);
+  --iust-text-muted: var(--bs-secondary-color);
+  --iust-card-border: var(--bs-border-color);
+  --iust-light-bg: var(--bs-tertiary-bg);
+  --iust-navy-deep: var(--bs-emphasis-color);
+  --iust-teal-primary: var(--bs-link-color);
+}
+html[data-bs-theme] .iust-hero-banner {
+  background: var(--bs-tertiary-bg);
+  color: var(--bs-body-color);
+  border: 1px solid var(--bs-border-color);
+  box-shadow: none;
+  padding: 1.5rem;
+}
+html[data-bs-theme] .iust-hero-banner::before {
+  display: none;
+}
+html[data-bs-theme] .iust-title-group h1 {
+  color: var(--bs-emphasis-color);
+  font-size: clamp(1.2rem, 3vw, 1.7rem);
+}
+html[data-bs-theme] .iust-title-group .iust-subtitle {
+  color: var(--bs-secondary-color);
+}
+html[data-bs-theme] .iust-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 1rem;
+}
+html[data-bs-theme] .iust-card {
+  background: var(--sh-bg-surface, var(--ws-surface, #fff));
+  border-color: var(--bs-border-color);
+  box-shadow: none;
+}
+html[data-bs-theme] .iust-card:hover {
+  transform: none;
+  box-shadow: none;
+  border-color: var(--bs-link-color);
+}
+html[data-bs-theme] .iust-card p,
+html[data-bs-theme] .iust-card ul {
+  color: var(--bs-secondary-color);
+  line-height: 1.95;
+}
+html[data-bs-theme] .iust-card-title {
+  color: var(--bs-emphasis-color);
+}
+html[data-bs-theme] .iust-alert-info {
+  background: var(--bs-info-bg-subtle);
+  color: var(--bs-info-text-emphasis);
+  border-color: var(--bs-info-border-subtle);
+}
+html[data-bs-theme] .iust-alert-warning,
+html[data-bs-theme] .bp-alert-warning {
+  background: var(--bs-warning-bg-subtle);
+  color: var(--bs-warning-text-emphasis);
+}
+html[data-bs-theme] .iust-rtl-container :is(p, li, td, span) code,
+html[data-bs-theme] .bp-task-box :is(p, li, td, span) code {
+  background-color: var(--bs-tertiary-bg);
+  color: var(--bs-link-color);
+  border-color: var(--bs-border-color);
+}
+html[data-bs-theme] .iust-footer-section {
+  background: var(--bs-tertiary-bg);
+  color: var(--bs-secondary-color);
+  border: 1px solid var(--bs-border-color);
+}
+html[data-bs-theme] .iust-footer-btn {
+  background: transparent;
+  color: var(--bs-link-color) !important;
+  border: 1px solid var(--bs-border-color);
+}
+html[data-bs-theme='light'] .iust-badge {
+  background: #e5f5fa;
+  color: #00647e;
+}
+html[data-bs-theme='light'] .iust-badge-gold {
+  background: #fff3cd;
+  color: #795800;
 }

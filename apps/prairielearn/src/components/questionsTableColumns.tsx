@@ -61,6 +61,30 @@ export function createQuestionsTableColumns({
   isPublic?: boolean;
 }) {
   return columnHelper.columns([
+    columnHelper.accessor('title', {
+      id: 'title',
+      header: 'عنوان سوال',
+      cell: (info) => (
+        <a
+          className="text-wrap fw-semibold"
+          href={getQuestionPreviewUrl({
+            courseId,
+            courseInstanceId,
+            questionId: info.row.original.id,
+            isPublic,
+          })}
+        >
+          {info.getValue()}
+        </a>
+      ),
+      size: 300,
+      maxSize: 500,
+      meta: {
+        autoSize: true,
+        autoSizeSample: (questions) => autoSizeSampleByMeasure(questions, (q) => q.title.length),
+      },
+    }),
+
     columnHelper.accessor('qid', {
       id: 'qid',
       header: 'شناسه سوال (QID)',
@@ -118,18 +142,6 @@ export function createQuestionsTableColumns({
           }),
       },
       size: 250,
-    }),
-
-    columnHelper.accessor('title', {
-      id: 'title',
-      header: 'عنوان سوال',
-      cell: (info) => <div className="text-wrap">{info.getValue()}</div>,
-      size: 300,
-      maxSize: 500,
-      meta: {
-        autoSize: true,
-        autoSizeSample: (questions) => autoSizeSampleByMeasure(questions, (q) => q.title.length),
-      },
     }),
 
     columnHelper.accessor('topic', {
