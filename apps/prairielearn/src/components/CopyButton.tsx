@@ -40,7 +40,7 @@ export function CopyButton({
     >
       <button
         type="button"
-        className={clsx('btn', className)}
+        className={clsx('btn', !className?.includes('btn-') && 'btn-ghost', className)}
         aria-label={ariaLabel}
         onClick={(e) => {
           e.stopPropagation();

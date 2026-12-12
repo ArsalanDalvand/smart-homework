@@ -16,9 +16,9 @@ Unlike harsh monochrome UIs, Nova Studio pairs clean neutral surfaces with a dis
 
 ---
 
-## Color Tokens (`html[data-surface="student"]`)
+## Color Tokens (Unified across Student, Instructor, TA & Admin)
 
-All tokens live in [apps/prairielearn/public/stylesheets/smart-theme.css](file:///home/a7vat4r/projects/arsalandalvand/PrairieLearn/apps/prairielearn/public/stylesheets/smart-theme.css). Instructor, TA, and admin pages outside `data-surface="student"` keep Layer 1b untouched.
+All tokens live in [apps/prairielearn/public/stylesheets/smart-theme.css](file:///home/a7vat4r/projects/arsalandalvand/PrairieLearn/apps/prairielearn/public/stylesheets/smart-theme.css) and are shared across every surface (Student, Instructor, TA, Administrator, Home, and Auth). Instructor, TA, and Admin Operate-mode layout refinements live in [apps/prairielearn/public/stylesheets/staff.css](file:///home/a7vat4r/projects/arsalandalvand/PrairieLearn/apps/prairielearn/public/stylesheets/staff.css).
 
 ### Light Mode — Crisp Daylight Studio (`data-bs-theme="light"`)
 

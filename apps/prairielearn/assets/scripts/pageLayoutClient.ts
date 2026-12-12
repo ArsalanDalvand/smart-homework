@@ -48,12 +48,12 @@ onDocumentReady(() => {
         button.setAttribute('data-bs-toggle', 'tooltip');
       });
 
-      // Update the side nav toggler button tooltip and icon
-      sideNavTogglerButton.setAttribute('data-bs-title', 'Expand side nav');
-      sideNavTogglerIcon.classList.replace('bi-arrow-bar-left', 'bi-arrow-bar-right');
+      // Update the side nav toggler button tooltip and icon (RTL: collapsed arrow points left)
+      sideNavTogglerButton.setAttribute('data-bs-title', 'باز کردن منوی کناری');
+      sideNavTogglerIcon.classList.replace('bi-arrow-bar-right', 'bi-arrow-bar-left');
 
       // Bootstrap does not update aria-label when data-bs-title changes, so we update it explicitly
-      sideNavTogglerButton.setAttribute('aria-label', 'Expand side nav');
+      sideNavTogglerButton.setAttribute('aria-label', 'باز کردن منوی کناری');
     } else {
       // Expand the side nav
       appContainerDiv.classList.remove('collapsed');
@@ -63,12 +63,12 @@ onDocumentReady(() => {
         button.removeAttribute('data-bs-toggle');
       });
 
-      // Update the side nav toggler button tooltip and icon
-      sideNavTogglerButton.setAttribute('data-bs-title', 'Collapse side nav');
-      sideNavTogglerIcon.classList.replace('bi-arrow-bar-right', 'bi-arrow-bar-left');
+      // Update the side nav toggler button tooltip and icon (RTL: expanded arrow points right)
+      sideNavTogglerButton.setAttribute('data-bs-title', 'بستن منوی کناری');
+      sideNavTogglerIcon.classList.replace('bi-arrow-bar-left', 'bi-arrow-bar-right');
 
       // Bootstrap does not update aria-label when data-bs-title changes, so we update it explicitly
-      sideNavTogglerButton.setAttribute('aria-label', 'Collapse side nav');
+      sideNavTogglerButton.setAttribute('aria-label', 'بستن منوی کناری');
     }
 
     // Update the tooltip title
@@ -111,15 +111,15 @@ onDocumentReady(() => {
       appContainerDiv.classList.add('mobile-collapsed');
 
       // Update the side nav mobile toggler button tooltip and icon
-      sideNavMobileButton.setAttribute('data-bs-title', 'Expand side nav');
-      sideNavMobileButton.setAttribute('aria-label', 'Expand side nav');
+      sideNavMobileButton.setAttribute('data-bs-title', 'باز کردن منوی کناری');
+      sideNavMobileButton.setAttribute('aria-label', 'باز کردن منوی کناری');
     } else {
       // Expand the side nav
       appContainerDiv.classList.remove('mobile-collapsed');
 
       // Update the side nav mobile toggler button tooltip and icon
-      sideNavMobileButton.setAttribute('data-bs-title', 'Collapse side nav');
-      sideNavMobileButton.setAttribute('aria-label', 'Collapse side nav');
+      sideNavMobileButton.setAttribute('data-bs-title', 'بستن منوی کناری');
+      sideNavMobileButton.setAttribute('aria-label', 'بستن منوی کناری');
     }
 
     function handleTransitionEnd(event: TransitionEvent) {

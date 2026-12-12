@@ -1,277 +1,659 @@
-/* Learning workspace: quiet surfaces, cyan actions, shared light and dark modes. */
-html:not([data-surface='student']) {
-  --ws-canvas: #f4f6f9;
-  --ws-surface: #fff;
-  --ws-subtle: #f8fafc;
-  --ws-hover: #edf7fb;
-  --ws-ink: #243444;
-  --ws-muted: #637488;
-  --ws-border: #dfe6ee;
-  --ws-accent: #007f9e;
-  --ws-accent-hover: #00647e;
-  --ws-active: #e5f5fa;
-  --iust-navy: var(--ws-accent);
-  --iust-navy-dark: var(--ws-accent-hover);
-  --iust-teal: var(--ws-accent);
-  --bs-primary-rgb: 0, 127, 158;
-  --bs-primary-text-emphasis: var(--ws-accent);
-  --bs-primary-bg-subtle: var(--ws-active);
-  --bs-primary-border-subtle: var(--ws-border);
-  --bs-link-color: var(--ws-accent);
-  --bs-link-color-rgb: 0, 127, 158;
-  --bs-link-hover-color: var(--ws-accent-hover);
-  --bs-link-hover-color-rgb: 0, 100, 126;
-  --bs-body-bg: var(--ws-canvas);
-  --bs-body-color: var(--ws-ink);
-  --bs-emphasis-color: var(--ws-ink);
-  --bs-secondary-color: var(--ws-muted);
-  --bs-tertiary-bg: var(--ws-subtle);
-  --bs-secondary-bg: var(--ws-subtle);
-  --bs-border-color: var(--ws-border);
-  color-scheme: light;
-}
-html:not([data-surface='student'])[data-bs-theme='dark'] {
-  --ws-canvas: #0e131a;
-  --ws-surface: #161d27;
-  --ws-subtle: #1b2431;
-  --ws-hover: #202e3d;
-  --ws-ink: #e7edf5;
-  --ws-muted: #a4b0c1;
-  --ws-border: #2b3544;
-  --ws-accent: #6ed6ed;
-  --ws-accent-hover: #a5e8f6;
-  --ws-active: #153341;
-  --bs-link-color-rgb: 110, 214, 237;
-  --bs-link-hover-color-rgb: 165, 232, 246;
-  --bs-primary-rgb: 0, 156, 190;
-  color-scheme: dark;
-}
-html:not([data-surface='student']) body {
-  background: var(--ws-canvas);
-  color: var(--ws-ink);
-}
+/* ============================================================================
+ * Smart-Homework — Nova Studio (Operate Mode) for Instructor, TA & Admin Views
+ * Shares the exact Daylight Studio (light) & Obsidian IDE Studio (dark) tokens
+ * defined in smart-theme.css so switching between student, staff, and admin
+ * views is completely seamless.
+ * ============================================================================ */
+
+/* Frosted Glass Topbar matching Student .sh-navbar */
 html:not([data-surface='student']) .navbar-dark.bg-dark,
-html:not([data-surface='student']) .navbar-dark {
-  --bs-navbar-color: var(--ws-muted);
-  --bs-navbar-hover-color: var(--ws-accent);
-  --bs-navbar-active-color: var(--ws-accent);
-  --bs-navbar-brand-color: var(--ws-ink);
-  --bs-navbar-brand-hover-color: var(--ws-accent);
-  background: var(--ws-surface) !important;
-  border-bottom: 1px solid var(--ws-border) !important;
+html:not([data-surface='student']) .navbar-dark,
+html:not([data-surface='student']) .sh-staff-navbar {
+  --bs-navbar-color: var(--sh-ink-secondary);
+  --bs-navbar-hover-color: var(--sh-ink);
+  --bs-navbar-active-color: var(--sh-primary);
+  --bs-navbar-brand-color: var(--sh-ink);
+  --bs-navbar-brand-hover-color: var(--sh-ink);
+  position: sticky;
+  top: 0;
+  z-index: 1030;
+  background-color: var(--sh-nav-bg) !important;
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--sh-border) !important;
   box-shadow: none;
-  padding-block: 0.8rem;
+  min-height: 58px;
+  padding-block: 0.42rem;
 }
+
 html:not([data-surface='student']) .navbar-brand {
-  max-width: min(28vw, 23rem) !important;
+  color: var(--sh-ink);
+  font-weight: 700;
+  font-size: 0.94rem;
+  letter-spacing: -0.01em;
+  margin-inline-end: 0.75rem !important;
+  margin-inline-start: 0 !important;
+  padding-block: 0.2rem;
+  flex-shrink: 0;
+  max-width: min(26vw, 22rem) !important;
 }
+
 html:not([data-surface='student']) .navbar-brand-label {
-  font-size: 0.9rem;
-  font-weight: 750;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--sh-ink);
 }
+
+/* Breadcrumb trail (#main-nav) */
+html:not([data-surface='student']) #main-nav {
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: 0.2rem;
+  column-gap: 0.15rem;
+}
+
 html:not([data-surface='student']) #main-nav .nav-link {
   font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--sh-ink-secondary);
+  padding: 0.34rem 0.58rem;
+  border-radius: 8px;
+  white-space: nowrap;
+  transition:
+    color 0.14s ease,
+    background-color 0.14s ease;
 }
-html:not([data-surface='student']) .app-side-nav {
-  background: var(--ws-surface) !important;
-  border-inline-end: 1px solid var(--ws-border);
+
+html:not([data-surface='student']) #main-nav .nav-link:hover {
+  color: var(--sh-ink);
+  background-color: var(--sh-bg-hover);
 }
-html:not([data-surface='student']) .side-nav-header {
-  color: var(--ws-muted);
-  border-bottom: 1px solid var(--ws-border);
-  padding-block: 0.65rem;
-}
-html:not([data-surface='student']) .side-nav-link {
-  color: var(--ws-muted);
-  margin-block: 0.25rem;
-  padding: 0.8rem 1rem;
-  border-radius: 0.5rem;
-  font-size: 0.875rem;
-}
-html:not([data-surface='student']) .side-nav-link:hover,
-html:not([data-surface='student']) .side-nav-link-active {
-  color: var(--ws-accent) !important;
-  background: var(--ws-active);
-}
-html:not([data-surface='student']) .side-nav-link-active::after {
-  background: var(--ws-accent);
-  width: 3px;
-}
-html:not([data-surface='student']) .card,
-html:not([data-surface='student']) .modal-content,
-html:not([data-surface='student']) .dropdown-menu {
-  color: var(--ws-ink);
-  background: var(--ws-surface);
-  border: 1px solid var(--ws-border);
-  border-radius: 0.75rem;
-  box-shadow: none;
-}
-html:not([data-surface='student']) .card-header,
-html:not([data-surface='student']) .card-header.bg-primary {
-  background: var(--ws-surface) !important;
-  color: var(--ws-ink) !important;
-  border-bottom: 1px solid var(--ws-border) !important;
-  border-radius: 0.75rem 0.75rem 0 0;
-  padding: 1.15rem 1.25rem;
+
+html:not([data-surface='student']) #main-nav .nav-link.active {
+  color: var(--sh-primary);
+  background-color: var(--sh-primary-soft);
   font-weight: 700;
 }
+
+html:not([data-surface='student'])[data-bs-theme='dark'] #main-nav .nav-link.active {
+  color: #93c5fd;
+}
+
+html:not([data-surface='student']) #main-nav .sh-crumb-sep {
+  display: inline-flex;
+  align-items: center;
+  color: var(--sh-ink-muted);
+  font-size: 0.7rem;
+  padding-inline: 0.1rem;
+  user-select: none;
+}
+
+html:not([data-surface='student']) #username-nav .nav-link {
+  color: var(--sh-ink);
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0.34rem 0.6rem;
+  border-radius: var(--sh-radius-control);
+  white-space: nowrap;
+}
+
+html:not([data-surface='student']) #username-nav .nav-link:hover {
+  background-color: var(--sh-bg-hover);
+}
+
+html:not([data-surface='student']) #navbar-load-from-disk {
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+/* RTL Sidebar (.app-side-nav) — compact, high-contrast, Cobalt active accent */
+html:not([data-surface='student']) .app-side-nav {
+  background: var(--sh-bg-surface) !important;
+  border-inline-end: 1px solid var(--sh-border) !important;
+  border-inline-start: 0 !important;
+}
+
+html:not([data-surface='student']) .side-nav-header {
+  color: var(--sh-ink-muted);
+  border-bottom: 1px solid var(--sh-border);
+  padding-block: 0.48rem;
+  margin-bottom: 0.45rem;
+}
+
+html:not([data-surface='student']) #side-nav-toggler {
+  color: var(--sh-ink-secondary);
+  border-radius: 7px;
+  transition:
+    color 0.14s ease,
+    background-color 0.14s ease;
+}
+
+html:not([data-surface='student']) #side-nav-toggler:hover {
+  color: var(--sh-primary);
+  background-color: var(--sh-bg-hover);
+}
+
+html:not([data-surface='student']) .side-nav-group {
+  gap: 2px;
+  margin-bottom: 1rem;
+}
+
+html:not([data-surface='student']) .sh-sidenav-switcher {
+  background-color: var(--sh-bg-subtle) !important;
+  color: var(--sh-ink) !important;
+  border: 1px solid var(--sh-border-strong) !important;
+  border-radius: var(--sh-radius-control);
+  font-size: 0.84rem;
+  font-weight: 600;
+  padding: 0.45rem 0.72rem;
+  text-align: right;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
+}
+
+html:not([data-surface='student']) .sh-sidenav-switcher:hover,
+html:not([data-surface='student']) .sh-sidenav-switcher:focus-visible {
+  background-color: var(--sh-bg-hover) !important;
+  border-color: var(--sh-primary-border) !important;
+  color: var(--sh-ink) !important;
+}
+
+html:not([data-surface='student']) .side-nav-link {
+  color: var(--sh-ink-secondary) !important;
+  margin-block: 1px;
+  padding: 0.52rem 0.78rem;
+  border-radius: 9px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  transition:
+    color 0.14s ease,
+    background-color 0.14s ease;
+}
+
+html:not([data-surface='student']) .side-nav-link .icon {
+  width: 1.1rem;
+  text-align: center;
+  opacity: 0.85;
+}
+
+html:not([data-surface='student']) .side-nav-link:hover {
+  color: var(--sh-ink) !important;
+  background: var(--sh-bg-hover);
+}
+
+html:not([data-surface='student']) .side-nav-link-active {
+  color: var(--sh-primary) !important;
+  background: var(--sh-primary-soft);
+  font-weight: 700;
+}
+
+html:not([data-surface='student'])[data-bs-theme='dark'] .side-nav-link-active {
+  color: #93c5fd !important;
+}
+
+html:not([data-surface='student']) .side-nav-link-active .icon {
+  opacity: 1;
+}
+
+html:not([data-surface='student']) .side-nav-link-active::after {
+  background: var(--sh-primary);
+  width: 3px;
+  inset-inline-start: -0.5rem;
+  left: auto;
+  right: auto;
+  border-radius: 3px;
+}
+
+/* Assessment Switcher & Context Tab Bar — modern wrapping pills without detached borders */
+html:not([data-surface='student']) .assessment-navigation-bar,
+html:not([data-surface='student']) .assessment-switcher-wrapper {
+  background-color: var(--sh-bg-surface) !important;
+}
+
+html:not([data-surface='student']) .assessment-navigation-bar {
+  box-shadow: inset 0 -1px 0 var(--sh-border);
+  padding-block: 0.45rem;
+}
+
+html:not([data-surface='student']) .assessment-switcher-button .h6 {
+  line-height: 1.5;
+  color: var(--sh-ink);
+}
+
+html:not([data-surface='student']) .nav-tabs.pl-nav-tabs-bar {
+  background-color: var(--sh-bg-surface) !important;
+  border-bottom: 1px solid var(--sh-border);
+  padding: 0.45rem 0.9rem;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+
+html:not([data-surface='student']) .assessment-navigation-bar .nav-tabs.pl-nav-tabs-bar {
+  background-color: transparent !important;
+  border-bottom: 0;
+  padding: 0.2rem 0;
+}
+
+html:not([data-surface='student']) .nav-tabs.pl-nav-tabs-bar .nav-link {
+  color: var(--sh-ink-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font-size: 0.83rem;
+  font-weight: 500;
+  padding: 0.38rem 0.72rem;
+  margin-bottom: 0;
+  white-space: nowrap;
+  transition:
+    color 0.14s ease,
+    background-color 0.14s ease,
+    border-color 0.14s ease;
+}
+
+html:not([data-surface='student']) .nav-tabs.pl-nav-tabs-bar .nav-link:hover {
+  color: var(--sh-ink);
+  background-color: var(--sh-bg-hover);
+  border-color: var(--sh-border);
+}
+
+html:not([data-surface='student']) .nav-tabs.pl-nav-tabs-bar .nav-link.active {
+  color: var(--sh-primary) !important;
+  background-color: var(--sh-primary-soft);
+  border-color: var(--sh-primary-border);
+  border-top-width: 1px;
+  font-weight: 700;
+}
+
+html:not([data-surface='student'])[data-bs-theme='dark'] .nav-tabs.pl-nav-tabs-bar .nav-link.active {
+  color: #93c5fd !important;
+}
+
+/* Standard in-page .nav-tabs (e.g., integrity sub-tabs) — clean pills even when wrapping */
+html:not([data-surface='student']) .nav-tabs:not(.pl-nav-tabs-bar) {
+  border-bottom: 1px solid var(--sh-border);
+  gap: 0.35rem;
+  padding-bottom: 0.5rem;
+}
+
+html:not([data-surface='student']) .nav-tabs:not(.pl-nav-tabs-bar) .nav-link {
+  color: var(--sh-ink-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font-size: 0.84rem;
+  font-weight: 500;
+  padding: 0.42rem 0.78rem;
+  margin-bottom: 0;
+}
+
+html:not([data-surface='student']) .nav-tabs:not(.pl-nav-tabs-bar) .nav-link:hover {
+  color: var(--sh-ink);
+  background-color: var(--sh-bg-hover);
+  border-color: var(--sh-border);
+}
+
+html:not([data-surface='student']) .nav-tabs:not(.pl-nav-tabs-bar) .nav-link.active {
+  color: var(--sh-primary);
+  background-color: var(--sh-primary-soft);
+  border-color: var(--sh-primary-border);
+  font-weight: 700;
+}
+
+html:not([data-surface='student'])[data-bs-theme='dark']
+  .nav-tabs:not(.pl-nav-tabs-bar)
+  .nav-link.active {
+  color: #93c5fd;
+}
+
+/* Cards, Modals, Popovers & Dropdowns — Nova Studio Dimensional Separation */
+html:not([data-surface='student']) .card,
+html:not([data-surface='student']) .modal-content,
+html:not([data-surface='student']) .dropdown-menu,
+html:not([data-surface='student']) .popover {
+  color: var(--sh-ink);
+  background-color: var(--sh-bg-surface);
+  border: 1px solid var(--sh-border);
+  border-radius: var(--sh-radius-surface);
+  box-shadow: var(--sh-shadow-card);
+}
+
+html:not([data-surface='student']) .dropdown-menu,
+html:not([data-surface='student']) .popover {
+  box-shadow: var(--sh-shadow-popover);
+}
+
+html:not([data-surface='student']) .popover-header {
+  background-color: var(--sh-bg-subtle);
+  color: var(--sh-ink);
+  border-bottom-color: var(--sh-border);
+  border-radius: var(--sh-radius-surface) var(--sh-radius-surface) 0 0;
+}
+
+html:not([data-surface='student']) .popover-body {
+  color: var(--sh-ink);
+}
+
+html:not([data-surface='student']) .card-header,
+html:not([data-surface='student']) .card-header.bg-primary,
+html:not([data-surface='student']) .card-header.bg-secondary {
+  background: var(--sh-bg-subtle) !important;
+  color: var(--sh-ink) !important;
+  border-bottom: 1px solid var(--sh-border) !important;
+  border-radius: var(--sh-radius-surface) var(--sh-radius-surface) 0 0;
+  padding: 0.95rem 1.2rem;
+  font-weight: 700;
+}
+
+html:not([data-surface='student']) .card-header.bg-primary .text-white,
+html:not([data-surface='student']) .card-header.bg-secondary .text-white,
+html:not([data-surface='student']) .card-header.bg-primary h1,
+html:not([data-surface='student']) .card-header.bg-primary h2,
+html:not([data-surface='student']) .card-header.bg-primary h3,
+html:not([data-surface='student']) .card-header.bg-primary a:not(.btn):not(.badge) {
+  color: var(--sh-ink) !important;
+}
+
 html:not([data-surface='student']) .card-header h1,
 html:not([data-surface='student']) .card-header h2,
 html:not([data-surface='student']) .card-header h3 {
-  font-size: 1.25rem;
+  font-size: 1.05rem;
+  font-weight: 700;
   margin: 0;
 }
+
 html:not([data-surface='student']) .card-footer {
-  background: var(--ws-subtle);
-  border-color: var(--ws-border);
+  background-color: var(--sh-bg-subtle);
+  border-top-color: var(--sh-border);
+  border-radius: 0 0 var(--sh-radius-surface) var(--sh-radius-surface);
 }
+
+html:not([data-surface='student']) .list-group-item {
+  background-color: var(--sh-bg-surface);
+  color: var(--sh-ink);
+  border-color: var(--sh-border);
+}
+
+html:not([data-surface='student']) .list-group-item-action:hover {
+  background-color: var(--sh-bg-hover);
+  color: var(--sh-ink);
+}
+
+/* Primary, Light, Secondary & Outline Buttons — Guaranteed Contrast */
 html:not([data-surface='student']) .btn-primary {
-  --bs-btn-color: #fff;
-  --bs-btn-hover-color: #fff;
-  --bs-btn-active-color: #fff;
-  background: #008daa;
-  border-color: #008daa;
-  color: #fff;
+  --bs-btn-color: #ffffff;
+  --bs-btn-hover-color: #ffffff;
+  --bs-btn-active-color: #ffffff;
+  --bs-btn-bg: var(--sh-primary);
+  --bs-btn-border-color: var(--sh-primary);
+  --bs-btn-hover-bg: var(--sh-primary-hover);
+  --bs-btn-hover-border-color: var(--sh-primary-hover);
+  --bs-btn-active-bg: var(--sh-primary-hover);
+  --bs-btn-active-border-color: var(--sh-primary-hover);
+  background: linear-gradient(135deg, var(--sh-primary) 0%, #1d4ed8 100%);
+  border-color: var(--sh-primary);
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px -2px var(--sh-primary-glow);
+  font-weight: 600;
 }
-html:not([data-surface='student']) .btn-primary:hover {
-  background: #00748e;
-  border-color: #00748e;
+
+html:not([data-surface='student'])[data-bs-theme='dark'] .btn-primary {
+  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
 }
-html:not([data-surface='student']) .btn-outline-primary {
-  --bs-btn-color: var(--ws-accent);
-  --bs-btn-border-color: var(--ws-accent);
-  --bs-btn-hover-color: #fff;
-  --bs-btn-hover-bg: #007f9e;
-  --bs-btn-hover-border-color: #007f9e;
+
+html:not([data-surface='student']) .btn-primary:hover,
+html:not([data-surface='student']) .btn-primary:focus-visible {
+  color: #ffffff !important;
+  filter: brightness(1.06);
+  box-shadow: 0 4px 14px -3px var(--sh-primary-glow);
 }
+
 html:not([data-surface='student']) .btn-light,
 html:not([data-surface='student']) .card-header .btn-outline-light {
-  color: var(--ws-ink);
-  background: var(--ws-subtle);
-  border-color: var(--ws-border);
+  --bs-btn-color: var(--sh-ink);
+  --bs-btn-bg: var(--sh-bg-surface);
+  --bs-btn-border-color: var(--sh-border-strong);
+  --bs-btn-hover-color: var(--sh-primary);
+  --bs-btn-hover-bg: var(--sh-bg-hover);
+  --bs-btn-hover-border-color: var(--sh-primary-border);
+  color: var(--sh-ink);
+  background-color: var(--sh-bg-surface);
+  border-color: var(--sh-border-strong);
+  font-weight: 600;
 }
+
 html:not([data-surface='student']) .btn-light:hover,
-html:not([data-surface='student']) .dropdown-item:hover {
-  background: var(--ws-hover);
-  color: var(--ws-accent);
+html:not([data-surface='student']) .card-header .btn-outline-light:hover {
+  background-color: var(--sh-bg-hover);
+  border-color: var(--sh-primary-border);
+  color: var(--sh-primary);
 }
+
+html:not([data-surface='student'])[data-bs-theme='dark'] .btn-light:hover,
+html:not([data-surface='student'])[data-bs-theme='dark'] .card-header .btn-outline-light:hover {
+  color: #93c5fd;
+}
+
+html:not([data-surface='student']) .btn-outline-secondary {
+  --bs-btn-color: var(--sh-ink-secondary);
+  --bs-btn-border-color: var(--sh-border-strong);
+  --bs-btn-hover-bg: var(--sh-bg-hover);
+  --bs-btn-hover-color: var(--sh-ink);
+  --bs-btn-hover-border-color: var(--sh-primary-border);
+  --bs-btn-active-bg: var(--sh-primary-soft);
+  --bs-btn-active-color: var(--sh-primary);
+  --bs-btn-active-border-color: var(--sh-primary-border);
+}
+
+html:not([data-surface='student']) .dropdown-menu {
+  padding: 0.45rem;
+}
+
+html:not([data-surface='student']) .dropdown-item {
+  color: var(--sh-ink);
+  border-radius: 7px;
+  padding-block: 0.45rem;
+}
+
+html:not([data-surface='student']) .dropdown-item:hover,
+html:not([data-surface='student']) .dropdown-item:focus {
+  background-color: var(--sh-bg-hover);
+  color: var(--sh-primary);
+}
+
+html:not([data-surface='student'])[data-bs-theme='dark'] .dropdown-item:hover,
+html:not([data-surface='student'])[data-bs-theme='dark'] .dropdown-item:focus {
+  color: #93c5fd;
+}
+
+html:not([data-surface='student']) .dropdown-header {
+  color: var(--sh-ink-muted);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+html:not([data-surface='student']) .dropdown-divider {
+  border-color: var(--sh-border);
+}
+
+/* Tables & TanStack Grids — Clean containment, no icon overlap in RTL */
 html:not([data-surface='student']) .table {
-  --bs-table-bg: var(--ws-surface);
-  --bs-table-color: var(--ws-ink);
-  --bs-table-striped-bg: var(--ws-subtle);
-  --bs-table-striped-color: var(--ws-ink);
-  --bs-table-hover-bg: var(--ws-hover);
-  --bs-table-hover-color: var(--ws-ink);
-  --bs-table-border-color: var(--ws-border);
-  font-size: 0.875rem;
+  --bs-table-bg: var(--sh-bg-surface);
+  --bs-table-color: var(--sh-ink);
+  --bs-table-striped-bg: var(--sh-bg-subtle);
+  --bs-table-striped-color: var(--sh-ink);
+  --bs-table-hover-bg: var(--sh-bg-hover);
+  --bs-table-hover-color: var(--sh-ink);
+  --bs-table-active-bg: var(--sh-primary-soft);
+  --bs-table-active-color: var(--sh-ink);
+  --bs-table-border-color: var(--sh-border);
+  font-size: 0.87rem;
 }
+
 html:not([data-surface='student']) .table > thead > tr > th {
-  background: var(--ws-subtle);
-  color: var(--ws-muted);
+  background-color: var(--sh-bg-subtle);
+  color: var(--sh-ink-secondary);
   font-size: 0.8rem;
   font-weight: 600;
-  padding-block: 1rem;
+  padding-block: 0.8rem;
+  border-bottom-color: var(--sh-border);
 }
+
 html:not([data-surface='student']) .table > tbody > tr > td {
-  padding-block: 1rem;
+  padding-block: 0.8rem;
 }
+
 html:not([data-surface='student']) .table a:not(.btn) {
   text-decoration: none;
   text-underline-offset: 0.25em;
 }
+
 html:not([data-surface='student']) .table a:not(.btn):hover {
   text-decoration: underline;
 }
+
+/* Keep wide data tables cleanly scrollable inside their card without clipping */
+html:not([data-surface='student']) .card > .table-responsive,
+html:not([data-surface='student']) .tanstack-table-container {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* Prevent RTL sort/filter icon overlap inside table headers */
+html:not([data-surface='student']) .table thead th .d-flex,
+html:not([data-surface='student']) .table thead th .hstack {
+  gap: 0.35rem;
+}
+
+html:not([data-surface='student']) .table thead th button {
+  flex-shrink: 0;
+}
+
+html:not([data-surface='student']) .table .btn-danger {
+  --bs-btn-color: #dc2626;
+  --bs-btn-bg: transparent;
+  --bs-btn-border-color: #fecaca;
+  --bs-btn-hover-color: #ffffff;
+  --bs-btn-hover-bg: #dc2626;
+  --bs-btn-hover-border-color: #dc2626;
+}
+
+html:not([data-surface='student'])[data-bs-theme='dark'] .table .btn-danger {
+  --bs-btn-color: #fca5a5;
+  --bs-btn-border-color: rgba(248, 113, 113, 0.38);
+}
+
+/* Forms & Inputs */
 html:not([data-surface='student']) .form-control,
 html:not([data-surface='student']) .form-select {
-  background-color: var(--ws-subtle);
-  color: var(--ws-ink);
-  border-color: var(--ws-border);
-  border-radius: 0.5rem;
+  background-color: var(--sh-bg-subtle);
+  color: var(--sh-ink);
+  border-color: var(--sh-border-strong);
+  border-radius: var(--sh-radius-control);
 }
+
 html:not([data-surface='student']) .form-control::placeholder {
-  color: var(--ws-muted);
+  color: var(--sh-ink-muted);
 }
+
 html:not([data-surface='student']) .form-control:focus,
 html:not([data-surface='student']) .form-select:focus {
-  border-color: var(--ws-accent);
-  box-shadow: 0 0 0 3px rgb(0 156 190 / 15%);
+  background-color: var(--sh-bg-surface);
+  color: var(--sh-ink);
+  border-color: var(--sh-primary);
+  box-shadow: 0 0 0 3px var(--sh-primary-glow);
 }
-html:not([data-surface='student']) .nav-tabs {
-  border-color: var(--ws-border);
+
+html:not([data-surface='student']) .form-control:disabled,
+html:not([data-surface='student']) .form-select:disabled {
+  background-color: var(--sh-bg-canvas);
+  color: var(--sh-ink-muted);
 }
-html:not([data-surface='student']) .nav-tabs .nav-link {
-  color: var(--ws-muted);
+
+html:not([data-surface='student']) .input-group-text {
+  background-color: var(--sh-bg-subtle);
+  color: var(--sh-ink-secondary);
+  border-color: var(--sh-border-strong);
 }
-html:not([data-surface='student']) .nav-tabs .nav-link.active {
-  color: var(--ws-accent);
-  background: var(--ws-surface);
-  border-color: var(--ws-border);
-  border-top: 3px solid var(--ws-accent);
-  font-weight: 700;
-}
+
+/* Dark-mode safety for legacy Bootstrap light utility classes in staff/admin pages */
 html:not([data-surface='student']) .bg-light,
 html:not([data-surface='student']) .bg-white {
-  background-color: var(--ws-surface) !important;
+  background-color: var(--sh-bg-subtle) !important;
 }
+
+html:not([data-surface='student'])[data-bs-theme='dark'] .text-bg-light {
+  background-color: var(--sh-bg-subtle) !important;
+  color: var(--sh-ink) !important;
+  border-color: var(--sh-border-strong) !important;
+}
+
 html:not([data-surface='student']) .text-dark {
-  color: var(--ws-ink) !important;
+  color: var(--sh-ink) !important;
 }
+
+html:not([data-surface='student']) .modal-header,
+html:not([data-surface='student']) .modal-footer {
+  border-color: var(--sh-border);
+}
+
+html:not([data-surface='student']) .modal-footer {
+  background-color: var(--sh-bg-subtle);
+  border-radius: 0 0 var(--sh-radius-surface) var(--sh-radius-surface);
+}
+
+html:not([data-surface='student']) .modal-title {
+  font-size: 1.12rem;
+  font-weight: 700;
+}
+
 html:not([data-surface='student']) .sh-staff-instances-header h1 {
-  font-size: clamp(1.4rem, 2vw, 1.9rem);
+  font-size: 1.5rem;
+  font-weight: 800;
 }
-html:not([data-surface='student']) .sh-theme-toggle {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  margin-inline-start: 0.5rem;
-  border-radius: 0.5rem;
-  border: 1px solid var(--ws-border);
-  background: var(--ws-subtle);
-  color: var(--ws-accent);
+
+html:not([data-surface='student']) .sh-scorebar.progress {
+  background-color: var(--sh-track-bg);
+  border-color: var(--sh-border) !important;
 }
-html:not([data-surface='student']) .sh-icon-sun {
-  display: none;
+
+html:not([data-surface='student']) .sh-scorebar-remainder {
+  color: var(--sh-ink);
 }
-html:not([data-surface='student'])[data-bs-theme='dark'] .sh-icon-moon {
-  display: none;
+
+html:not([data-surface='student']) footer.footer {
+  background-color: var(--sh-bg-surface) !important;
+  border-top: 1px solid var(--sh-border) !important;
 }
-html:not([data-surface='student'])[data-bs-theme='dark'] .sh-icon-sun {
-  display: inline;
-}
-html:not([data-surface='student']) :focus-visible {
-  outline: 2px solid var(--ws-accent);
-  outline-offset: 3px;
-}
+
+/* Mobile Responsive Staff Shell (RTL-correct) */
 @media (max-width: 768px) {
   html:not([data-surface='student']) .app-container.side-nav-enabled {
     overflow-y: hidden;
   }
   html:not([data-surface='student']) .side-nav-enabled .navbar > .container-fluid {
     flex-wrap: nowrap;
-    gap: 0.4rem;
+    gap: 0.45rem;
   }
   html:not([data-surface='student']) .side-nav-enabled .navbar-brand {
     flex: 1 1 0;
-    order: 1;
     max-width: none !important;
-    margin: 0;
-  }
-  html:not([data-surface='student']) .side-nav-enabled .navbar-brand + .d-flex.d-md-none {
-    display: flex !important;
-    order: 2;
-    flex-shrink: 0;
-  }
-  html:not([data-surface='student']) .side-nav-enabled .sh-theme-toggle {
-    order: 3;
-    margin: 0;
+    margin: 0 !important;
   }
   html:not([data-surface='student']) .side-nav-enabled .navbar-toggler {
-    display: block;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     flex-shrink: 0;
+    color: var(--sh-ink);
+    border: 1px solid var(--sh-border-strong);
+    background-color: var(--sh-bg-surface);
+    border-radius: var(--sh-radius-control);
+    min-width: 36px;
+    height: 36px;
+    padding: 0.25rem 0.45rem;
   }
   html:not([data-surface='student']) .side-nav-enabled #course-nav {
     display: block !important;
@@ -279,8 +661,8 @@ html:not([data-surface='student']) :focus-visible {
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    background: var(--ws-surface);
-    border-bottom: 1px solid var(--ws-border);
+    background: var(--sh-bg-surface) !important;
+    border-bottom: 1px solid var(--sh-border);
   }
   html:not([data-surface='student']) .side-nav-enabled #course-nav .navbar-nav {
     flex-direction: column;
@@ -288,145 +670,20 @@ html:not([data-surface='student']) :focus-visible {
     width: 100%;
   }
   html:not([data-surface='student']) .navbar-brand {
-    max-width: calc(100vw - 8rem) !important;
+    max-width: calc(100vw - 9rem) !important;
   }
   html:not([data-surface='student']) .navbar-dark .navbar-toggler {
-    color: var(--ws-ink);
-    border-color: var(--ws-border);
+    color: var(--sh-ink);
+    border-color: var(--sh-border-strong);
   }
   html:not([data-surface='student']):not([data-bs-theme='dark']) .navbar-toggler-icon {
     filter: invert(1);
   }
   html:not([data-surface='student']) .card-header > .d-flex {
     flex-wrap: wrap;
-    gap: 0.75rem;
+    gap: 0.65rem;
   }
   html:not([data-surface='student']) .card-header {
-    padding: 1rem;
+    padding: 0.85rem 1rem;
   }
-}
-
-html:not([data-surface='student']) .nav-tabs.pl-nav-tabs-bar .nav-link:not(.active) {
-  color: var(--ws-muted);
-}
-html:not([data-surface='student']) .nav-tabs.pl-nav-tabs-bar .nav-link.active {
-  color: var(--ws-accent);
-  border-top-color: var(--ws-accent);
-}
-html:not([data-surface='student']) .sh-staff-instance-link,
-html:not([data-surface='student']) .sh-staff-course-name {
-  color: var(--ws-accent);
-}
-html:not([data-surface='student']) .sh-staff-instances-header p {
-  color: var(--ws-muted);
-}
-html:not([data-surface='student']) .sh-staff-instances-toolbar {
-  border-color: var(--ws-border);
-}
-html:not([data-surface='student']) .sh-staff-enrollment-count {
-  color: var(--ws-accent);
-  background: var(--ws-active);
-}
-
-html:not([data-surface='student'])[data-bs-theme='dark'],
-html[data-surface='student'][data-bs-theme='dark'] {
-  --bs-gray-400: #536174;
-}
-html:not([data-surface='student']) .btn-outline-secondary {
-  --bs-btn-color: var(--ws-muted);
-  --bs-btn-border-color: var(--ws-border);
-  --bs-btn-hover-bg: var(--ws-hover);
-  --bs-btn-hover-color: var(--ws-ink);
-  --bs-btn-hover-border-color: var(--ws-muted);
-}
-html:not([data-surface='student']) .table {
-  --bs-table-active-bg: var(--ws-active);
-  --bs-table-active-color: var(--ws-ink);
-}
-html:not([data-surface='student']) .sh-question-bank .card-header {
-  border-top: 3px solid var(--ws-accent);
-}
-html:not([data-surface='student']) .sh-question-bank .table > tbody > tr > td {
-  padding-block: 1.15rem;
-}
-html:not([data-surface='student']) .dropdown-menu {
-  padding: 0.5rem;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 15%);
-}
-html:not([data-surface='student']) .dropdown-item {
-  border-radius: 0.35rem;
-  padding-block: 0.5rem;
-}
-html:not([data-surface='student']) .modal-header,
-html:not([data-surface='student']) .modal-footer {
-  border-color: var(--ws-border);
-}
-html:not([data-surface='student']) .modal-footer {
-  background: var(--ws-subtle);
-}
-html:not([data-surface='student']) .modal-title {
-  font-size: 1.2rem;
-  font-weight: 700;
-}
-html:not([data-surface='student']) .form-control:disabled,
-html:not([data-surface='student']) .form-select:disabled {
-  background-color: var(--ws-canvas);
-  color: var(--ws-muted);
-}
-
-html:not([data-surface='student']) .btn-med-light {
-  color: var(--ws-ink);
-  background: var(--ws-subtle);
-  border-color: var(--ws-border);
-}
-html:not([data-surface='student']) .btn-med-light:hover {
-  color: var(--ws-accent);
-  background: var(--ws-hover);
-}
-html:not([data-surface='student']) .table .btn-danger {
-  --bs-btn-color: #b02a37;
-  --bs-btn-bg: transparent;
-  --bs-btn-border-color: #dcadb3;
-  --bs-btn-hover-color: #fff;
-  --bs-btn-hover-bg: #b02a37;
-  --bs-btn-hover-border-color: #b02a37;
-}
-html:not([data-surface='student'])[data-bs-theme='dark'] .table .btn-danger {
-  --bs-btn-color: #ff9aa5;
-  --bs-btn-border-color: #79434c;
-}
-
-/* Shared learning components also appear in staff tables and dialogs. */
-html:not([data-surface='student']) {
-  --sh-bg-canvas: var(--ws-canvas);
-  --sh-bg-surface: var(--ws-surface);
-  --sh-bg-subtle: var(--ws-subtle);
-  --sh-bg-hover: var(--ws-hover);
-  --sh-ink: var(--ws-ink);
-  --sh-ink-secondary: var(--ws-muted);
-  --sh-ink-muted: var(--ws-muted);
-  --sh-border: var(--ws-border);
-  --sh-border-strong: var(--ws-border);
-  --sh-link: var(--ws-accent);
-  --sh-primary: #008daa;
-  --sh-primary-soft: var(--ws-active);
-  --sh-track-bg: var(--ws-hover);
-}
-html:not([data-surface='student']) .btn.btn-ghost {
-  --bs-btn-color: var(--ws-ink);
-  --bs-btn-hover-color: var(--ws-accent);
-  --bs-btn-active-color: var(--ws-accent);
-  --bs-btn-hover-bg: var(--ws-hover);
-  --bs-btn-active-bg: var(--ws-active);
-  color: var(--ws-ink);
-}
-html:not([data-surface='student']) .assessment-switcher-button .h6 {
-  line-height: 1.55;
-}
-html:not([data-surface='student']) .sh-scorebar.progress {
-  background-color: var(--ws-subtle);
-  border-color: var(--ws-border) !important;
-}
-html:not([data-surface='student']) .sh-scorebar-remainder {
-  color: var(--ws-ink);
 }

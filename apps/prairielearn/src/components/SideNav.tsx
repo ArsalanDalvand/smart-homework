@@ -135,6 +135,15 @@ export const sideNavPagesTabs = {
     },
     {
       activePages: ['instance_admin'],
+      activeSubPages: ['integrity'],
+      urlSuffix: '/instance_admin/integrity',
+      iconClasses: 'bi bi-shield-check',
+      tabLabel: 'یکپارچگی و ضدتقلب',
+      tabTooltip: 'رصد تقلب، شباهت کد و اصالت کل ترم',
+      renderCondition: ({ authz_data }) => authz_data.has_course_instance_permission_view,
+    },
+    {
+      activePages: ['instance_admin'],
       activeSubPages: ['lms_connections'],
       urlSuffix: '/instance_admin/lti13_instance',
       iconClasses: 'fas fa-school-flag',
@@ -231,13 +240,14 @@ function CourseNav({
         id="side-nav-toggler"
         type="button"
         data-bs-toggle="tooltip"
-        data-bs-placement="right"
+        data-bs-placement="left"
         data-bs-title="${sideNavExpanded ? 'بستن منوی کناری' : 'باز کردن منوی کناری'}"
+        aria-label="${sideNavExpanded ? 'بستن منوی کناری' : 'باز کردن منوی کناری'}"
         data-persist-toggle-state="${persistToggleState ? 'true' : 'false'}"
       >
         <i
           id="side-nav-toggler-icon"
-          class="${clsx('bi', sideNavExpanded ? 'bi-arrow-bar-left' : 'bi-arrow-bar-right')}"
+          class="${clsx('bi', sideNavExpanded ? 'bi-arrow-bar-right' : 'bi-arrow-bar-left')}"
         ></i>
       </button>
     </div>
@@ -245,7 +255,7 @@ function CourseNav({
       <div id="course-dropdown" class="dropdown">
         <button
           type="button"
-          class="btn dropdown-toggle border bg-white w-100 d-flex justify-content-between align-items-center mb-2"
+          class="btn dropdown-toggle sh-sidenav-switcher w-100 d-flex justify-content-between align-items-center mb-2"
           aria-label="تغییر درس"
           aria-haspopup="true"
           aria-expanded="false"
@@ -310,7 +320,7 @@ function CourseInstanceNav({
         <div id="course-instance-dropdown" class="dropdown">
           <button
             type="button"
-            class="btn dropdown-toggle border bg-white w-100 d-flex justify-content-between align-items-center mb-2"
+            class="btn dropdown-toggle sh-sidenav-switcher w-100 d-flex justify-content-between align-items-center mb-2"
             aria-label="تغییر ترم یا دوره"
             aria-haspopup="true"
             aria-expanded="false"
@@ -405,7 +415,7 @@ function SideNavLink({
       class="side-nav-link ${isActive ? 'side-nav-link-active' : ''}"
       aria-current="${isActive ? 'page' : ''}"
       data-bs-toggle="${!sideNavExpanded ? 'tooltip' : ''}"
-      data-bs-placement="right"
+      data-bs-placement="left"
       data-bs-title="${tabTooltip ?? tabLabel}"
     >
       <i class="icon flex-shrink-0 ${iconClasses}"></i>

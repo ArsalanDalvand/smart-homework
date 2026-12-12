@@ -65,7 +65,7 @@ function NavbarTab({
   return html`
     <li class="nav-item">
       <a
-        class="${clsx('nav-link d-flex align-items-center', active && 'active text-dark')}"
+        class="${clsx('nav-link d-flex align-items-center', active && 'active')}"
         href="${urlPrefix}${urlSuffix}"
       >
         <i class="me-1 ${iconClasses}"></i>${tabLabel}${htmlSuffix?.(resLocals) || ''}

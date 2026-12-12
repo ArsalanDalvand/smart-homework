@@ -53,6 +53,7 @@
 
   function applyTheme(theme) {
     root.setAttribute('data-bs-theme', theme);
+    root.style.colorScheme = theme;
     syncToggleButtons(theme);
     syncAceEditors(theme);
     try {
@@ -62,7 +63,11 @@
     }
   }
 
-  function onToggleClick() {
+  function onToggleClick(event) {
+    var btn = event && event.target && event.target.closest
+      ? event.target.closest('[data-sh-theme-toggle]')
+      : null;
+    if (!btn) return;
     var current = root.getAttribute('data-bs-theme') === 'dark' ? 'dark' : 'light';
     var next = current === 'dark' ? 'light' : 'dark';
     try {
@@ -71,13 +76,15 @@
       // Ignore storage errors in restricted contexts
     }
     applyTheme(next);
+    // Avoid leaving a sticky focus outline/background on mouse click
+    if (event.detail > 0 && typeof btn.blur === 'function') {
+      btn.blur();
+    }
   }
 
   function init() {
     applyTheme(resolveEffectiveTheme());
-    document.querySelectorAll('[data-sh-theme-toggle]').forEach(function (btn) {
-      btn.addEventListener('click', onToggleClick);
-    });
+    document.addEventListener('click', onToggleClick);
 
     if (mediaQuery) {
       var onMediaChange = function (event) {

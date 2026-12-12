@@ -425,3 +425,159 @@
   --pl-badge-bg: #bdbdbd;
   --pl-badge-border: #505050;
 }
+
+/* ============================================================================
+ * Obsidian Dark Mode Badge Harmonization
+ * Translucent deep fills + luminous ink so assessment sets, topics, and tags
+ * stay crisp and comfortable in dark mode across student and staff views.
+ * ============================================================================ */
+
+html[data-bs-theme='dark'] .badge.color-red1,
+html[data-bs-theme='dark'] .badge.color-red2,
+html[data-bs-theme='dark'] .badge.color-red3 {
+  color: #fca5a5;
+  background-color: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.36);
+}
+html[data-bs-theme='dark'] .btn.btn-badge.color-red1,
+html[data-bs-theme='dark'] .btn.btn-badge.color-red2,
+html[data-bs-theme='dark'] .btn.btn-badge.color-red3 {
+  --pl-badge-text: #fca5a5;
+  --pl-badge-bg: rgba(239, 68, 68, 0.16);
+  --pl-badge-border: rgba(239, 68, 68, 0.36);
+}
+
+html[data-bs-theme='dark'] .badge.color-pink1,
+html[data-bs-theme='dark'] .badge.color-pink2,
+html[data-bs-theme='dark'] .badge.color-pink3 {
+  color: #f9a8d4;
+  background-color: rgba(236, 72, 153, 0.16);
+  border-color: rgba(236, 72, 153, 0.36);
+}
+html[data-bs-theme='dark'] .btn.btn-badge.color-pink1,
+html[data-bs-theme='dark'] .btn.btn-badge.color-pink2,
+html[data-bs-theme='dark'] .btn.btn-badge.color-pink3 {
+  --pl-badge-text: #f9a8d4;
+  --pl-badge-bg: rgba(236, 72, 153, 0.16);
+  --pl-badge-border: rgba(236, 72, 153, 0.36);
+}
+
+html[data-bs-theme='dark'] .badge.color-purple1,
+html[data-bs-theme='dark'] .badge.color-purple2,
+html[data-bs-theme='dark'] .badge.color-purple3 {
+  color: #d8b4fe;
+  background-color: rgba(168, 85, 247, 0.16);
+  border-color: rgba(168, 85, 247, 0.36);
+}
+html[data-bs-theme='dark'] .btn.btn-badge.color-purple1,
+html[data-bs-theme='dark'] .btn.btn-badge.color-purple2,
+html[data-bs-theme='dark'] .btn.btn-badge.color-purple3 {
+  --pl-badge-text: #d8b4fe;
+  --pl-badge-bg: rgba(168, 85, 247, 0.16);
+  --pl-badge-border: rgba(168, 85, 247, 0.36);
+}
+
+html[data-bs-theme='dark'] .badge.color-blue1,
+html[data-bs-theme='dark'] .badge.color-blue2,
+html[data-bs-theme='dark'] .badge.color-blue3 {
+  color: #93c5fd;
+  background-color: rgba(59, 130, 246, 0.18);
+  border-color: rgba(59, 130, 246, 0.38);
+}
+html[data-bs-theme='dark'] .btn.btn-badge.color-blue1,
+html[data-bs-theme='dark'] .btn.btn-badge.color-blue2,
+html[data-bs-theme='dark'] .btn.btn-badge.color-blue3 {
+  --pl-badge-text: #93c5fd;
+  --pl-badge-bg: rgba(59, 130, 246, 0.18);
+  --pl-badge-border: rgba(59, 130, 246, 0.38);
+}
+
+html[data-bs-theme='dark'] .badge.color-turquoise1,
+html[data-bs-theme='dark'] .badge.color-turquoise2,
+html[data-bs-theme='dark'] .badge.color-turquoise3 {
+  color: #67e8f9;
+  background-color: rgba(6, 182, 212, 0.16);
+  border-color: rgba(6, 182, 212, 0.36);
+}
+html[data-bs-theme='dark'] .btn.btn-badge.color-turquoise1,
+html[data-bs-theme='dark'] .btn.btn-badge.color-turquoise2,
+html[data-bs-theme='dark'] .btn.btn-badge.color-turquoise3 {
+  --pl-badge-text: #67e8f9;
+  --pl-badge-bg: rgba(6, 182, 212, 0.16);
+  --pl-badge-border: rgba(6, 182, 212, 0.36);
+}
+
+html[data-bs-theme='dark'] .badge.color-green1,
+html[data-bs-theme='dark'] .badge.color-green2,
+html[data-bs-theme='dark'] .badge.color-green3 {
+  color: #6ee7b7;
+  background-color: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.36);
+}
+html[data-bs-theme='dark'] .btn.btn-badge.color-green1,
+html[data-bs-theme='dark'] .btn.btn-badge.color-green2,
+html[data-bs-theme='dark'] .btn.btn-badge.color-green3 {
+  --pl-badge-text: #6ee7b7;
+  --pl-badge-bg: rgba(16, 185, 129, 0.16);
+  --pl-badge-border: rgba(16, 185, 129, 0.36);
+}
+
+html[data-bs-theme='dark'] .badge.color-yellow1,
+html[data-bs-theme='dark'] .badge.color-yellow2,
+html[data-bs-theme='dark'] .badge.color-yellow3 {
+  color: #fde68a;
+  background-color: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.36);
+}
+html[data-bs-theme='dark'] .btn.btn-badge.color-yellow1,
+html[data-bs-theme='dark'] .btn.btn-badge.color-yellow2,
+html[data-bs-theme='dark'] .btn.btn-badge.color-yellow3 {
+  --pl-badge-text: #fde68a;
+  --pl-badge-bg: rgba(245, 158, 11, 0.16);
+  --pl-badge-border: rgba(245, 158, 11, 0.36);
+}
+
+html[data-bs-theme='dark'] .badge.color-orange1,
+html[data-bs-theme='dark'] .badge.color-orange2,
+html[data-bs-theme='dark'] .badge.color-orange3 {
+  color: #fdba74;
+  background-color: rgba(249, 115, 22, 0.16);
+  border-color: rgba(249, 115, 22, 0.36);
+}
+html[data-bs-theme='dark'] .btn.btn-badge.color-orange1,
+html[data-bs-theme='dark'] .btn.btn-badge.color-orange2,
+html[data-bs-theme='dark'] .btn.btn-badge.color-orange3 {
+  --pl-badge-text: #fdba74;
+  --pl-badge-bg: rgba(249, 115, 22, 0.16);
+  --pl-badge-border: rgba(249, 115, 22, 0.36);
+}
+
+html[data-bs-theme='dark'] .badge.color-brown1,
+html[data-bs-theme='dark'] .badge.color-brown2,
+html[data-bs-theme='dark'] .badge.color-brown3 {
+  color: #e7c5ad;
+  background-color: rgba(180, 115, 75, 0.2);
+  border-color: rgba(180, 115, 75, 0.4);
+}
+html[data-bs-theme='dark'] .btn.btn-badge.color-brown1,
+html[data-bs-theme='dark'] .btn.btn-badge.color-brown2,
+html[data-bs-theme='dark'] .btn.btn-badge.color-brown3 {
+  --pl-badge-text: #e7c5ad;
+  --pl-badge-bg: rgba(180, 115, 75, 0.2);
+  --pl-badge-border: rgba(180, 115, 75, 0.4);
+}
+
+html[data-bs-theme='dark'] .badge.color-gray1,
+html[data-bs-theme='dark'] .badge.color-gray2,
+html[data-bs-theme='dark'] .badge.color-gray3 {
+  color: #cbd5e1;
+  background-color: rgba(148, 163, 184, 0.16);
+  border-color: rgba(148, 163, 184, 0.34);
+}
+html[data-bs-theme='dark'] .btn.btn-badge.color-gray1,
+html[data-bs-theme='dark'] .btn.btn-badge.color-gray2,
+html[data-bs-theme='dark'] .btn.btn-badge.color-gray3 {
+  --pl-badge-text: #cbd5e1;
+  --pl-badge-bg: rgba(148, 163, 184, 0.16);
+  --pl-badge-border: rgba(148, 163, 184, 0.34);
+}

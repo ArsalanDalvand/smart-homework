@@ -113,7 +113,7 @@ export function AdministratorWorkspaces({
                     workspaces.length === 0
                       ? html`
                           <div class="text-muted my-2">
-                            There are no workspaces running on this host.
+                            در حال حاضر هیچ محیط کاری فعالی روی این میزبان در حال اجرا نیست.
                           </div>
                         `
                       : html`

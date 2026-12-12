@@ -119,28 +119,11 @@ export function Navbar({
       class="${
         isStudentSurface
           ? 'navbar navbar-expand-lg sh-navbar'
-          : 'navbar navbar-dark bg-dark navbar-expand-md'
+          : 'navbar navbar-dark bg-dark navbar-expand-md sh-staff-navbar'
       }"
       aria-label="ناوبری سراسری"
     >
       <div class="container-fluid position-relative">
-        ${
-          !isStudentSurface
-            ? html`
-                <button
-                  type="button"
-                  class="sh-theme-toggle order-md-last"
-                  data-sh-theme-toggle
-                  aria-label="تغییر به حالت تاریک"
-                  title="تغییر به حالت تاریک"
-                  aria-pressed="false"
-                >
-                  <i class="bi bi-moon sh-icon-moon" aria-hidden="true"></i>
-                  <i class="bi bi-sun sh-icon-sun" aria-hidden="true"></i>
-                </button>
-              `
-            : ''
-        }
         ${
           sideNavEnabled
             ? html`
@@ -151,7 +134,7 @@ export function Navbar({
                   aria-expanded="false"
                   aria-label="باز/بسته کردن منوی کناری"
                 >
-                  <span class="navbar-toggler-icon"></span>
+                  <i class="bi bi-layout-sidebar-inset-reverse fs-5" aria-hidden="true"></i>
                 </button>
               `
             : ''
@@ -214,40 +197,54 @@ export function Navbar({
             : html`
                 <a
                   class="navbar-brand d-flex align-items-center gap-2 text-truncate"
-                  style="max-width: 65vw; min-width: 0;"
+                  style="min-width: 0;"
                   href="/"
                   aria-label="${uiStrings.nav.brandAria}"
                 >
-                  <i
-                    class="fas fa-graduation-cap text-info fs-5 flex-shrink-0"
-                    aria-hidden="true"
-                  ></i>
-                  <span class="navbar-brand-label text-truncate">
-                    <span class="d-inline d-md-none">${platformBranding.brandShortName}</span>
-                    <span class="d-none d-md-inline"
-                      >${getEffectiveBrandName(resLocals.institution)}</span
-                    >
+                  <span class="sh-brand-mark" aria-hidden="true">
+                    <i class="bi bi-code-square"></i>
                   </span>
-                  <span class="navbar-brand-hover-label">
-                    ${uiStrings.common.home} <i class="fa fa-angle-left" aria-hidden="true"></i>
+                  <span class="navbar-brand-label text-truncate">
+                    ${
+                      sideNavEnabled || navbarType === 'administrator' || navPage === 'admin'
+                        ? html`<span>${platformBranding.brandShortName}</span>`
+                        : html`<span class="d-inline d-md-none">${platformBranding.brandShortName}</span>
+                            <span class="d-none d-md-inline"
+                              >${getEffectiveBrandName(resLocals.institution)}</span
+                            >`
+                    }
                   </span>
                 </a>
-                <div class="d-flex d-md-none align-items-center gap-2">
-                  ${courseAgentPanel ? html`<div id="course-agent-mobile-launcher" class="d-flex"></div>` : ''}
+                <div class="d-flex align-items-center gap-2 order-md-last">
                   <button
-                    id="course-nav-toggler"
-                    class="navbar-toggler"
                     type="button"
-                    data-bs-toggle="collapse"
-                    data-bs-target="#course-nav"
-                    data-bs-animation="false"
-                    aria-expanded="false"
-                    aria-label="باز/بسته کردن منوی ناوبری"
+                    class="sh-theme-toggle"
+                    data-sh-theme-toggle
+                    aria-label="تغییر به حالت تاریک"
+                    title="تغییر به حالت تاریک"
+                    aria-pressed="false"
                   >
-                    <span
-                      class="${sideNavEnabled ? 'bi bi-person-circle' : 'navbar-toggler-icon'}"
-                    ></span>
+                    <i class="bi bi-moon sh-icon-moon" aria-hidden="true"></i>
+                    <i class="bi bi-sun sh-icon-sun" aria-hidden="true"></i>
                   </button>
+                  <div class="d-flex d-md-none align-items-center gap-2">
+                    ${courseAgentPanel ? html`<div id="course-agent-mobile-launcher" class="d-flex"></div>` : ''}
+                    <button
+                      id="course-nav-toggler"
+                      class="navbar-toggler"
+                      type="button"
+                      data-bs-toggle="collapse"
+                      data-bs-target="#course-nav"
+                      data-bs-animation="false"
+                      aria-expanded="false"
+                      aria-label="باز/بسته کردن منوی ناوبری"
+                    >
+                      <i
+                        class="${sideNavEnabled ? 'bi bi-person-circle fs-5' : 'bi bi-list fs-4'}"
+                        aria-hidden="true"
+                      ></i>
+                    </button>
+                  </div>
                 </div>
               `
         }
@@ -264,16 +261,17 @@ export function Navbar({
             })}
           </ul>
 
-          <div class="d-md-flex align-items-md-stretch">
+          <div class="d-md-flex align-items-md-center gap-2">
             ${
               config.devMode
                 ? html`
                     <a
                       id="navbar-load-from-disk"
-                      class="btn btn-success btn-sm mb-2 mb-md-0"
+                      class="btn btn-success btn-sm text-nowrap mb-2 mb-md-0"
                       href="/pl/loadFromDisk"
                     >
-                      همگام‌سازی دیسک
+                      <i class="bi bi-arrow-repeat" aria-hidden="true"></i>
+                      <span>همگام‌سازی دیسک</span>
                     </a>
                   `
                 : ''
@@ -285,26 +283,13 @@ export function Navbar({
                 ? html`
                     <button
                       type="button"
-                      class="${
-                        isStudentSurface
-                          ? 'sh-nav-icon-btn ms-lg-2 me-lg-2 mb-2 mb-lg-0'
-                          : 'btn btn-outline-light btn-sm ms-md-2 me-md-2 mb-2 mb-md-0'
-                      }"
-                      style="${
-                        isStudentSurface
-                          ? ''
-                          : '--bs-btn-color: var(--bs-navbar-color); --bs-btn-border-color: var(--bs-navbar-color)'
-                      }"
+                      class="sh-nav-icon-btn ms-md-1 me-md-1 mb-2 mb-md-0"
                       data-bs-toggle="modal tooltip"
                       data-bs-target="#supportModal"
                       data-bs-title="راهنمایی و پشتیبانی سامانه یادگیری"
                       aria-label="راهنمایی"
                     >
-                      ${
-                        isStudentSurface
-                          ? html`<i class="bi bi-question-circle" aria-hidden="true"></i>`
-                          : 'راهنمایی'
-                      }
+                      <i class="bi bi-question-circle" aria-hidden="true"></i>
                     </button>
                   `
                 : ''
@@ -609,7 +594,11 @@ function UserDropdownMenu({
         : html`<span class="badge text-bg-warning">سفارشی‌شده</span>`
     }`;
   } else if (navbarType === 'instructor') {
-    displayedName = html`${displayedName} <span class="badge text-bg-success">کادر آموزشی</span>`;
+    displayedName = html`${displayedName}
+      <span class="sh-role-pill sh-role-pill--staff ms-1">کادر آموزشی</span>`;
+  } else if (navbarType === 'administrator' || navPage === 'admin') {
+    displayedName = html`${displayedName}
+      <span class="sh-role-pill sh-role-pill--admin ms-1">مدیر سامانه</span>`;
   }
 
   const effectiveAvatarUser = authz_data?.user ?? authn_user;
@@ -1079,9 +1068,9 @@ function NavbarButton({
     </li>
     ${
       showArrow
-        ? html`<li class="nav-item d-none d-lg-block" aria-hidden="true">
-            <span class="nav-link disabled px-0" style="color: var(--bs-nav-link-color);">
-              &larr;
+        ? html`<li class="nav-item d-none d-lg-flex align-items-center" aria-hidden="true">
+            <span class="sh-crumb-sep">
+              <i class="bi bi-chevron-left"></i>
             </span>
           </li>`
         : ''
@@ -1130,11 +1119,15 @@ function NavbarButtons({
   }
 
   if (resLocals.institution) {
-    if (resLocals.is_administrator) {
+    const instLabel =
+      resLocals.institution.short_name === 'Default'
+        ? 'دانشکده پیش‌فرض'
+        : resLocals.institution.short_name;
+    if (resLocals.is_administrator && !resLocals.course) {
       allNavbarButtons.push(
-        { text: 'دانشکده‌ها و موسسات', href: '/pl/administrator/institutions' },
+        { text: 'دانشکده‌ها', href: '/pl/administrator/institutions' },
         {
-          text: resLocals.institution.short_name,
+          text: instLabel,
           href: isEnterprise()
             ? `/pl/administrator/institution/${resLocals.institution.id}`
             : '/pl/administrator/institutions',
@@ -1142,7 +1135,7 @@ function NavbarButtons({
       );
     } else if (resLocals.is_institution_administrator) {
       allNavbarButtons.push({
-        text: resLocals.institution.short_name,
+        text: instLabel,
         href: `/pl/institution/${resLocals.institution.id}/admin/admins`,
       });
     }

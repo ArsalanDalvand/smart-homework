@@ -2209,11 +2209,11 @@ export function InstructorAssessmentIntegrity({
       )}
 
       {/* Ethical & pedagogical disclaimer */}
-      <div className="alert alert-light border small py-2 mb-3 text-muted">
+      <div className="border rounded-3 bg-body-tertiary text-body-secondary small py-2 px-3 mb-3">
         <i className="bi bi-info-circle me-1 text-primary" aria-hidden="true" />
-        <strong>راهنمای آموزشی (Flag &amp; Verify):</strong> سیگنال‌های AI، تشابه AST و تغییر سبک
-        هرگز به تنهایی سند قطعی تقلب نیستند و صرفاً برای اولویت‌بندی بررسی تاریخچه نگارش و گفت‌وگوی
-        شفاهی کاربرد دارند.
+        <strong className="text-body">راهنمای آموزشی (Flag &amp; Verify):</strong> سیگنال‌های AI،
+        تشابه AST و تغییر سبک هرگز به تنهایی سند قطعی تقلب نیستند و صرفاً برای اولویت‌بندی بررسی
+        تاریخچه نگارش و گفت‌وگوی شفاهی کاربرد دارند.
       </div>
 
       {/* Mass Convergence Alert */}
@@ -2234,7 +2234,7 @@ export function InstructorAssessmentIntegrity({
                 .join(' | ')}
               . ممکن است پاسخ لو رفته، از یک LLM یکسان گرفته شده یا سوال تک‌راه‌حله باشد.
             </div>
-            <Button size="sm" variant="outline-dark" onClick={() => setMaxDfPct(100)}>
+            <Button size="sm" variant="outline-secondary" onClick={() => setMaxDfPct(100)}>
               تنظیم Max-DF روی ۱۰۰٪ برای بررسی دقیق
             </Button>
           </div>
@@ -2243,52 +2243,62 @@ export function InstructorAssessmentIntegrity({
 
       {/* Baseline guidance & v1 archive upgrade hint */}
       {!isBaseline && baselineStatus.analyzed_baseline_assessments === 0 && (
-        <div className="alert alert-secondary py-1 px-2 small mb-3">
-          <i className="bi bi-geo-alt me-1" aria-hidden="true" />
+        <div className="border rounded-3 bg-body-tertiary text-body-secondary py-2 px-3 small mb-3">
+          <i className="bi bi-geo-alt me-1 text-primary" aria-hidden="true" />
           {baselineStatus.baseline_assessments === 0
             ? 'هنوز هیچ تمرین حضوری به عنوان «لنگر کلاسی (Baseline)» علامت‌گذاری نشده است؛ مقایسه سبک شخصی فعلاً از ارسال‌های سالم قبلی استفاده می‌کند.'
             : 'تمرین لنگر کلاسی علامت‌گذاری شده اما هنوز روی آن تحلیل اجرا نشده است؛ پس از اجرای تحلیل روی آن، پروفایل Baseline فعال می‌شود.'}
         </div>
       )}
       {legacyArchiveCount > 0 && (
-        <div className="alert alert-info py-1 px-2 small mb-3">
+        <div className="alert alert-info py-2 px-3 small mb-3">
           <i className="bi bi-archive me-1" aria-hidden="true" />
-          {legacyArchiveCount} اثرانگشت آرشیو قدیمی (نسخه v1) وجود دارد؛ برای مقایسه بین‌ترمی با
-          الگوریتم جدید v2، تکالیف ترم قبل را یک بار بازاجرا کنید.
+          {legacyArchiveCount.toLocaleString('fa-IR')} اثرانگشت آرشیو قدیمی (نسخه v1) وجود دارد؛
+          برای مقایسه بین‌ترمی با الگوریتم جدید v2، تکالیف ترم قبل را یک بار بازاجرا کنید.
         </div>
       )}
 
       {/* Summary Cards */}
       <div className="row g-3 mb-4">
         <div className="col-6 col-md-3">
-          <div className="card border-0 shadow-sm h-100">
+          <div className="card h-100">
             <div className="card-body">
               <div className="text-muted small">ارسال‌های کد بررسی‌شده</div>
-              <div className="fs-3 fw-bold">{totalAnalyzed}</div>
+              <div className="fs-3 fw-bold sh-tabular">{totalAnalyzed.toLocaleString('fa-IR')}</div>
             </div>
           </div>
         </div>
         <div className="col-6 col-md-3">
-          <div className="card border-danger border-opacity-50 shadow-sm h-100">
+          <div className="card border-danger border-opacity-50 h-100">
             <div className="card-body">
-              <div className="text-danger small">ریسک بالا (≥ ۶۵)</div>
-              <div className="fs-3 fw-bold text-danger">{highRiskCount}</div>
+              <div className="text-danger small">
+                ریسک بالا <span className="text-nowrap">(≥ ۶۵)</span>
+              </div>
+              <div className="fs-3 fw-bold text-danger sh-tabular">
+                {highRiskCount.toLocaleString('fa-IR')}
+              </div>
             </div>
           </div>
         </div>
         <div className="col-6 col-md-3">
-          <div className="card border-warning border-opacity-50 shadow-sm h-100">
+          <div className="card border-warning border-opacity-50 h-100">
             <div className="card-body">
-              <div className="text-warning-emphasis small">ریسک متوسط (۳۵ تا ۶۴)</div>
-              <div className="fs-3 fw-bold text-warning-emphasis">{mediumRiskCount}</div>
+              <div className="text-warning-emphasis small">
+                ریسک متوسط <span className="text-nowrap">(۳۵ تا ۶۴)</span>
+              </div>
+              <div className="fs-3 fw-bold text-warning-emphasis sh-tabular">
+                {mediumRiskCount.toLocaleString('fa-IR')}
+              </div>
             </div>
           </div>
         </div>
         <div className="col-6 col-md-3">
-          <div className="card border-0 shadow-sm h-100">
+          <div className="card h-100">
             <div className="card-body">
               <div className="text-muted small">جفت‌های مشابه AST</div>
-              <div className="fs-3 fw-bold">{flaggedPairsCount}</div>
+              <div className="fs-3 fw-bold sh-tabular">
+                {flaggedPairsCount.toLocaleString('fa-IR')}
+              </div>
             </div>
           </div>
         </div>

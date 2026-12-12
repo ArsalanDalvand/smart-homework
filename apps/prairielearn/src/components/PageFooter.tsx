@@ -14,7 +14,9 @@ export function PageFooter() {
               className="text-decoration-none d-flex align-items-center gap-2 text-body"
               aria-label={platformBranding.brandShortName}
             >
-              <i className="fas fa-graduation-cap text-body fs-3" aria-hidden="true" />
+              <span className="sh-brand-mark" aria-hidden="true">
+                <i className="bi bi-code-square" />
+              </span>
               <div className="d-flex flex-column text-start">
                 <span className="fw-bold sh-footer-brand" style={{ fontSize: '0.95rem' }}>
                   {platformBranding.brandTitle}
