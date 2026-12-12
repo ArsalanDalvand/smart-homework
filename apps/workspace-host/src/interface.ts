@@ -263,6 +263,7 @@ async
        */
       async function pruneContainersTimeout() {
         try {
+          await reconcileDeadRunningWorkspaces();
           await pruneStoppedContainers();
           await pruneRunawayContainers();
           await updateLoadCount();
@@ -314,6 +315,10 @@ async
         }
       });
 
+      // Reconcile any workspaces marked `running` in Postgres whose Docker
+      // container died or disappeared while the workspace host was down.
+      await reconcileDeadRunningWorkspaces();
+
       // Especially in dev mode, there may be containers that are running but
       // don't correspond to any known workspace. Clean them up.
       const allContainers = await docker.listContainers({
@@ -346,6 +351,74 @@ async
     logger.error('Error initializing workspace host:', err);
     await markSelfUnhealthy(err);
   });
+
+/**
+ * Detect workspaces that Postgres still considers `running` on this host, but whose
+ * Docker container has exited (e.g. OOMKilled) or no longer exists. Transition them
+ * back to `stopped` so the next request or client auto-recovery launches a fresh container
+ * instead of hitting repeated `ECONNREFUSED` proxy errors.
+ */
+async function reconcileDeadRunningWorkspaces() {
+  const instance_id = workspace_server_settings.instance_id;
+  const db_workspaces = await sqldb.queryRows(
+    sql.get_running_workspaces,
+    { instance_id },
+    WorkspaceRowSchema,
+  );
+  const running_db_workspaces = db_workspaces.filter((ws) => ws.state === 'running');
+  if (running_db_workspaces.length === 0) return;
+
+  let containers: Docker.ContainerInfo[];
+  try {
+    containers = await docker.listContainers({ all: true });
+  } catch (err) {
+    logger.error('Error listing containers during dead workspace reconciliation', err);
+    return;
+  }
+
+  const containerByName = new Map<string, Docker.ContainerInfo>();
+  for (const info of containers) {
+    for (const rawName of info.Names) {
+      containerByName.set(rawName.replace(/^\//, ''), info);
+    }
+  }
+
+  await async.each(running_db_workspaces, async (ws) => {
+    const expectedName = `workspace-${ws.launch_uuid}`;
+    const info = containerByName.get(expectedName);
+    if (info && info.State === 'running') {
+      return;
+    }
+
+    let reason = 'container missing';
+    if (info) {
+      try {
+        const inspected = await docker.getContainer(info.Id).inspect();
+        reason = inspected.State?.OOMKilled
+          ? `OOMKilled (exit ${inspected.State.ExitCode})`
+          : `state=${info.State} (exit ${inspected.State?.ExitCode ?? 'unknown'})`;
+      } catch {
+        reason = `state=${info.State}`;
+      }
+    }
+
+    logger.warn(
+      `Reconciling dead running workspace ${ws.id} (launch_uuid=${ws.launch_uuid}): ${reason}`,
+    );
+    await workspaceUtils.updateWorkspaceState(
+      ws.id,
+      'stopped',
+      'محیط کاری متوقف شد. برای ادامه روی راه‌اندازی مجدد کلیک کنید.',
+    );
+    await sqldb.execute(sql.clear_workspace_on_shutdown, {
+      workspace_id: ws.id,
+      instance_id,
+    });
+    if (info) {
+      await killAndRemoveWorkspace(ws.id, docker.getContainer(info.Id));
+    }
+  });
+}
 
 /**
  * Remove any recently stopped containers. These are identified by having a
@@ -419,15 +492,14 @@ async function pruneRunawayContainers() {
  * @param launch_uuid UUID to search by
  */
 async function _getDockerContainerByLaunchUuid(launch_uuid: string): Promise<Docker.Container> {
-  try {
-    const containers = await docker.listContainers({
-      filters: JSON.stringify({ name: [`workspace-${launch_uuid}`] }),
-    });
-    return docker.getContainer(containers[0].Id);
-  } catch (err) {
-    logger.error(`Error looking up container for launch_uuid ${launch_uuid}`, err);
-    throw err;
+  const containers = await docker.listContainers({
+    all: true,
+    filters: JSON.stringify({ name: [`workspace-${launch_uuid}`] }),
+  });
+  if (containers.length === 0) {
+    throw new Error(`No container found for launch_uuid ${launch_uuid}`);
   }
+  return docker.getContainer(containers[0].Id);
 }
 
 /**
@@ -438,12 +510,14 @@ async function _getDockerContainerByLaunchUuid(launch_uuid: string): Promise<Doc
  */
 async function killAndRemoveWorkspace(workspace_id: string | number, container: Docker.Container) {
   try {
-    await container.inspect();
+    const containerInfo = await container.inspect();
 
-    try {
-      await container.kill();
-    } catch (err) {
-      logger.error('Error killing container', err);
+    if (containerInfo.State?.Running) {
+      try {
+        await container.kill();
+      } catch (err) {
+        logger.error('Error killing container', err);
+      }
     }
 
     // Flush all logs from this container to S3. We must do this before the

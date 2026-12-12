@@ -8,6 +8,7 @@ import z from 'zod';
 import { HttpStatusError } from '@prairielearn/error';
 import { logger } from '@prairielearn/logger';
 import { loadSqlEquiv, queryOptionalScalar, queryScalar } from '@prairielearn/postgres';
+import * as workspaceUtils from '@prairielearn/workspace-utils';
 import { IdSchema } from '@prairielearn/zod';
 
 import { config } from '../lib/config.js';
@@ -117,6 +118,34 @@ export function makeWorkspaceProxyMiddleware(containerPathRegex: RegExp) {
 
 function makeProxy(containerPathRegex: RegExp) {
   const workspaceUrlRewriteCache = new LocalCache(config.workspaceUrlRewriteCacheMaxAgeSec);
+  const deadRecoveryDebounceCache = new LocalCache(5);
+
+  const maybeRecoverDeadWorkspace = async (workspace_id: string) => {
+    if (deadRecoveryDebounceCache.get(workspace_id)) return;
+    deadRecoveryDebounceCache.set(workspace_id, true);
+    try {
+      const isStale = await queryScalar(
+        sql.is_workspace_stale_running,
+        { workspace_id },
+        z.boolean(),
+      );
+      if (!isStale) return;
+      logger.warn(
+        `Detected unreachable running workspace ${workspace_id} via proxy error; transitioning to stopped for recovery`,
+      );
+      await workspaceUtils.updateWorkspaceState(
+        workspace_id,
+        'stopped',
+        'اتصال به کانتینر محیط کاری قطع شد؛ در حال آماده‌سازی برای راه‌اندازی مجدد...',
+      );
+    } catch (recoveryErr) {
+      logger.error('Error recovering dead workspace from proxy error', {
+        err: recoveryErr,
+        workspace_id,
+      });
+    }
+  };
+
   return createProxyMiddleware<Request, Response>({
     target: 'invalid',
     // Upgrades are forwarded explicitly by `makeWorkspaceProxyMiddleware`
@@ -191,11 +220,34 @@ function makeProxy(containerPathRegex: RegExp) {
           originalUrl: req.originalUrl,
         });
 
+        const errCode = (err as NodeJS.ErrnoException | undefined)?.code;
+        if (errCode === 'ECONNREFUSED' || errCode === 'ENOTFOUND' || errCode === 'EHOSTUNREACH') {
+          const match = getRequestPath(req).match(containerPathRegex);
+          if (match) {
+            const parsed = IdSchema.safeParse(match[1]);
+            if (parsed.success) {
+              void maybeRecoverDeadWorkspace(parsed.data);
+            }
+          }
+        }
+
         if (isResponseLike(res)) {
           // Check to make sure we weren't already in the middle of sending a
           // response before replying with our own error.
           if (!res.headersSent) {
-            res.status(getStatusCode(err));
+            const status = getStatusCode(err);
+            const wantsHtml =
+              typeof req.headers.accept === 'string' && req.headers.accept.includes('text/html');
+            if (wantsHtml) {
+              res
+                .status(status)
+                .type('html')
+                .end(
+                  '<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#1e1e1e;color:#e5e7eb;font-family:system-ui,sans-serif;text-align:center;padding:1.5rem}.box{max-width:420px}p{color:#9ca3af;font-size:.9rem}</style></head><body><div class="box"><h3>در حال بازیابی اتصال به محیط کاری...</h3><p>اگر تا چند ثانیه آینده بارگذاری نشد، از نوار بالا روی «راه‌اندازی مجدد» کلیک کنید.</p></div></body></html>',
+                );
+              return;
+            }
+            res.status(status);
           }
 
           res.end('Error proxying workspace request');

@@ -21,3 +21,16 @@ FROM
   JOIN questions AS q ON (q.id = v.question_id)
 WHERE
   w.id = $workspace_id;
+
+-- BLOCK is_workspace_stale_running
+SELECT
+  EXISTS (
+    SELECT
+      1
+    FROM
+      workspaces
+    WHERE
+      id = $workspace_id
+      AND state = 'running'
+      AND state_updated_at < NOW() - INTERVAL '10 seconds'
+  ) AS is_stale;

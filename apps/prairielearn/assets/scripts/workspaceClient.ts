@@ -43,6 +43,13 @@ onDocumentReady(function () {
   const failedMessage = document.getElementById('failed-message')!;
   const reloadButton = document.getElementById('reload') as HTMLButtonElement;
 
+  const showLoadingFrame = () => {
+    loadingFrame.style.setProperty('display', 'flex', 'important');
+    stoppedFrame.style.setProperty('display', 'none', 'important');
+    failedFrame.style.setProperty('display', 'none', 'important');
+    workspaceFrame.style.setProperty('display', 'none', 'important');
+  };
+
   const showStoppedFrame = () => {
     loadingFrame.style.setProperty('display', 'none', 'important');
     stoppedFrame.style.setProperty('display', 'flex', 'important');
@@ -70,6 +77,8 @@ onDocumentReady(function () {
     stateBadge.classList.toggle('badge-prepend', !!message);
   }
 
+  const pageLoadedAt = Date.now();
+  let autoRecoveredOnce = false;
   let previousState: null | string = null;
 
   function setState(state: string) {
@@ -91,10 +100,21 @@ onDocumentReady(function () {
         workspaceFrame.src = workspaceFrameSrc;
       }
     }
+    if (state === 'launching') {
+      showLoadingFrame();
+    }
     if (state === 'stopped') {
       workspaceFrame.src = 'about:blank';
       if (previousState === 'running') {
-        showStoppedFrame();
+        if (!autoRecoveredOnce && Date.now() - pageLoadedAt < 15_000) {
+          // If the workspace was stale/dead when the user opened the page,
+          // automatically trigger one fresh start instead of forcing a manual reboot.
+          autoRecoveredOnce = true;
+          showLoadingFrame();
+          socket.emit('startWorkspace');
+        } else {
+          showStoppedFrame();
+        }
       } else if (previousState === 'launching') {
         // When the workspace is first created, it will be in the `uninitialized`
         // state. It then transitions to the `stopped` state, and then immediately
