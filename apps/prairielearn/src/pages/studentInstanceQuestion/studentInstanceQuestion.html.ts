@@ -90,6 +90,8 @@ export function StudentInstanceQuestion({
   spotlightSolutions = [],
   canAwardKudos = false,
   canToggleSpotlight = false,
+  showFileEditorIntegrityNotice = false,
+  integrityPreset = 'standard_homework',
 }: {
   independentScrolling: boolean;
   resLocals: ResLocalsForPage<'instance-question'>;
@@ -110,6 +112,8 @@ export function StudentInstanceQuestion({
   spotlightSolutions?: CommunitySpotlightSolution[];
   canAwardKudos?: boolean;
   canToggleSpotlight?: boolean;
+  showFileEditorIntegrityNotice?: boolean;
+  integrityPreset?: string;
 }) {
   const questionContext =
     resLocals.assessment.type === 'Exam' ? 'student_exam' : 'student_homework';
@@ -425,6 +429,56 @@ export function StudentInstanceQuestion({
                   <div class="alert alert-warning">
                     این سوال فقط-خواندنی است زیرا از مرحله عطف عبور کرده‌اید. می‌توانید پاسخ‌های قبلی
                     خود را مرور کنید اما امکان ثبت پاسخ جدید وجود ندارد.
+                  </div>
+                `
+              : ''
+          }
+          ${
+            showFileEditorIntegrityNotice
+              ? html`
+                  <div
+                    id="fe-integrity-notice-wrap"
+                    class="d-none mb-3"
+                    data-integrity-preset="${integrityPreset}"
+                    data-course-instance-id="${resLocals.course_instance.id}"
+                    dir="rtl"
+                  >
+                    <div
+                      id="fe-integrity-banner"
+                      class="alert alert-info py-2 px-3 mb-2 d-flex flex-wrap align-items-center justify-content-between gap-2 small d-none"
+                      role="note"
+                    >
+                      <span>
+                        <i class="bi bi-shield-check me-1" aria-hidden="true"></i>
+                        ${
+                          integrityPreset === 'local_ide_allowed'
+                            ? 'استفاده از IDE شخصی در این تمرین مجاز است؛ نسخه‌های ارسالی شما برای ثبت روند پیشرفت ذخیره می‌شوند.'
+                            : integrityPreset === 'ai_assisted_allowed'
+                              ? 'استفاده از دستیار هوشمند در این تمرین مجاز است؛ حتماً منطق کد ارسالی را کاملاً درک و آزمایش کنید.'
+                              : 'برای حفظ اصالت علمی کلاس، کد ارسالی شما از نظر روند نگارش و تشابه ساختاری بررسی می‌شود.'
+                        }
+                      </span>
+                      <button
+                        type="button"
+                        id="fe-integrity-banner-dismiss"
+                        class="btn btn-sm btn-outline-info py-0 px-2"
+                      >
+                        متوجه شدم
+                      </button>
+                    </div>
+                    <div
+                      id="fe-paste-nudge"
+                      class="alert alert-warning py-2 px-3 mb-0 d-flex align-items-center justify-content-between gap-2 small d-none"
+                      role="status"
+                    >
+                      <span id="fe-paste-nudge-text"></span>
+                      <button
+                        type="button"
+                        id="fe-paste-nudge-close"
+                        class="btn-close btn-sm"
+                        aria-label="بستن"
+                      ></button>
+                    </div>
                   </div>
                 `
               : ''

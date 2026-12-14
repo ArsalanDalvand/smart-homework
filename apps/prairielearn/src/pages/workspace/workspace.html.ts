@@ -1,61 +1,20 @@
 import { EncodedData } from '@prairielearn/browser-utils';
-import { escapeHtml, html, unsafeHtml } from '@prairielearn/html';
+import { escapeHtml, html } from '@prairielearn/html';
 
 import { Modal } from '../../components/Modal.js';
 import { PageLayout } from '../../components/PageLayout.js';
 import { assetPath, compiledScriptTag } from '../../lib/assets.js';
 import type { UntypedResLocals } from '../../lib/res-locals.types.js';
 
-const WORKSPACE_ENHANCER_SCRIPT = String.raw`(function () {
-  var STATE_LABELS = {
-    running: { label: 'در حال اجرا', cls: 'ws-state-running' },
-    launching: { label: 'در حال راه‌اندازی...', cls: 'ws-state-launching' },
-    stopped: { label: 'متوقف‌شده', cls: 'ws-state-stopped' },
-    uninitialized: { label: 'آماده‌سازی...', cls: 'ws-state-launching' }
-  };
-
-  function syncStateUi() {
-    var badge = document.getElementById('state');
-    var pill = document.getElementById('ws-status-pill');
-    if (!badge || !pill) return;
-    var raw = (badge.textContent || '').trim().toLowerCase();
-    var mapped = STATE_LABELS[raw];
-    if (!mapped) return;
-    pill.classList.remove('ws-state-running', 'ws-state-launching', 'ws-state-stopped');
-    pill.classList.add(mapped.cls);
-    if (badge.textContent !== mapped.label) {
-      badge.textContent = mapped.label;
-    }
+function getIntegrityBannerText(preset: string): string {
+  if (preset === 'local_ide_allowed') {
+    return 'در این تمرین استفاده از IDE شخصی مجاز است؛ تاریخچه ذخیره‌سازی برای آرشیو نسخه‌ها ثبت می‌شود و انتقال کد از سیستم شما آزاد است.';
   }
-
-  document.addEventListener('DOMContentLoaded', function () {
-    var badge = document.getElementById('state');
-    if (badge && window.MutationObserver) {
-      var obs = new MutationObserver(syncStateUi);
-      obs.observe(badge, { childList: true, characterData: true, subtree: true });
-      syncStateUi();
-    }
-
-    var fsBtn = document.getElementById('ws-fullscreen-btn');
-    if (fsBtn) {
-      function updateFsIcon() {
-        var isFs = !!document.fullscreenElement;
-        var ic = fsBtn.querySelector('i');
-        var lbl = fsBtn.querySelector('span');
-        if (ic) ic.className = isFs ? 'fas fa-compress' : 'fas fa-expand';
-        if (lbl) lbl.textContent = isFs ? 'خروج از تمام‌صفحه' : 'تمام‌صفحه';
-      }
-      fsBtn.addEventListener('click', function () {
-        if (!document.fullscreenElement) {
-          document.documentElement.requestFullscreen && document.documentElement.requestFullscreen().catch(function () {});
-        } else {
-          document.exitFullscreen && document.exitFullscreen().catch(function () {});
-        }
-      });
-      document.addEventListener('fullscreenchange', updateFsIcon);
-    }
-  });
-})();`;
+  if (preset === 'ai_assisted_allowed') {
+    return 'در این تمرین استفاده از دستیار هوشمند مجاز است؛ تاریخچه ذخیره‌سازی کد برای بررسی درک و فرآیند حل شما ثبت می‌شود.';
+  }
+  return 'برای بهبود کیفیت آموزش و تأیید اصالت کار، تاریخچه ذخیره‌سازی کد و آمار کلی ویرایش (بدون ذخیره متن کلیپ‌بورد) ثبت می‌شود.';
+}
 
 export function Workspace({
   pageTitle,
@@ -66,6 +25,9 @@ export function Workspace({
   heartbeatIntervalSec,
   visibilityTimeoutSec,
   socketToken,
+  integrityPreset = 'standard_homework',
+  courseInstanceId = 'preview',
+  expectedFiles = [],
   resLocals,
 }: {
   pageTitle?: string;
@@ -76,12 +38,16 @@ export function Workspace({
   heartbeatIntervalSec: number;
   visibilityTimeoutSec: number;
   socketToken: string;
+  integrityPreset?: string;
+  courseInstanceId?: string;
+  expectedFiles?: string[];
   resLocals: UntypedResLocals;
 }) {
   const { workspace_id, urlPrefix, __csrf_token } = resLocals;
   const showStudentIntegrityNotice =
     resLocals.assessment != null &&
     !resLocals.authz_data?.authn_has_course_instance_permission_view;
+  const primaryExpectedFile = expectedFiles[0] ?? '';
 
   return PageLayout({
     resLocals,
@@ -101,6 +67,9 @@ export function Workspace({
         'heartbeat-interval-sec': heartbeatIntervalSec.toString(),
         'visibility-timeout-sec': visibilityTimeoutSec.toString(),
         'integrity-notice': showStudentIntegrityNotice ? 'true' : 'false',
+        'integrity-preset': integrityPreset,
+        'course-instance-id': courseInstanceId,
+        'expected-files': expectedFiles.join(','),
       },
       enableNavbar: false,
       contentPadding: false,
@@ -108,9 +77,6 @@ export function Workspace({
     headContent: html`
       <link href="${assetPath('stylesheets/workspace.css')}" rel="stylesheet" />
       ${compiledScriptTag('workspaceClient.ts')}
-      <script>
-        ${unsafeHtml(WORKSPACE_ENHANCER_SCRIPT)};
-      </script>
       ${
         resLocals.assessment?.type === 'Exam' && resLocals.assessment_instance_remaining_ms
           ? html`${compiledScriptTag('examTimeLimitCountdown.ts')}
@@ -140,7 +106,7 @@ export function Workspace({
             </span>
             <div class="ws-title-group">
               <h1 class="ws-title">
-                <a href="${navTitleHref}" target="_blank" class="ws-title-link" dir="ltr">
+                <a href="${navTitleHref}" target="pl-question-tab" class="ws-title-link" dir="ltr">
                   ${navTitle}
                 </a>
               </h1>
@@ -152,22 +118,32 @@ export function Workspace({
           <div class="d-flex align-items-center gap-2 me-2" role="status" aria-live="polite">
             <span id="ws-status-pill" class="ws-status-pill ws-state-launching">
               <span class="ws-status-dot" aria-hidden="true"></span>
-              <span id="state" class="badge-workspace">
-                <i class="fas fa-spinner fa-pulse"></i>
-              </span>
+              <span id="state" class="badge-workspace">آماده‌سازی...</span>
             </span>
             <span id="message" class="ws-msg-pill"></span>
           </div>
 
-          <!-- Center Save & Submit Hint (Desktop) -->
-          <div class="d-none d-xl-flex align-items-center mx-auto">
+          <!-- Target file & Save Tip (Visible across laptop & desktop widths) -->
+          <div class="d-none d-md-flex align-items-center gap-2 mx-auto">
+            ${
+              primaryExpectedFile
+                ? html`<div class="ws-target-file-pill" title="کد نهایی شما باید داخل این فایل ذخیره شود">
+                    <i class="fas fa-file-code text-warning" aria-hidden="true"></i>
+                    <span>فایل هدف:</span>
+                    <code dir="ltr">${primaryExpectedFile}</code>
+                  </div>`
+                : ''
+            }
             <div class="ws-save-tip">
               <i class="fas fa-circle-info text-info" aria-hidden="true"></i>
-              <span
-                >ذخیره با <kbd dir="ltr">Ctrl+S</kbd> ← سپس در تب سوال
-                <strong>«ارسال و تصحیح خودکار»</strong> را بزنید</span
-              >
+              <span>
+                ذخیره با <kbd id="ws-save-kbd" dir="ltr">Ctrl+S</kbd>
+                <span class="d-none d-xl-inline">
+                  ← سپس در تب سوال <strong>«ارسال و تصحیح خودکار»</strong> را بزنید
+                </span>
+              </span>
             </div>
+            <span id="ws-last-saved-badge" class="ws-saved-pill d-none"></span>
           </div>
 
           <button
@@ -193,7 +169,7 @@ export function Workspace({
                   : ''
               }
               <li class="nav-item">
-                <a href="${navTitleHref}" target="_blank" class="ws-btn ws-btn-primary">
+                <a href="${navTitleHref}" target="pl-question-tab" class="ws-btn ws-btn-primary">
                   <i class="fas fa-arrow-up-right-from-square" aria-hidden="true"></i>
                   <span>صفحه سوال</span>
                 </a>
@@ -252,7 +228,7 @@ export function Workspace({
                   data-bs-container="body"
                   data-bs-placement="bottom"
                   data-bs-html="true"
-                  data-bs-content="${escapeHtml(HelpButtonContents())}"
+                  data-bs-content="${escapeHtml(HelpButtonContents(primaryExpectedFile))}"
                   aria-label="راهنمای محیط کاری ابری"
                 >
                   <i class="fas fa-circle-question text-info" aria-hidden="true"></i>
@@ -262,6 +238,29 @@ export function Workspace({
           </div>
         </div>
       </nav>
+      <div id="ws-reconnect-banner" class="ws-reconnect-banner d-none" dir="rtl" role="status">
+        <div class="d-flex align-items-center gap-2">
+          <i class="fas fa-wifi" aria-hidden="true"></i>
+          <span>ارتباط زنده با سرور موقتاً قطع شد؛ در حال تلاش مجدد برای اتصال...</span>
+        </div>
+        <button type="button" id="ws-reconnect-reload" class="ws-integrity-dismiss">
+          بارگذاری مجدد صفحه
+        </button>
+      </div>
+      <div id="ws-wrong-file-banner" class="ws-wrong-file-banner d-none" dir="rtl" role="alert">
+        <div class="d-flex align-items-center gap-2">
+          <i class="fas fa-triangle-exclamation text-warning" aria-hidden="true"></i>
+          <span id="ws-wrong-file-text"></span>
+        </div>
+        <button
+          type="button"
+          id="ws-wrong-file-dismiss"
+          class="ws-integrity-dismiss"
+          aria-label="بستن هشدار"
+        >
+          متوجه شدم
+        </button>
+      </div>
       ${
         showStudentIntegrityNotice
           ? html`
@@ -273,10 +272,7 @@ export function Workspace({
               >
                 <div class="d-flex align-items-center gap-2">
                   <i class="fas fa-shield-halved text-info" aria-hidden="true"></i>
-                  <span>
-                    برای بهبود کیفیت آموزش و تأیید اصالت کار، تاریخچه ذخیره‌سازی کد و آمار کلی ویرایش
-                    (بدون ذخیره متن کلیپ‌بورد) ثبت می‌شود.
-                  </span>
+                  <span>${getIntegrityBannerText(integrityPreset)}</span>
                 </div>
                 <button type="button" id="ws-integrity-banner-dismiss" class="ws-integrity-dismiss">
                   متوجه شدم
@@ -309,6 +305,42 @@ export function Workspace({
       }
     `,
     content: html`
+      <div
+        id="ws-browser-blocked"
+        class="d-none h-100 flex-grow flex-column justify-content-center align-items-center ws-state-screen p-3"
+        dir="rtl"
+      >
+        <div class="ws-state-card text-end">
+          <div class="text-center mb-3">
+            <i class="fas fa-shield-halved fa-3x text-warning" aria-hidden="true"></i>
+          </div>
+          <h2 class="h5 fw-bold text-white mb-2 text-center">
+            حالت امنیتی Safari Lockdown Mode مانع اجرای VS Code است
+          </h2>
+          <p class="small text-secondary mb-3">
+            مرورگر سافاری در این حالت امکاناتی مثل <code>FileReader</code> و اتصال WebSocket محیط
+            VS Code را مسدود می‌کند. برای رفع فوری مشکل یکی از دو راه زیر را انجام دهید:
+          </p>
+          <ol class="small text-light pe-3 mb-3">
+            <li class="mb-2">
+              <strong>خاموش کردن Lockdown Mode فقط برای این سایت (در مک/آیپد):</strong> از منوی
+              بالا <code>Safari → Settings for homework.atomathix.ir</code> را باز کرده و گزینه
+              <strong>Enable Lockdown Mode</strong> را برای این سایت غیرفعال کنید و صفحه را
+              رفرش بزنید.
+            </li>
+            <li>
+              <strong>یا از مرورگر Chrome / Firefox استفاده کنید:</strong> محیط کدنویسی ابری در کروم
+              و فایرفاکس بدون محدودیت کار می‌کند.
+            </li>
+          </ol>
+          <div class="d-flex justify-content-center gap-2">
+            <button type="button" class="btn btn-primary btn-sm" onclick="location.reload()">
+              <i class="fas fa-rotate me-1" aria-hidden="true"></i>
+              بررسی مجدد و بارگذاری
+            </button>
+          </div>
+        </div>
+      </div>
       <div
         id="loading"
         class="d-flex h-100 flex-grow justify-content-center align-items-center ws-state-screen p-3"
@@ -351,10 +383,20 @@ export function Workspace({
           <!-- The client reveals this frame, then writes the failure detail here,
                so role="alert" announces it. -->
           <p id="failed-message" class="small text-danger-emphasis mb-3" role="alert"></p>
-          <button type="button" class="btn btn-outline-light btn-sm" onclick="location.reload()">
-            <i class="fas fa-rotate me-1" aria-hidden="true"></i>
-            تلاش مجدد
-          </button>
+          <div class="d-flex justify-content-center gap-2 flex-wrap">
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              data-bs-toggle="modal"
+              data-bs-target="#rebootModal"
+            >
+              <i class="fas fa-rotate me-1" aria-hidden="true"></i>
+              راه‌اندازی مجدد محیط کاری
+            </button>
+            <button type="button" class="btn btn-outline-light btn-sm" onclick="location.reload()">
+              تلاش مجدد صفحه
+            </button>
+          </div>
         </div>
       </div>
       <iframe
@@ -435,21 +477,25 @@ function RebootModal({ __csrf_token }: { __csrf_token: string }) {
   });
 }
 
-function HelpButtonContents() {
+function HelpButtonContents(primaryExpectedFile: string) {
+  const fileTip = primaryExpectedFile
+    ? html`فایل <code>${primaryExpectedFile}</code>`
+    : html`فایل اصلی سوال`;
   return html`
     <ul class="list-group list-group-flush small" dir="rtl">
       <li class="list-group-item p-2">
         <div class="fw-bold mb-1">۱. ذخیره و ارسال برای داوری</div>
         <div class="text-secondary">
-          پس از ویرایش کد در VS Code، فایل را با <code>Ctrl+S</code> ذخیره کنید، سپس به تب صفحه سوال
-          برگردید و دکمه <span class="badge text-bg-primary">ارسال و تصحیح خودکار</span> را بزنید.
+          کد خود را دقیقاً داخل ${fileTip} بنویسید (ذخیره خودکار فعال است یا با
+          <code>Ctrl+S</code> / <code>Cmd+S</code> ذخیره کنید)، سپس به تب صفحه سوال برگردید و دکمه
+          <span class="badge text-bg-primary">ارسال و تصحیح خودکار</span> را بزنید.
         </div>
       </li>
       <li class="list-group-item p-2">
         <div class="fw-bold mb-1">۲. راه‌اندازی مجدد</div>
         <div class="text-secondary">
-          اگر محیط کند شد یا ترمینال هنگ کرد، دکمه <strong>راه‌اندازی مجدد</strong> را بزنید؛ فایل‌های
-          ذخیره‌شده شما پاک نمی‌شوند.
+          اگر محیط کند شد یا خطای پروکسی دیدید، دکمه <strong>راه‌اندازی مجدد</strong> را بزنید؛
+          فایل‌های ذخیره‌شده شما پاک نمی‌شوند.
         </div>
       </li>
       <li class="list-group-item p-2">

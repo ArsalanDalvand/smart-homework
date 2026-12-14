@@ -1,4 +1,5 @@
-FROM prairielearn/workspace-vscode-python:latest
+ARG BASE_IMAGE=prairielearn/workspace-vscode-python:latest
+FROM ${BASE_IMAGE}
 
 USER coder
 

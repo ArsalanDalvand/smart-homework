@@ -2,6 +2,7 @@
   "files.autoSave": "afterDelay",
   "files.autoSaveDelay": 1500,
   "workbench.startupEditor": "none",
+  "workbench.tips.enabled": false,
   "security.workspace.trust.enabled": false,
   "telemetry.telemetryLevel": "off",
   "update.mode": "none",
@@ -24,5 +25,6 @@
     "**/.venv/**": true
   },
   "python.defaultInterpreterPath": "/home/coder/.venv/bin/python",
-  "python.terminal.activateEnvironment": true
+  "python.terminal.activateEnvironment": true,
+  "python.terminal.executeInFileDir": true
 }

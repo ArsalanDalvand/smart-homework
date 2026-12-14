@@ -14,7 +14,109 @@ function getNumericalAttribute(element: HTMLElement, name: string, defaultValue:
   return parsedValue;
 }
 
+const STATE_LABELS: Record<string, { label: string; cls: string }> = {
+  running: { label: 'در حال اجرا', cls: 'ws-state-running' },
+  launching: { label: 'در حال راه‌اندازی...', cls: 'ws-state-launching' },
+  stopped: { label: 'متوقف‌شده', cls: 'ws-state-stopped' },
+  uninitialized: { label: 'آماده‌سازی...', cls: 'ws-state-launching' },
+};
+
+function translateStatusMessage(rawMessage: string): string {
+  const msg = rawMessage.trim();
+  if (!msg) return '';
+  const lower = msg.toLowerCase();
+  if (lower.includes('launching container') || lower.includes('starting container')) {
+    return 'در حال راه‌اندازی کانتینر...';
+  }
+  if (lower.includes('downloading files') || lower.includes('copying files')) {
+    return 'در حال بارگذاری فایل‌های تمرین...';
+  }
+  if (lower.includes('waiting for') || lower.includes('connecting')) {
+    return 'در حال اتصال به محیط VS Code...';
+  }
+  if (lower.includes('stopped') || lower.includes('inactivity')) {
+    return 'محیط به دلیل عدم فعالیت متوقف شد.';
+  }
+  if (lower.includes('error') || lower.includes('failed')) {
+    return `خطا در راه‌اندازی محیط کاری: ${msg}`;
+  }
+  return msg;
+}
+
 onDocumentReady(function () {
+  const browserBlockedFrame = document.getElementById('ws-browser-blocked') as HTMLDivElement | null;
+  const loadingFrame = document.getElementById('loading') as HTMLDivElement;
+  const stoppedFrame = document.getElementById('stopped') as HTMLDivElement;
+  const failedFrame = document.getElementById('failed') as HTMLDivElement;
+  const workspaceFrame = document.getElementById('workspace') as HTMLIFrameElement;
+
+  const setFrameVisible = (frame: 'blocked' | 'loading' | 'stopped' | 'failed' | 'workspace') => {
+    const show = (el: HTMLElement | null, visible: boolean) => {
+      if (!el) return;
+      el.style.setProperty('display', visible ? 'flex' : 'none', 'important');
+    };
+    show(browserBlockedFrame, frame === 'blocked');
+    show(loadingFrame, frame === 'loading');
+    show(stoppedFrame, frame === 'stopped');
+    show(failedFrame, frame === 'failed');
+    show(workspaceFrame, frame === 'workspace');
+  };
+
+  // Preflight browser compatibility check (Safari Lockdown Mode disables FileReader).
+  if (typeof window.FileReader === 'undefined') {
+    setFrameVisible('blocked');
+    const stateBadge = document.getElementById('state');
+    const statusPill = document.getElementById('ws-status-pill');
+    if (stateBadge) stateBadge.textContent = 'نیاز به تنظیم مرورگر';
+    if (statusPill) {
+      statusPill.classList.remove('ws-state-running', 'ws-state-launching');
+      statusPill.classList.add('ws-state-stopped');
+    }
+    return;
+  }
+
+  // OS-aware save shortcut label (Mac uses Cmd+S).
+  const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+  const saveKbdEl = document.getElementById('ws-save-kbd');
+  if (saveKbdEl) {
+    saveKbdEl.textContent = isMac ? 'Cmd+S' : 'Ctrl+S';
+  }
+
+  // Fullscreen toggle with WebKit Safari fallback.
+  const fsBtn = document.getElementById('ws-fullscreen-btn');
+  if (fsBtn) {
+    const docEl = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const getFullscreenElement = () => doc.fullscreenElement || doc.webkitFullscreenElement || null;
+    const updateFsIcon = () => {
+      const isFs = Boolean(getFullscreenElement());
+      const ic = fsBtn.querySelector('i');
+      const lbl = fsBtn.querySelector('span');
+      if (ic) ic.className = isFs ? 'fas fa-compress' : 'fas fa-expand';
+      if (lbl) lbl.textContent = isFs ? 'خروج از تمام‌صفحه' : 'تمام‌صفحه';
+    };
+    fsBtn.addEventListener('click', () => {
+      if (!getFullscreenElement()) {
+        if (docEl.requestFullscreen) {
+          void docEl.requestFullscreen().catch(() => {});
+        } else if (docEl.webkitRequestFullscreen) {
+          docEl.webkitRequestFullscreen();
+        }
+      } else if (doc.exitFullscreen) {
+        void doc.exitFullscreen().catch(() => {});
+      } else if (doc.webkitExitFullscreen) {
+        doc.webkitExitFullscreen();
+      }
+    });
+    document.addEventListener('fullscreenchange', updateFsIcon);
+    document.addEventListener('webkitfullscreenchange', updateFsIcon);
+  }
+
   const socketToken = document.body.getAttribute('data-socket-token');
   const workspaceId = document.body.getAttribute('data-workspace-id');
   const heartbeatIntervalSec = getNumericalAttribute(
@@ -34,44 +136,18 @@ onDocumentReady(function () {
       workspace_id: workspaceId,
     },
   });
-  const loadingFrame = document.getElementById('loading') as HTMLDivElement;
-  const stoppedFrame = document.getElementById('stopped') as HTMLDivElement;
-  const failedFrame = document.getElementById('failed') as HTMLDivElement;
-  const workspaceFrame = document.getElementById('workspace') as HTMLIFrameElement;
+
+  const statusPill = document.getElementById('ws-status-pill') as HTMLSpanElement | null;
   const stateBadge = document.getElementById('state') as HTMLSpanElement;
   const messageBadge = document.getElementById('message') as HTMLSpanElement;
   const failedMessage = document.getElementById('failed-message')!;
   const reloadButton = document.getElementById('reload') as HTMLButtonElement;
+  const reconnectBanner = document.getElementById('ws-reconnect-banner');
+  const reconnectReloadBtn = document.getElementById('ws-reconnect-reload');
+  reconnectReloadBtn?.addEventListener('click', () => location.reload());
 
-  const showLoadingFrame = () => {
-    loadingFrame.style.setProperty('display', 'flex', 'important');
-    stoppedFrame.style.setProperty('display', 'none', 'important');
-    failedFrame.style.setProperty('display', 'none', 'important');
-    workspaceFrame.style.setProperty('display', 'none', 'important');
-  };
-
-  const showStoppedFrame = () => {
-    loadingFrame.style.setProperty('display', 'none', 'important');
-    stoppedFrame.style.setProperty('display', 'flex', 'important');
-    failedFrame.style.setProperty('display', 'none', 'important');
-    workspaceFrame.style.setProperty('display', 'none', 'important');
-  };
-
-  const showFailedFrame = () => {
-    loadingFrame.style.setProperty('display', 'none', 'important');
-    stoppedFrame.style.setProperty('display', 'none', 'important');
-    failedFrame.style.setProperty('display', 'flex', 'important');
-    workspaceFrame.style.setProperty('display', 'none', 'important');
-  };
-
-  const showWorkspaceFrame = () => {
-    loadingFrame.style.setProperty('display', 'none', 'important');
-    stoppedFrame.style.setProperty('display', 'none', 'important');
-    failedFrame.style.setProperty('display', 'none', 'important');
-    workspaceFrame.style.setProperty('display', 'flex', 'important');
-  };
-
-  function setMessage(message: string) {
+  function setMessage(rawMessage: string) {
+    const message = translateStatusMessage(rawMessage);
     messageBadge.textContent = message;
     failedMessage.textContent = message;
     stateBadge.classList.toggle('badge-prepend', !!message);
@@ -80,53 +156,47 @@ onDocumentReady(function () {
   const pageLoadedAt = Date.now();
   let autoRecoveredOnce = false;
   let previousState: null | string = null;
+  let proxyRetryCount = 0;
+  let proxyRetryTimer: number | null = null;
+
+  const getWorkspaceContainerUrl = () =>
+    new URL(`/pl/workspace/${workspaceId}/container/`, window.location.href).href;
 
   function setState(state: string) {
     // Simplify the state machine by ignoring duplicate states.
     if (state === previousState) return;
 
     if (state === 'running') {
-      showWorkspaceFrame();
+      proxyRetryCount = 0;
+      setFrameVisible('workspace');
 
-      // The container is served from the same URL for both the public and
-      // non-public workspace pages, since its base URL is fixed at launch.
-      // Avoid unnecessarily reassigning the src attribute, which causes the
-      // iframe to reload.
-      const workspaceFrameSrc = new URL(
-        `/pl/workspace/${workspaceId}/container/`,
-        window.location.href,
-      ).href;
+      const workspaceFrameSrc = getWorkspaceContainerUrl();
       if (workspaceFrame.src !== workspaceFrameSrc) {
         workspaceFrame.src = workspaceFrameSrc;
       }
-    }
-    if (state === 'launching') {
-      showLoadingFrame();
-    }
-    if (state === 'stopped') {
+    } else if (state === 'launching') {
+      setFrameVisible('loading');
+    } else if (state === 'stopped') {
       workspaceFrame.src = 'about:blank';
       if (previousState === 'running') {
         if (!autoRecoveredOnce && Date.now() - pageLoadedAt < 15_000) {
-          // If the workspace was stale/dead when the user opened the page,
-          // automatically trigger one fresh start instead of forcing a manual reboot.
           autoRecoveredOnce = true;
-          showLoadingFrame();
+          setFrameVisible('loading');
           socket.emit('startWorkspace');
         } else {
-          showStoppedFrame();
+          setFrameVisible('stopped');
         }
       } else if (previousState === 'launching') {
-        // When the workspace is first created, it will be in the `uninitialized`
-        // state. It then transitions to the `stopped` state, and then immediately
-        // to `launching`.
-        //
-        // We don't want to consider the initial transition to `stopped` as a
-        // failure, so we specifically only consider transitions from `launching`.
-        showFailedFrame();
+        setFrameVisible('failed');
       }
     }
-    stateBadge.textContent = state;
 
+    const mapped = STATE_LABELS[state.toLowerCase()];
+    if (statusPill && mapped) {
+      statusPill.classList.remove('ws-state-running', 'ws-state-launching', 'ws-state-stopped');
+      statusPill.classList.add(mapped.cls);
+    }
+    stateBadge.textContent = mapped ? mapped.label : state;
     previousState = state;
   }
 
@@ -139,8 +209,17 @@ onDocumentReady(function () {
     setMessage(msg.message);
   });
 
+  socket.on('disconnect', () => {
+    reconnectBanner?.classList.remove('d-none');
+  });
+
+  socket.on('connect_error', () => {
+    reconnectBanner?.classList.remove('d-none');
+  });
+
   // Whenever we establish or reestablish a connection, join the workspace room.
   socket.on('connect', () => {
+    reconnectBanner?.classList.add('d-none');
     socket.emit('joinWorkspace', (msg: any) => {
       if (msg.errorMessage) {
         setMessage('Error joining workspace: ' + msg.errorMessage);
@@ -158,17 +237,12 @@ onDocumentReady(function () {
     if (document.visibilityState === 'visible') {
       lastVisibleTime = Date.now();
     }
-
-    // Only send a heartbeat if this page was recently visible.
     if (Date.now() < lastVisibleTime + visibilityTimeoutSec * 1000) {
       socket.emit('heartbeat');
     }
   }, heartbeatIntervalSec * 1000);
 
   document.addEventListener('visibilitychange', () => {
-    // Every time we switch to or from this page, record that it was visible.
-    // This is needed to capture the visibility when we switch to this page
-    // and then quickly switch away again.
     lastVisibleTime = Date.now();
   });
 
@@ -176,11 +250,80 @@ onDocumentReady(function () {
     location.reload();
   });
 
-  // Lightweight privacy-preserving telemetry on the same-origin workspace iframe:
-  // records only counts/sizes (never clipboard text) and distinguishes internal copy/cut moves.
+  // Wrong-file & save-status guard: poll file_status.json every 20s and on window focus.
+  const wrongFileBanner = document.getElementById('ws-wrong-file-banner');
+  const wrongFileText = document.getElementById('ws-wrong-file-text');
+  const wrongFileDismiss = document.getElementById('ws-wrong-file-dismiss');
+  const lastSavedBadge = document.getElementById('ws-last-saved-badge');
+  let wrongFileDismissedSig = '';
+
+  wrongFileDismiss?.addEventListener('click', () => {
+    wrongFileBanner?.classList.add('d-none');
+    if (wrongFileBanner?.dataset.sig) {
+      wrongFileDismissedSig = wrongFileBanner.dataset.sig;
+    }
+  });
+
+  const pollFileStatus = async () => {
+    if (previousState !== 'running' || document.visibilityState !== 'visible') return;
+    try {
+      const statusUrl = new URL('file_status.json', `${window.location.pathname.replace(/\/$/, '')}/`);
+      const resp = await fetch(statusUrl.pathname, { credentials: 'same-origin' });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as {
+        expectedFiles?: { name: string; exists: boolean; codeLines: number; updatedAtMs: number | null }[];
+        extraPythonFiles?: { name: string; codeLines: number }[];
+      };
+      const expected = data.expectedFiles ?? [];
+      const extraPy = data.extraPythonFiles ?? [];
+
+      const latestUpdated = expected.reduce<number | null>((acc, f) => {
+        if (f.updatedAtMs == null) return acc;
+        return acc === null || f.updatedAtMs > acc ? f.updatedAtMs : acc;
+      }, null);
+
+      if (lastSavedBadge && latestUpdated !== null) {
+        const diffSec = Math.max(0, Math.round((Date.now() - latestUpdated) / 1000));
+        lastSavedBadge.textContent =
+          diffSec < 15
+            ? 'هم‌اکنون ذخیره شد ✓'
+            : diffSec < 60
+              ? `ذخیره: ${diffSec} ثانیه پیش`
+              : `ذخیره: ${Math.round(diffSec / 60)} دقیقه پیش`;
+        lastSavedBadge.classList.remove('d-none');
+      }
+
+      const allExpectedEmpty = expected.length > 0 && expected.every((f) => f.codeLines === 0);
+      if (allExpectedEmpty && extraPy.length > 0 && wrongFileBanner && wrongFileText) {
+        const expectedNames = expected.map((f) => f.name).join('، ');
+        const extraNames = extraPy.map((f) => f.name).join('، ');
+        const sig = `${expectedNames}|${extraNames}`;
+        if (sig !== wrongFileDismissedSig) {
+          wrongFileBanner.dataset.sig = sig;
+          wrongFileText.textContent = `توجه: فایل هدف تمرین (${expectedNames}) هنوز خالی است، اما کد شما در فایل «${extraNames}» پیدا شد! برای داوری شدن، کد را به «${expectedNames}» منتقل و ذخیره کنید.`;
+          wrongFileBanner.classList.remove('d-none');
+        }
+      } else {
+        wrongFileBanner?.classList.add('d-none');
+      }
+    } catch {
+      // Ignore transient poll errors.
+    }
+  };
+
+  setInterval(() => {
+    void pollFileStatus();
+  }, 20_000);
+  window.addEventListener('focus', () => {
+    void pollFileStatus();
+  });
+
+  // Preset-aware integrity banner & soft paste nudge.
   const csrfToken = document.body.getAttribute('data-csrf-token') ?? '';
   const integrityNoticeEnabled = document.body.getAttribute('data-integrity-notice') === 'true';
-  const NOTICE_ACK_KEY = 'pl_ws_integrity_notice_ack_v1';
+  const integrityPreset = document.body.getAttribute('data-integrity-preset') ?? 'standard_homework';
+  const courseInstanceId = document.body.getAttribute('data-course-instance-id') ?? 'default';
+  const NOTICE_ACK_KEY = `pl_ws_integrity_notice_ack_v2:${courseInstanceId}`;
   const PASTE_NUDGE_THRESHOLD_CHARS = 200;
   const PASTE_NUDGE_COOLDOWN_MS = 120_000;
   let lastPasteNudgeAt = 0;
@@ -222,10 +365,14 @@ onDocumentReady(function () {
 
   const showSoftPasteNudge = (chars: number) => {
     if (!integrityNoticeEnabled || !pasteNudgeEl || !pasteNudgeTextEl) return;
+    if (integrityPreset === 'local_ide_allowed') return;
     const now = Date.now();
     if (now - lastPasteNudgeAt < PASTE_NUDGE_COOLDOWN_MS) return;
     lastPasteNudgeAt = now;
-    pasteNudgeTextEl.textContent = `قطعه کد بزرگی جای‌گذاری شد (${chars} کاراکتر). اگر از منبعی یا هوش مصنوعی ایده گرفته‌اید، حتماً منطق آن را خودتان بازنویسی کرده و درک کنید تا در بررسی اصالت مشکلی پیش نیاید.`;
+    pasteNudgeTextEl.textContent =
+      integrityPreset === 'ai_assisted_allowed'
+        ? `قطعه کد بزرگی جای‌گذاری شد (${chars} کاراکتر). حتماً منطق خط‌به‌خط آن را مرور و تست کنید تا در ارزیابی درک کد آمادگی کامل داشته باشید.`
+        : `قطعه کد بزرگی جای‌گذاری شد (${chars} کاراکتر). اگر از منبعی یا هوش مصنوعی ایده گرفته‌اید، حتماً منطق آن را خودتان بازنویسی کرده و درک کنید تا در بررسی اصالت مشکلی پیش نیاید.`;
     pasteNudgeEl.classList.remove('d-none');
     if (pasteNudgeTimer !== null) window.clearTimeout(pasteNudgeTimer);
     pasteNudgeTimer = window.setTimeout(hidePasteNudge, 9_000);
@@ -396,6 +543,30 @@ onDocumentReady(function () {
     try {
       const iframeDoc = workspaceFrame.contentDocument;
       if (!iframeDoc || workspaceFrame.src === 'about:blank') return;
+
+      // Auto-recover transient 502/504 / "Error proxying workspace request" proxy glitches.
+      const bodyText = (iframeDoc.body?.innerText ?? '').trim();
+      const looksLikeProxyError =
+        bodyText.includes('Error proxying workspace request') ||
+        (bodyText.length < 300 && /\b(502 Bad Gateway|504 Gateway Time-out)\b/i.test(bodyText));
+      if (looksLikeProxyError) {
+        if (proxyRetryCount < 3) {
+          proxyRetryCount += 1;
+          setFrameVisible('loading');
+          setMessage(`اتصال مجدد به کانتینر (تلاش ${proxyRetryCount} از ۳)...`);
+          if (proxyRetryTimer !== null) window.clearTimeout(proxyRetryTimer);
+          proxyRetryTimer = window.setTimeout(() => {
+            workspaceFrame.src = getWorkspaceContainerUrl();
+          }, proxyRetryCount * 2000);
+        } else {
+          setMessage('ارتباط پروکسی با محیط کاری ابری برقرار نشد. لطفاً دکمه راه‌اندازی مجدد را بزنید.');
+          setFrameVisible('failed');
+        }
+        return;
+      }
+
+      proxyRetryCount = 0;
+      void pollFileStatus();
 
       const handleCopyOrCut = (event: ClipboardEvent) => {
         const fromClip = event.clipboardData?.getData('text') ?? '';

@@ -42,6 +42,7 @@ onDocumentReady(() => {
       void mathjaxTypeset([container]);
       setupDisableOnSubmit(container);
       setupQuestionCopyWatermark(container);
+      setupFileEditorIntegrityNotice(container);
 
       if (container.dataset.gradingMethod === 'External') {
         const externalGrading = initializeExternalGrading({ container });
@@ -543,4 +544,66 @@ function setupQuestionCopyWatermark(container: HTMLElement): void {
     event.clipboardData.setData('text/plain', watermarked);
     event.preventDefault();
   });
+}
+
+function setupFileEditorIntegrityNotice(container: HTMLElement): void {
+  const wrap = document.getElementById('fe-integrity-notice-wrap');
+  const banner = document.getElementById('fe-integrity-banner');
+  const dismissBtn = document.getElementById('fe-integrity-banner-dismiss');
+  const nudgeEl = document.getElementById('fe-paste-nudge');
+  const nudgeTextEl = document.getElementById('fe-paste-nudge-text');
+  const nudgeClose = document.getElementById('fe-paste-nudge-close');
+  const editorRoot = container.querySelector('[id^="file-editor-"]');
+  if (!wrap || !banner || !editorRoot) return;
+
+  const preset = wrap.getAttribute('data-integrity-preset') ?? 'standard_homework';
+  const courseInstanceId = wrap.getAttribute('data-course-instance-id') ?? 'default';
+  const ackKey = `pl_fe_integrity_notice_ack_v2:${courseInstanceId}`;
+
+  wrap.classList.remove('d-none');
+  let acked = false;
+  try {
+    acked = window.localStorage.getItem(ackKey) === '1';
+  } catch {
+    // Ignore storage access errors.
+  }
+  if (!acked) {
+    banner.classList.remove('d-none');
+  }
+  dismissBtn?.addEventListener('click', () => {
+    banner.classList.add('d-none');
+    try {
+      window.localStorage.setItem(ackKey, '1');
+    } catch {
+      // Ignore storage write errors.
+    }
+  });
+
+  if (preset === 'local_ide_allowed' || !nudgeEl || !nudgeTextEl) return;
+
+  let lastNudgeAt = 0;
+  let hideTimer: number | null = null;
+  nudgeClose?.addEventListener('click', () => {
+    nudgeEl.classList.add('d-none');
+  });
+
+  editorRoot.addEventListener(
+    'paste',
+    (event: Event) => {
+      const clipEvent = event as ClipboardEvent;
+      const chars = clipEvent.clipboardData?.getData('text')?.length ?? 0;
+      if (chars < 200) return;
+      const now = Date.now();
+      if (now - lastNudgeAt < 120_000) return;
+      lastNudgeAt = now;
+      nudgeTextEl.textContent =
+        preset === 'ai_assisted_allowed'
+          ? `قطعه کد بزرگی جای‌گذاری شد (${chars} کاراکتر). حتماً منطق آن را پیش از ارسال مرور و آزمایش کنید.`
+          : `قطعه کد بزرگی جای‌گذاری شد (${chars} کاراکتر). اگر از منبعی یا هوش مصنوعی ایده گرفته‌اید، خودتان منطق را بازنویسی کنید تا در بررسی اصالت مشکلی پیش نیاید.`;
+      nudgeEl.classList.remove('d-none');
+      if (hideTimer !== null) window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => nudgeEl.classList.add('d-none'), 9_000);
+    },
+    true,
+  );
 }

@@ -433,3 +433,145 @@ export async function recordWorkspaceTelemetryBatch(
     await recordWorkspaceTelemetryEvent(workspaceId, item);
   }
 }
+
+export interface WorkspaceExpectedFileStatus {
+  name: string;
+  exists: boolean;
+  codeLines: number;
+  updatedAtMs: number | null;
+}
+
+export interface WorkspaceExtraPythonFile {
+  name: string;
+  codeLines: number;
+}
+
+export interface WorkspaceFileStatusResult {
+  expectedFiles: WorkspaceExpectedFileStatus[];
+  extraPythonFiles: WorkspaceExtraPythonFile[];
+}
+
+function countNonTrivialCodeLines(contentText: string): number {
+  let count = 0;
+  for (const line of contentText.split(/\r\n|\r|\n/)) {
+    const trimmed = line.trim();
+    if (trimmed.length > 0 && !trimmed.startsWith('#')) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export async function getAssessmentIntegrityPreset(assessmentId: string): Promise<string> {
+  try {
+    const row = await sqldb.queryOptionalRow(
+      sql.select_assessment_integrity_preset,
+      { assessment_id: assessmentId },
+      z.object({ scoring_preset: z.string() }),
+    );
+    return row?.scoring_preset ?? 'standard_homework';
+  } catch {
+    return 'standard_homework';
+  }
+}
+
+export async function getWorkspaceFileStatus(
+  workspaceId: string,
+): Promise<WorkspaceFileStatusResult> {
+  const empty: WorkspaceFileStatusResult = { expectedFiles: [], extraPythonFiles: [] };
+  try {
+    const ctx = await sqldb.queryOptionalRow(
+      sql.select_workspace_integrity_context,
+      { workspace_id: workspaceId },
+      WorkspaceIntegrityContextSchema,
+    );
+    if (!ctx) return empty;
+
+    const expectedNames = (ctx.workspace_graded_files ?? [])
+      .slice(0, MAX_SNAPSHOT_FILES)
+      .map((f) => normalizeSnapshotFileName(f))
+      .filter((f) => f.length > 0);
+
+    const remoteDir = path.join(
+      config.workspaceHomeDirRoot,
+      `workspace-${ctx.workspace_id}-${ctx.workspace_version}`,
+      'current',
+    );
+    const resolvedRoot = path.resolve(remoteDir);
+    let realRoot: string;
+    try {
+      realRoot = await fsPromises.realpath(remoteDir);
+    } catch {
+      return {
+        expectedFiles: expectedNames.map((name) => ({
+          name,
+          exists: false,
+          codeLines: 0,
+          updatedAtMs: null,
+        })),
+        extraPythonFiles: [],
+      };
+    }
+
+    const inspectFile = async (
+      relPath: string,
+    ): Promise<{ exists: boolean; codeLines: number; updatedAtMs: number | null }> => {
+      const targetPath = path.resolve(remoteDir, relPath);
+      if (!targetPath.startsWith(`${resolvedRoot}${path.sep}`)) {
+        return { exists: false, codeLines: 0, updatedAtMs: null };
+      }
+      try {
+        const lstat = await fsPromises.lstat(targetPath);
+        if (lstat.isSymbolicLink() || !lstat.isFile() || lstat.size > MAX_SNAPSHOT_FILE_BYTES) {
+          return { exists: false, codeLines: 0, updatedAtMs: null };
+        }
+        const realTarget = await fsPromises.realpath(targetPath);
+        if (!realTarget.startsWith(`${realRoot}${path.sep}`)) {
+          return { exists: false, codeLines: 0, updatedAtMs: null };
+        }
+        const buf = await fsPromises.readFile(realTarget);
+        if (buf.includes(0)) {
+          return { exists: true, codeLines: 0, updatedAtMs: Math.round(lstat.mtimeMs) };
+        }
+        return {
+          exists: true,
+          codeLines: countNonTrivialCodeLines(buf.toString('utf8')),
+          updatedAtMs: Math.round(lstat.mtimeMs),
+        };
+      } catch {
+        return { exists: false, codeLines: 0, updatedAtMs: null };
+      }
+    };
+
+    const expectedFiles: WorkspaceExpectedFileStatus[] = await Promise.all(
+      expectedNames.map(async (name) => ({
+        name,
+        ...(await inspectFile(name)),
+      })),
+    );
+
+    const expectedSet = new Set(expectedNames.map((n) => n.toLowerCase()));
+    const extraPythonFiles: WorkspaceExtraPythonFile[] = [];
+    try {
+      const dirEntries = await fsPromises.readdir(remoteDir, { withFileTypes: true });
+      for (const entry of dirEntries.slice(0, 30)) {
+        if (!entry.isFile()) continue;
+        const name = entry.name;
+        if (!name.toLowerCase().endsWith('.py')) continue;
+        if (name.startsWith('.') || name.startsWith('test_')) continue;
+        if (expectedSet.has(name.toLowerCase())) continue;
+        const info = await inspectFile(name);
+        if (info.exists && info.codeLines > 0) {
+          extraPythonFiles.push({ name, codeLines: info.codeLines });
+        }
+      }
+    } catch {
+      // Directory scan best-effort
+    }
+
+    return { expectedFiles, extraPythonFiles };
+  } catch (err) {
+    logger.error(`Error inspecting file status for workspace ${workspaceId}`, err);
+    return empty;
+  }
+}

@@ -34,6 +34,7 @@ import {
   setSpotlightOptIn,
 } from '../../lib/student-phase3.js';
 import { getCanonicalHost } from '../../lib/url.js';
+import { getAssessmentIntegrityPreset } from '../../lib/workspace-integrity.js';
 import clientFingerprint from '../../middlewares/clientFingerprint.js';
 import { enterpriseOnly } from '../../middlewares/enterpriseOnly.js';
 import { logPageView } from '../../middlewares/logPageView.js';
@@ -578,12 +579,19 @@ router.get(
       !res.locals.authz_result.active ||
       Boolean(res.locals.authz_data.has_course_instance_permission_view);
 
+    const hasInlineFileEditor = Boolean(renderState?.questionHtml?.includes('file-editor-'));
+    const showFileEditorIntegrityNotice =
+      isHomework &&
+      hasInlineFileEditor &&
+      !res.locals.authz_data.authn_has_course_instance_permission_view;
+
     const [
       questionStatsMap,
       gamificationProfile,
       speedComparison,
       instanceKudos,
       spotlightSolutions,
+      integrityPreset,
     ] = await Promise.all([
       questionStatsEnabled
         ? getAssessmentQuestionStats({
@@ -618,6 +626,9 @@ router.get(
             limit: 3,
           }).catch(() => [])
         : Promise.resolve([]),
+      showFileEditorIntegrityNotice
+        ? getAssessmentIntegrityPreset(res.locals.assessment.id)
+        : Promise.resolve('standard_homework'),
     ]);
 
     const questionStat = questionStatsMap?.get(res.locals.assessment_question.id) ?? null;
@@ -711,6 +722,8 @@ router.get(
           renderState.submissions.length > 0,
         canToggleSpotlight:
           taKudosEnabled && idsEqual(res.locals.user.id, res.locals.authn_user.id),
+        showFileEditorIntegrityNotice,
+        integrityPreset,
       }),
     );
   }),

@@ -58,5 +58,8 @@ def parse(element_html: str, data: pl.QuestionData) -> None:
     if missing_files and not submitted_file_names:
         pl.add_files_format_error(
             data,
-            f"فایل‌های الزامی زیر یافت نشدند: {', '.join(missing_files)}",
+            (
+                f"فایل الزامی «{', '.join(missing_files)}» ذخیره نشده یا خالی است! "
+                "لطفاً در VS Code دقیقاً همین فایل را ویرایش و با Ctrl+S / Cmd+S ذخیره کنید و سپس دوباره ارسال را بزنید."
+            ),
         )

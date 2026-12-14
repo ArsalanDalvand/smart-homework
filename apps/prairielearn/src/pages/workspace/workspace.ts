@@ -9,6 +9,8 @@ import * as workspaceUtils from '@prairielearn/workspace-utils';
 import { config } from '../../lib/config.js';
 import {
   captureWorkspaceSnapshotsFromDisk,
+  getAssessmentIntegrityPreset,
+  getWorkspaceFileStatus,
   recordWorkspaceTelemetryBatch,
 } from '../../lib/workspace-integrity.js';
 import { selectVariantIdForWorkspace } from '../../models/workspace.js';
@@ -58,6 +60,18 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
       }
 
       const navTitleHref = await getNavTitleHref(res, publicQuestionEndpoint);
+      const integrityPreset =
+        !publicQuestionEndpoint && res.locals.assessment?.id
+          ? await getAssessmentIntegrityPreset(res.locals.assessment.id)
+          : 'standard_homework';
+      const expectedFiles: string[] = Array.isArray(res.locals.question?.workspace_graded_files)
+        ? res.locals.question.workspace_graded_files.filter(
+            (f: unknown): f is string => typeof f === 'string' && f.trim().length > 0,
+          )
+        : [];
+      const courseInstanceId = res.locals.course_instance?.id
+        ? String(res.locals.course_instance.id)
+        : 'preview';
 
       res.send(
         Workspace({
@@ -74,9 +88,20 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
             { workspace_id: res.locals.workspace_id.toString() },
             config.secretKey,
           ),
+          integrityPreset,
+          courseInstanceId,
+          expectedFiles,
           resLocals: res.locals,
         }),
       );
+    }),
+  );
+
+  router.get(
+    '/file_status.json',
+    asyncHandler(async (_req, res) => {
+      const status = await getWorkspaceFileStatus(String(res.locals.workspace_id));
+      res.json(status);
     }),
   );
 

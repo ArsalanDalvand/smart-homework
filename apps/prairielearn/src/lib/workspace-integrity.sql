@@ -136,3 +136,13 @@ ORDER BY
   heartbeat_at DESC NULLS LAST
 LIMIT
   200;
+
+-- BLOCK select_assessment_integrity_preset
+SELECT
+  COALESCE(scoring_preset, 'standard_homework') AS scoring_preset
+FROM
+  assessment_integrity_settings
+WHERE
+  assessment_id = $assessment_id
+LIMIT
+  1;
