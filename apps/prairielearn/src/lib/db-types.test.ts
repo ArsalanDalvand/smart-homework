@@ -13,6 +13,7 @@ const schemaNameOverrides: Record<string, string | null> = {
   institution_settings: 'InstitutionSettingsSchema',
   last_accesses: 'LastAccessSchema',
   query_runs: 'QueryRunSchema',
+  student_submission_kudos: 'StudentSubmissionKudosSchema',
   time_series: 'TimeSeriesSchema',
   user_settings: 'UserSettingsSchema',
 };
