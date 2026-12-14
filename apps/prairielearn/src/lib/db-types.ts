@@ -412,6 +412,8 @@ export type AlternativeGroup = z.infer<typeof AlternativeGroupSchema>;
 export const AlternativePoolSchema = AlternativeGroupSchema;
 export type AlternativePool = AlternativeGroup;
 
+export const AssessmentIntegrityRunSchema = null;
+export const AssessmentIntegritySettingSchema = null;
 export const AssessmentScoreLogSchema = null;
 export const AssessmentStateLogSchema = null;
 
@@ -1221,6 +1223,9 @@ export const InstitutionAdministratorSchema = z.object({
 });
 export type InstitutionAdministrator = z.infer<typeof InstitutionAdministratorSchema>;
 
+export const IntegrityQuestionFingerprintSchema = null;
+export const IntegrityQuestionReferenceSchema = null;
+
 export const IntegrityReviewAuditLogSchema = z.object({
   assessment_id: IdSchema,
   changed_by_user_id: IdSchema.nullable(),
@@ -1238,6 +1243,11 @@ export const IntegrityReviewAuditLogSchema = z.object({
   user_id_b: IdSchema.nullable(),
 });
 export type IntegrityReviewAuditLog = z.infer<typeof IntegrityReviewAuditLogSchema>;
+
+export const IntegritySimilarityPairSchema = null;
+export const IntegrityStudentExperienceFlagSchema = null;
+export const IntegrityStudentSignalSchema = null;
+export const IntegrityWhitelistedPairSchema = null;
 
 export const IssueSchema = z.object({
   assessment_id: IdSchema.nullable(),
@@ -1905,6 +1915,7 @@ export const WorkspaceHostSchema = z.object({
 });
 export type WorkspaceHost = z.infer<typeof WorkspaceHostSchema>;
 
+export const WorkspaceCodeSnapshotSchema = null;
 export const WorkspaceHostLogSchema = null;
 
 export const WorkspaceLogSchema = z.object({
@@ -1916,6 +1927,8 @@ export const WorkspaceLogSchema = z.object({
   workspace_id: IdSchema,
 });
 export type WorkspaceLog = z.infer<typeof WorkspaceLogSchema>;
+
+export const WorkspaceTelemetryEventSchema = null;
 
 export const ZoneSchema = z.object({
   advance_score_perc: z.number().nullable(),
@@ -1957,6 +1970,8 @@ export const TableNames = [
   'assessment_access_rules',
   'assessment_instance_crossed_lockpoints',
   'assessment_instances',
+  'assessment_integrity_runs',
+  'assessment_integrity_settings',
   'assessment_modules',
   'assessment_question_role_permissions',
   'assessment_questions',
@@ -2007,7 +2022,13 @@ export const TableNames = [
   'institution_authn_providers',
   'institution_settings',
   'institutions',
+  'integrity_question_fingerprints',
+  'integrity_question_references',
   'integrity_review_audit_logs',
+  'integrity_similarity_pairs',
+  'integrity_student_experience_flags',
+  'integrity_student_signals',
+  'integrity_whitelisted_pairs',
   'issues',
   'job_sequences',
   'jobs',
@@ -2058,9 +2079,11 @@ export const TableNames = [
   'user_settings',
   'users',
   'variants',
+  'workspace_code_snapshots',
   'workspace_host_logs',
   'workspace_hosts',
   'workspace_logs',
+  'workspace_telemetry_events',
   'workspaces',
   'zones',
 ] as const;
