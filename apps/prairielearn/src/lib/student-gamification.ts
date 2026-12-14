@@ -796,14 +796,14 @@ export function buildAchievements(params: {
       progressText: accuracyEligible
         ? accTier.nextTarget !== null
           ? `دقت فعلی: ${toPersianDigits(params.acceptanceRate)}٪ (هدف بعدی: ${toPersianDigits(accTier.nextTarget)}٪)`
-          : `دقت درخشان: ${toPersianDigits(params.acceptanceRate)}٪`
+          : `دقت عالی: ${toPersianDigits(params.acceptanceRate)}٪`
         : `${toPersianDigits(params.totalSubmissions)} از ۱۵ ارسال لازم برای سنجش دقت`,
       rarityWeight: 68,
     },
     {
       id: 'verified-crafter',
       title: 'Verified Crafter',
-      description: 'حل سوالات کدنویسی با فرآیند نگارش اصیل در محیط کاری ابری',
+      description: 'حل سوالات کدنویسی در محیط VS Code بدون مورد مشکوک',
       secretHint: null,
       category: 'tiered',
       iconClass: 'bi bi-patch-check-fill',
@@ -812,14 +812,14 @@ export function buildAchievements(params: {
       tierTargets: [3, 8, 16, 30],
       progressText:
         craftTier.nextTarget !== null
-          ? `${toPersianDigits(craftVal)} از ${toPersianDigits(craftTier.nextTarget)} سوال اصیل`
-          : `${toPersianDigits(craftVal)} سوال اصیل`,
+          ? `${toPersianDigits(craftVal)} از ${toPersianDigits(craftTier.nextTarget)} سوال تاییدشده`
+          : `${toPersianDigits(craftVal)} سوال تاییدشده`,
       rarityWeight: craftTier.tier === 'diamond' ? 96 : craftTier.tier === 'gold' ? 84 : 66,
     },
     {
       id: 'optimizer',
       title: 'Optimizer',
-      description: 'کسب تاج سرعت اجرا، کمترین حافظه یا تمیزترین ساختار AST در کلاس',
+      description: 'ثبت بهترین سرعت اجرا، کمترین حافظه یا خواناترین کد در کلاس',
       secretHint: null,
       category: 'tiered',
       iconClass: 'bi bi-speedometer2',
@@ -828,8 +828,8 @@ export function buildAchievements(params: {
       tierTargets: [1, 3, 6, 12],
       progressText:
         optimizerTier.nextTarget !== null
-          ? `${toPersianDigits(optimizerVal)} از ${toPersianDigits(optimizerTier.nextTarget)} تاج بهینگی`
-          : `${toPersianDigits(optimizerVal)} تاج بهینگی`,
+          ? `${toPersianDigits(optimizerVal)} از ${toPersianDigits(optimizerTier.nextTarget)} رکورد کارایی`
+          : `${toPersianDigits(optimizerVal)} رکورد کارایی`,
       rarityWeight: optimizerTier.tier === 'diamond' ? 97 : optimizerTier.tier === 'gold' ? 86 : 69,
     },
   ];
@@ -981,8 +981,8 @@ const NEXT_UNLOCK_UNITS: Record<string, string> = {
   'syntax-clean': 'ارسال پیاپی بدون خطای نحوی',
   'bonus-hunter': 'سری بونوس‌دار',
   'topic-master': 'مبحث تکمیل‌شده',
-  'verified-crafter': 'سوال با نگارش اصیل',
-  optimizer: 'تاج بهینگی کد',
+  'verified-crafter': 'سوال تاییدشده',
+  optimizer: 'رکورد کارایی',
 };
 
 export function computeNextUnlockHint(
@@ -2080,7 +2080,7 @@ export async function getCohortGamificationBundle({
         efficiencyCandidates.push({
           userId: row.user_id,
           displayName: row.display_name,
-          metricLabel: `${toPersianDigits(efficiencyCrownsCount)} تاج بهینگی`,
+          metricLabel: `${toPersianDigits(efficiencyCrownsCount)} رکورد کارایی`,
           metricValue: efficiencyCrownsCount,
         });
       }
@@ -2090,7 +2090,7 @@ export async function getCohortGamificationBundle({
         craftCandidates.push({
           userId: row.user_id,
           displayName: row.display_name,
-          metricLabel: `${toPersianDigits(row.verified_craft_count)} نگارش اصیل · ${toPersianDigits(row.ta_kudos_count)} تحسین`,
+          metricLabel: `${toPersianDigits(row.verified_craft_count)} تاییدشده · ${toPersianDigits(row.ta_kudos_count)} تحسین`,
           metricValue: craftScore,
         });
         craftLeaderboardRaw.push({

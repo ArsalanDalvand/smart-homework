@@ -379,9 +379,9 @@ export function StudentLeaderboard({
       view === 'league'
         ? 'لیگ هفتگی'
         : view === 'efficiency'
-          ? 'رتبه‌بندی کارایی و کیفیت کد'
+          ? 'کارایی کد'
           : view === 'craft'
-            ? 'تالار نگارش اصیل'
+            ? 'کدهای تاییدشده'
             : 'جدول امتیازات',
     navContext: {
       type: 'student',
@@ -438,20 +438,20 @@ export function StudentLeaderboard({
                 href={`${urlPrefix}/leaderboard?view=league`}
                 className={`sh-filter-pill ${view === 'league' ? 'is-active' : ''}`}
               >
-                🏟️ لیگ هفتگی (Weekly League)
+                لیگ هفتگی
               </a>
             )}
             <a
               href={`${urlPrefix}/leaderboard?view=efficiency`}
               className={`sh-filter-pill ${view === 'efficiency' ? 'is-active' : ''}`}
             >
-              ⚡ بهینگی و کیفیت کد
+              کارایی کد
             </a>
             <a
               href={`${urlPrefix}/leaderboard?view=craft`}
               className={`sh-filter-pill ${view === 'craft' ? 'is-active' : ''}`}
             >
-              🛡️ تالار نگارش اصیل
+              کدهای تاییدشده
             </a>
             {view === 'overall' && data.assessments.length > 0 && (
               <>
@@ -476,12 +476,12 @@ export function StudentLeaderboard({
           <div className="alert alert-success bg-success-subtle border-success-subtle d-flex flex-wrap align-items-center justify-content-between gap-2 py-2 px-3 mb-4 small">
             <span>
               <i className="bi bi-shield-check me-2" aria-hidden="true" />
-              <strong>نبض سلامت علمی کلاس:</strong>{' '}
+              <strong>وضعیت ارسال‌های کلاس:</strong>{' '}
               <span className="sh-tabular fw-bold">{toPersianDigits(integrityPulse.cleanPerc)}٪</span>{' '}
-              از ارسال‌های تحلیل‌شده این ترم با فرآیند نگارش اصیل ثبت شده‌اند.
+              از ارسال‌های بررسی‌شده این ترم بدون مورد مشکوک ثبت شده‌اند.
             </span>
             <span className="text-body-secondary sh-tabular">
-              بر اساس {toPersianDigits(integrityPulse.totalAnalyzed)} ارزیابی کدنویسی (بدون نمایش نام افراد)
+              بر اساس {toPersianDigits(integrityPulse.totalAnalyzed)} ارزیابی
             </span>
           </div>
         )}
@@ -492,10 +492,10 @@ export function StudentLeaderboard({
               <div>
                 <h2 className="se-card-title">
                   <i className="bi bi-speedometer2 text-success" aria-hidden="true" />
-                  <span>برترین‌های سرعت، حافظه و کد تمیز</span>
+                  <span>کارایی و کیفیت کد</span>
                 </h2>
                 <div className="se-card-subtitle mt-1">
-                  رتبه‌بندی فقط بر اساس تاج‌های کارایی واقعی (⚡ سرعت، 🧠 حافظه، ✨ ساختار AST) و میانگین صدک سرعت در سوالات کدنویسی
+                  مقایسه بر اساس رکورد سرعت اجرا، مصرف حافظه و خوانایی کد در تمرین‌های کدنویسی
                 </div>
               </div>
             </div>
@@ -505,14 +505,14 @@ export function StudentLeaderboard({
               </div>
             ) : (
               <div className="table-responsive">
-                <table className="table table-hover sh-question-table mb-0" aria-label="رتبه‌بندی بهینگی کد">
+                <table className="table table-hover sh-question-table mb-0" aria-label="رتبه‌بندی کارایی کد">
                   <thead>
                     <tr>
                       <th className="text-center">رتبه</th>
                       <th>دانشجو</th>
-                      <th className="text-center">تاج‌های بهینگی</th>
+                      <th className="text-center">رکوردها</th>
                       <th className="text-center">سوالات کدنویسی</th>
-                      <th className="text-center">میانگین صدک سرعت</th>
+                      <th className="text-center">مقایسه سرعت</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -542,14 +542,17 @@ export function StudentLeaderboard({
                           </td>
                           <td className="text-center align-middle">
                             <div className="d-inline-flex flex-wrap gap-1 justify-content-center sh-tabular">
-                              <span className="sh-crown-chip sh-crown-speed" title="تاج سرعت">
-                                ⚡ {toPersianDigits(entry.speedCrowns)}
+                              <span className="sh-crown-chip sh-crown-speed" title="رکورد سرعت">
+                                <i className="bi bi-lightning-charge me-1" aria-hidden="true" />
+                                {toPersianDigits(entry.speedCrowns)}
                               </span>
-                              <span className="sh-crown-chip sh-crown-memory" title="تاج حافظه">
-                                🧠 {toPersianDigits(entry.memoryCrowns)}
+                              <span className="sh-crown-chip sh-crown-memory" title="رکورد حافظه">
+                                <i className="bi bi-memory me-1" aria-hidden="true" />
+                                {toPersianDigits(entry.memoryCrowns)}
                               </span>
-                              <span className="sh-crown-chip sh-crown-clean" title="تاج کد تمیز AST">
-                                ✨ {toPersianDigits(entry.cleanCrowns)}
+                              <span className="sh-crown-chip sh-crown-clean" title="کد خوانا">
+                                <i className="bi bi-code-square me-1" aria-hidden="true" />
+                                {toPersianDigits(entry.cleanCrowns)}
                               </span>
                             </div>
                           </td>
@@ -579,27 +582,27 @@ export function StudentLeaderboard({
               <div>
                 <h2 className="se-card-title">
                   <i className="bi bi-patch-check-fill text-primary" aria-hidden="true" />
-                  <span>تالار افتخار نگارش اصیل (<span className="sh-en-term">Verified Craft</span>)</span>
+                  <span>کدهای تاییدشده</span>
                 </h2>
                 <div className="se-card-subtitle mt-1">
-                  قدردانی مثبت از دانشجویانی که تمرین‌ها را با روند نگارش واقعی در VS Code و تایید کادر آموزشی به سرانجام رسانده‌اند
+                  دانشجویانی که تمرین‌ها را در محیط VS Code حل کرده و تایید دستیاران آموزشی را گرفته‌اند
                 </div>
               </div>
             </div>
             {(cohortBundle?.craftLeaderboard.length ?? 0) === 0 ? (
               <div className="p-4 text-center text-body-secondary">
-                هنوز رکورد نگارش اصیل در این ترم ثبت نشده است.
+                هنوز موردی در این ترم ثبت نشده است.
               </div>
             ) : (
               <div className="table-responsive">
-                <table className="table table-hover sh-question-table mb-0" aria-label="تالار نگارش اصیل">
+                <table className="table table-hover sh-question-table mb-0" aria-label="کدهای تاییدشده">
                   <thead>
                     <tr>
                       <th className="text-center">رتبه</th>
                       <th>دانشجو</th>
-                      <th className="text-center">حل با نگارش اصیل</th>
-                      <th className="text-center">تحسین کد تمیز TA</th>
-                      <th className="text-center">امتیاز اصالت</th>
+                      <th className="text-center">حل تاییدشده</th>
+                      <th className="text-center">تحسین TA</th>
+                      <th className="text-center">امتیاز</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -635,7 +638,8 @@ export function StudentLeaderboard({
                           <td className="text-center align-middle sh-tabular">
                             {entry.taKudosCount > 0 ? (
                               <span className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">
-                                🏆 {toPersianDigits(entry.taKudosCount)} تحسین
+                                <i className="bi bi-award me-1" aria-hidden="true" />
+                                {toPersianDigits(entry.taKudosCount)} تحسین
                               </span>
                             ) : (
                               <span className="text-body-secondary small">۰</span>
@@ -726,14 +730,11 @@ export function StudentLeaderboard({
 
             {/* Hall of Fame Spotlight */}
             {showHallOfFame && cohortBundle && (
-              <section className="mb-4" aria-label="تالار افتخار">
+              <section className="mb-4" aria-label="برترین‌های کلاس">
                 <div className="d-flex align-items-center justify-content-between mb-2">
                   <h2 className="h6 fw-bold mb-0 d-flex align-items-center gap-2">
-                    <i className="bi bi-stars text-warning" aria-hidden="true" />
-                    <span className="sh-en-term">Hall of Fame</span>
-                    <span className="small text-body-secondary fw-normal">
-                      — برترین‌های بخش‌های مختلف
-                    </span>
+                    <i className="bi bi-award text-warning" aria-hidden="true" />
+                    <span>برترین‌های کلاس</span>
                   </h2>
                 </div>
                 <div className="sh-hof-grid">
@@ -741,43 +742,43 @@ export function StudentLeaderboard({
                     entries={cohortBundle.hallOfFame.risingStars}
                     iconClass="bi bi-graph-up-arrow"
                     showCodingPassport={showCodingPassport}
-                    subtitle="بیشترین حل سوال در ۷ روز اخیر"
-                    title="Rising Stars"
+                    subtitle="بیشترین سوال حل‌شده در ۷ روز اخیر"
+                    title="پیشرفت هفته"
                   />
                   <HallOfFameCard
                     entries={cohortBundle.hallOfFame.accuracyKings}
                     iconClass="bi bi-crosshair"
                     showCodingPassport={showCodingPassport}
-                    subtitle="بالاترین نرخ قبولی و One-Shot"
-                    title="Accuracy Kings"
+                    subtitle="بالاترین نرخ قبولی در اولین ارسال"
+                    title="دقیق‌ترین‌ها"
                   />
                   <HallOfFameCard
                     entries={cohortBundle.hallOfFame.streakLegends}
                     iconClass="bi bi-fire"
                     showCodingPassport={showCodingPassport}
-                    subtitle="طولانی‌ترین زنجیره فعالیت روزانه"
-                    title="Streak Legends"
+                    subtitle="طولانی‌ترین فعالیت روزانه پیاپی"
+                    title="بیشترین تداوم"
                   />
                   <HallOfFameCard
                     entries={cohortBundle.hallOfFame.firstBloodHunters}
                     iconClass="bi bi-lightning-charge"
                     showCodingPassport={showCodingPassport}
-                    subtitle="بیشترین تعداد حل به عنوان نفر اول"
-                    title="First Blood Hunters"
+                    subtitle="بیشترین ثبت اولین پاسخ درست"
+                    title="اولین حل‌کننده‌ها"
                   />
                   <HallOfFameCard
                     entries={cohortBundle.hallOfFame.efficiencyMasters}
                     iconClass="bi bi-speedometer2"
                     showCodingPassport={showCodingPassport}
-                    subtitle="بیشترین تاج‌های سرعت، حافظه و کد تمیز"
-                    title="Efficiency Masters"
+                    subtitle="بیشترین رکورد سرعت، حافظه و خوانایی"
+                    title="بهینه‌ترین کدها"
                   />
                   <HallOfFameCard
                     entries={cohortBundle.hallOfFame.verifiedCrafters}
                     iconClass="bi bi-patch-check"
                     showCodingPassport={showCodingPassport}
-                    subtitle="بیشترین نگارش اصیل و تحسین کد تمیز"
-                    title="Verified Crafters"
+                    subtitle="بیشترین حل تاییدشده و تحسین TA"
+                    title="کدهای تاییدشده"
                   />
                 </div>
               </section>

@@ -130,8 +130,9 @@ export function StudentInstanceQuestion({
               dir="rtl"
               title="سریع‌ترین کد: ${efficiencyCrowns.speedCrown.displayName} (${efficiencyCrowns.speedCrown.metricLabel})"
             >
-              ⚡ ${efficiencyCrowns.speedCrown.userId === resLocals.user.id
-                ? 'سریع‌ترین: شما!'
+              <i class="bi bi-lightning-charge" aria-hidden="true"></i>
+              ${efficiencyCrowns.speedCrown.userId === resLocals.user.id
+                ? 'سریع‌ترین: شما'
                 : efficiencyCrowns.speedCrown.displayName}
             </span>`
           : ''}
@@ -141,8 +142,9 @@ export function StudentInstanceQuestion({
               dir="rtl"
               title="کم‌مصرف‌ترین حافظه: ${efficiencyCrowns.memoryCrown.displayName} (${efficiencyCrowns.memoryCrown.metricLabel})"
             >
-              🧠 ${efficiencyCrowns.memoryCrown.userId === resLocals.user.id
-                ? 'کم‌حافظه‌ترین: شما!'
+              <i class="bi bi-memory" aria-hidden="true"></i>
+              ${efficiencyCrowns.memoryCrown.userId === resLocals.user.id
+                ? 'کم‌مصرف‌ترین: شما'
                 : efficiencyCrowns.memoryCrown.displayName}
             </span>`
           : ''}
@@ -150,10 +152,11 @@ export function StudentInstanceQuestion({
           ? html`<span
               class="sh-crown-chip sh-crown-clean"
               dir="rtl"
-              title="تمیزترین ساختار کد: ${efficiencyCrowns.cleanCrown.displayName} (${efficiencyCrowns.cleanCrown.metricLabel})"
+              title="خواناترین کد: ${efficiencyCrowns.cleanCrown.displayName} (${efficiencyCrowns.cleanCrown.metricLabel})"
             >
-              ✨ ${efficiencyCrowns.cleanCrown.userId === resLocals.user.id
-                ? 'تمیزترین کد: شما!'
+              <i class="bi bi-code-square" aria-hidden="true"></i>
+              ${efficiencyCrowns.cleanCrown.userId === resLocals.user.id
+                ? 'خواناترین: شما'
                 : efficiencyCrowns.cleanCrown.displayName}
             </span>`
           : ''}
@@ -375,16 +378,16 @@ export function StudentInstanceQuestion({
                     >
                       <span class="fw-bold small d-flex align-items-center gap-2 text-body">
                         <i class="bi bi-speedometer2 text-success" aria-hidden="true"></i>
-                        <span>عملکرد و کیفیت ساختار کد (<span class="sh-en-term">Code Craft</span>)</span>
+                        <span>عملکرد و خوانایی کد</span>
                       </span>
                       ${
                         isVerifiedCraft
                           ? html`<span
                               class="sh-verified-craft-chip"
-                              title="فرآیند نگارش این سوال در محیط کار ابری به‌عنوان کار اصیل تأیید شد"
+                              title="ثبت‌شده در محیط VS Code بدون مورد مشکوک"
                             >
                               <i class="bi bi-patch-check-fill" aria-hidden="true"></i>
-                              <span>فرآیند نگارش اصیل ثبت شد (+۲۵ XP)</span>
+                              <span>تایید شده در VS Code (+۲۵ XP)</span>
                             </span>`
                           : ''
                       }
@@ -396,7 +399,7 @@ export function StudentInstanceQuestion({
                               <div class="col-md-4">
                                 <div class="sh-craft-metric">
                                   <div class="text-body-secondary mb-1">
-                                    ⚡ سرعت اجرا
+                                    <i class="bi bi-lightning-charge me-1" aria-hidden="true"></i>سرعت اجرا
                                   </div>
                                   <div class="fw-bold sh-tabular" dir="ltr">
                                     ${
@@ -417,7 +420,7 @@ export function StudentInstanceQuestion({
                               <div class="col-md-4">
                                 <div class="sh-craft-metric">
                                   <div class="text-body-secondary mb-1">
-                                    🧠 اوج حافظه
+                                    <i class="bi bi-memory me-1" aria-hidden="true"></i>مصرف حافظه
                                   </div>
                                   <div class="fw-bold sh-tabular" dir="ltr">
                                     ${
@@ -438,7 +441,7 @@ export function StudentInstanceQuestion({
                               <div class="col-md-4">
                                 <div class="sh-craft-metric">
                                   <div class="d-flex align-items-center justify-content-between mb-1">
-                                    <span class="text-body-secondary">💎 ساختار AST</span>
+                                    <span class="text-body-secondary"><i class="bi bi-code-square me-1" aria-hidden="true"></i>ساختار کد</span>
                                     <span
                                       class="badge ${
                                         efficiencyComparison.craftQuality === 'excellent'
