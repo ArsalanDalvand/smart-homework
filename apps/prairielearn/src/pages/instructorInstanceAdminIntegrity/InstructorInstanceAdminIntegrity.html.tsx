@@ -46,7 +46,7 @@ function AssessmentRiskTrendChart({
   const plotH = height - padTop - padBottom;
   const getValues = (a: AssessmentOverviewRow) => {
     if (mode === 'pct') {
-      const denom = Math.max(1, a.total_students);
+      const denom = Math.max(1, a.total_submissions);
       return {
         high: Math.round((a.high_risk_count / denom) * 100),
         med: Math.round((a.medium_risk_count / denom) * 100),

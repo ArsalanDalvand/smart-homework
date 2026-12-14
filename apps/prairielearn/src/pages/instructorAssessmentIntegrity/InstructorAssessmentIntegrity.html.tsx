@@ -3293,75 +3293,72 @@ export function InstructorAssessmentIntegrity({
                                     دفاع شفاهی
                                   </Button>
                                 )}
-                                {sig.submission_id &&
-                                  run(() => {
-                                    const kudosEntry = awardedKudosMap.get(sig.submission_id);
-                                    if (kudosEntry) {
-                                      return (
-                                        <span className="d-inline-flex align-items-center gap-1">
-                                          <OverlayTrigger
-                                            placement="top"
-                                            popover={{
-                                              header: 'تشویق کد اصیل',
-                                              body: (
-                                                <div className="small">
-                                                  <div>
-                                                    {kudosEntry.note || 'کدنویسی اصیل و تمیز'}
+                                {run(() => {
+                                  const submissionId = sig.submission_id;
+                                  if (!submissionId) return null;
+                                  const kudosEntry = awardedKudosMap.get(submissionId);
+                                  if (kudosEntry) {
+                                    return (
+                                      <span className="d-inline-flex align-items-center gap-1">
+                                        <OverlayTrigger
+                                          placement="top"
+                                          popover={{
+                                            header: 'تشویق کد اصیل',
+                                            body: (
+                                              <div className="small">
+                                                <div>{kudosEntry.note || 'کدنویسی اصیل و تمیز'}</div>
+                                                {kudosEntry.awarded_by_name && (
+                                                  <div className="text-muted mt-1">
+                                                    ثبت‌کننده: {kudosEntry.awarded_by_name}
                                                   </div>
-                                                  {kudosEntry.awarded_by_name && (
-                                                    <div className="text-muted mt-1">
-                                                      ثبت‌کننده: {kudosEntry.awarded_by_name}
-                                                    </div>
-                                                  )}
-                                                </div>
-                                              ),
-                                            }}
-                                            trigger={['hover', 'focus']}
-                                          >
-                                            <Badge
-                                              bg="success"
-                                              className="py-1 px-2"
-                                              style={{ cursor: 'pointer' }}
-                                            >
-                                              <i className="bi bi-award me-1" aria-hidden="true" />
-                                              تشویق شد
-                                            </Badge>
-                                          </OverlayTrigger>
-                                          {canEdit && (
-                                            <Button
-                                              size="sm"
-                                              variant="outline-danger"
-                                              className="py-0 px-1"
-                                              title="لغو تشویق"
-                                              disabled={awardingKudosId === sig.submission_id}
-                                              onClick={() =>
-                                                void handleRevokeKudos(sig.submission_id!)
-                                              }
-                                            >
-                                              <i className="bi bi-x" aria-hidden="true" />
-                                            </Button>
-                                          )}
-                                        </span>
-                                      );
-                                    }
-                                    if (
-                                      canEdit &&
-                                      (sig.risk_score < 35 || sig.review_status === 'cleared')
-                                    ) {
-                                      return (
-                                        <Button
-                                          size="sm"
-                                          variant="outline-success"
-                                          disabled={awardingKudosId === sig.submission_id}
-                                          onClick={() => void handleAwardKudos(sig.submission_id!)}
+                                                )}
+                                              </div>
+                                            ),
+                                          }}
+                                          trigger={['hover', 'focus']}
                                         >
-                                          <i className="bi bi-award me-1" aria-hidden="true" />
-                                          تشویق
-                                        </Button>
-                                      );
-                                    }
-                                    return null;
-                                  })}
+                                          <Badge
+                                            bg="success"
+                                            className="py-1 px-2"
+                                            style={{ cursor: 'pointer' }}
+                                          >
+                                            <i className="bi bi-award me-1" aria-hidden="true" />
+                                            تشویق شد
+                                          </Badge>
+                                        </OverlayTrigger>
+                                        {canEdit && (
+                                          <Button
+                                            size="sm"
+                                            variant="outline-danger"
+                                            className="py-0 px-1"
+                                            title="لغو تشویق"
+                                            disabled={awardingKudosId === submissionId}
+                                            onClick={() => void handleRevokeKudos(submissionId)}
+                                          >
+                                            <i className="bi bi-x" aria-hidden="true" />
+                                          </Button>
+                                        )}
+                                      </span>
+                                    );
+                                  }
+                                  if (
+                                    canEdit &&
+                                    (sig.risk_score < 35 || sig.review_status === 'cleared')
+                                  ) {
+                                    return (
+                                      <Button
+                                        size="sm"
+                                        variant="outline-success"
+                                        disabled={awardingKudosId === submissionId}
+                                        onClick={() => void handleAwardKudos(submissionId)}
+                                      >
+                                        <i className="bi bi-award me-1" aria-hidden="true" />
+                                        تشویق
+                                      </Button>
+                                    );
+                                  }
+                                  return null;
+                                })}
                               </div>
                             </td>
                           </tr>
