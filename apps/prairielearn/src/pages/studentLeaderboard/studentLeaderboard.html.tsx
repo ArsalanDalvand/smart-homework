@@ -381,7 +381,7 @@ export function StudentLeaderboard({
         : view === 'efficiency'
           ? 'کارایی کد'
           : view === 'craft'
-            ? 'کدهای تاییدشده'
+            ? 'کدنویسی در VS Code'
             : 'جدول امتیازات',
     navContext: {
       type: 'student',
@@ -451,7 +451,7 @@ export function StudentLeaderboard({
               href={`${urlPrefix}/leaderboard?view=craft`}
               className={`sh-filter-pill ${view === 'craft' ? 'is-active' : ''}`}
             >
-              کدهای تاییدشده
+              کدنویسی در VS Code
             </a>
             {view === 'overall' && data.assessments.length > 0 && (
               <>
@@ -582,10 +582,10 @@ export function StudentLeaderboard({
               <div>
                 <h2 className="se-card-title">
                   <i className="bi bi-patch-check-fill text-primary" aria-hidden="true" />
-                  <span>کدهای تاییدشده</span>
+                  <span>کدنویسی در VS Code</span>
                 </h2>
                 <div className="se-card-subtitle mt-1">
-                  دانشجویانی که تمرین‌ها را در محیط VS Code حل کرده و تایید دستیاران آموزشی را گرفته‌اند
+                  ثبت خودکار سوالات کدنویسی که با نمره کامل و بدون مورد مشکوک در VS Code حل شده‌اند؛ تحسین دستی TA امتیاز اضافه دارد.
                 </div>
               </div>
             </div>
@@ -595,13 +595,18 @@ export function StudentLeaderboard({
               </div>
             ) : (
               <div className="table-responsive">
-                <table className="table table-hover sh-question-table mb-0" aria-label="کدهای تاییدشده">
+                <table className="table table-hover sh-question-table mb-0" aria-label="کدنویسی در VS Code">
                   <thead>
                     <tr>
                       <th className="text-center">رتبه</th>
                       <th>دانشجو</th>
-                      <th className="text-center">حل تاییدشده</th>
-                      <th className="text-center">تحسین TA</th>
+                      <th
+                        className="text-center"
+                        title="تشخیص خودکار بر اساس فعالیت در VS Code؛ جایگزین بررسی نهایی کادر آموزشی نیست"
+                      >
+                        حل در VS Code (خودکار)
+                      </th>
+                      <th className="text-center">تحسین TA (دستی)</th>
                       <th className="text-center">امتیاز</th>
                     </tr>
                   </thead>
@@ -777,8 +782,8 @@ export function StudentLeaderboard({
                     entries={cohortBundle.hallOfFame.verifiedCrafters}
                     iconClass="bi bi-patch-check"
                     showCodingPassport={showCodingPassport}
-                    subtitle="بیشترین حل تاییدشده و تحسین TA"
-                    title="کدهای تاییدشده"
+                    subtitle="بیشترین حل خودکار در VS Code و تحسین TA"
+                    title="کدنویسی در VS Code"
                   />
                 </div>
               </section>

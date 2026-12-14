@@ -384,10 +384,10 @@ export function StudentInstanceQuestion({
                         isVerifiedCraft
                           ? html`<span
                               class="sh-verified-craft-chip"
-                              title="ثبت‌شده در محیط VS Code بدون مورد مشکوک"
+                              title="تشخیص خودکار سامانه: حل کامل در محیط VS Code بدون مورد مشکوک"
                             >
                               <i class="bi bi-patch-check-fill" aria-hidden="true"></i>
-                              <span>تایید شده در VS Code (+۲۵ XP)</span>
+                              <span>ثبت خودکار در VS Code (+۲۵ XP)</span>
                             </span>`
                           : ''
                       }

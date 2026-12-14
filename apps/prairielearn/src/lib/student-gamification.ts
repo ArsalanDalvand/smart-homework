@@ -812,8 +812,8 @@ export function buildAchievements(params: {
       tierTargets: [3, 8, 16, 30],
       progressText:
         craftTier.nextTarget !== null
-          ? `${toPersianDigits(craftVal)} از ${toPersianDigits(craftTier.nextTarget)} سوال تاییدشده`
-          : `${toPersianDigits(craftVal)} سوال تاییدشده`,
+          ? `${toPersianDigits(craftVal)} از ${toPersianDigits(craftTier.nextTarget)} حل خودکار در VS Code`
+          : `${toPersianDigits(craftVal)} حل خودکار در VS Code`,
       rarityWeight: craftTier.tier === 'diamond' ? 96 : craftTier.tier === 'gold' ? 84 : 66,
     },
     {
@@ -981,7 +981,7 @@ const NEXT_UNLOCK_UNITS: Record<string, string> = {
   'syntax-clean': 'ارسال پیاپی بدون خطای نحوی',
   'bonus-hunter': 'سری بونوس‌دار',
   'topic-master': 'مبحث تکمیل‌شده',
-  'verified-crafter': 'سوال تاییدشده',
+  'verified-crafter': 'حل خودکار در VS Code',
   optimizer: 'رکورد کارایی',
 };
 
@@ -2090,7 +2090,7 @@ export async function getCohortGamificationBundle({
         craftCandidates.push({
           userId: row.user_id,
           displayName: row.display_name,
-          metricLabel: `${toPersianDigits(row.verified_craft_count)} تاییدشده · ${toPersianDigits(row.ta_kudos_count)} تحسین`,
+          metricLabel: `${toPersianDigits(row.verified_craft_count)} حل VS Code · ${toPersianDigits(row.ta_kudos_count)} تحسین TA`,
           metricValue: craftScore,
         });
         craftLeaderboardRaw.push({
