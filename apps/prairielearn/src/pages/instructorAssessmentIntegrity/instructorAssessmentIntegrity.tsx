@@ -4,7 +4,6 @@ import { z } from 'zod';
 
 import { HttpStatusError } from '@prairielearn/error';
 import { flash } from '@prairielearn/flash';
-import { formatDate } from '@prairielearn/formatter';
 import { html } from '@prairielearn/html';
 import { Hydrate } from '@prairielearn/react/server';
 import { IdSchema } from '@prairielearn/zod';
@@ -24,6 +23,7 @@ import {
   loadSubmissionReferenceDiff,
   loadWorkspaceReplayData,
   removeWhitelistedIntegrityPair,
+  revokeCleanCodeKudos,
   saveAssessmentIntegritySettings,
   setAssessmentBaselineFlag,
   setStudentExperienceFlag,
@@ -32,9 +32,20 @@ import {
   updateStudentSignalReview,
   whitelistIntegrityPair,
 } from '../../lib/assessment-integrity.js';
+import { assetPath } from '../../lib/assets.js';
 import { extractPageContext } from '../../lib/client/page-context.js';
+import { buildDeterministicBlindMap } from '../../lib/integrity-blind.shared.js';
+import { formatJalaliFriendly } from '../../lib/jalali.js';
 
 import { InstructorAssessmentIntegrity } from './InstructorAssessmentIntegrity.html.js';
+
+const REPORT_REVIEW_STATUS_FA: Record<string, string> = {
+  unreviewed: 'بررسی‌نشده',
+  oral_invited: 'دعوت به دفاع شفاهی',
+  suspicious: 'مشکوک',
+  confirmed: 'تخلف تأییدشده',
+  cleared: 'تبرئه‌شده',
+};
 
 const router = Router();
 
@@ -139,6 +150,8 @@ router.get(
               repeatPairs={dashboard.repeatPairs}
               hourTimeline={dashboard.hourTimeline}
               whitelistedPairs={dashboard.whitelistedPairs}
+              auditLogs={dashboard.auditLogs}
+              awardedKudos={dashboard.awardedKudos}
             />
           </Hydrate>
         ),
@@ -235,25 +248,43 @@ router.get(
     if (!data) throw new HttpStatusError(404, 'Pair not found');
 
     const tz =
-      pageContext.course_instance.display_timezone || pageContext.course.display_timezone || 'UTC';
+      pageContext.course_instance.display_timezone ||
+      pageContext.course.display_timezone ||
+      'Asia/Tehran';
+    const blindMode = req.query.blind === '1' || req.query.blind === 'true';
+    const blindMap = blindMode ? buildDeterministicBlindMap([data.user_id_a, data.user_id_b]) : null;
+    const labelA = blindMap
+      ? (blindMap.get(data.user_id_a) ?? 'دانشجوی اول')
+      : `${data.name_a ?? data.uid_a} (${data.uid_a})`;
+    const labelB = blindMap
+      ? (blindMap.get(data.user_id_b) ?? 'دانشجوی دوم')
+      : `${data.name_b ?? data.uid_b} (${data.uid_b})`;
+
     const renderLines = (code: string, matched: number[]) => {
       const mSet = new Set(matched);
       return code.split(/\r\n|\r|\n/).map((ln, i) => {
         const bg = mSet.has(i + 1) ? 'background:#fff3cd;' : '';
         return html`<div style="${bg}padding:0 4px;">
-          <span style="color:#6c757d;display:inline-block;width:28px;">${i + 1}</span>${ln || ' '}
+          <span style="color:#6c757d;display:inline-block;width:32px;user-select:none;">${i + 1}</span
+          >${ln || ' '}
         </div>`;
       });
     };
+
+    const filesA =
+      data.files_a.length > 0 ? data.files_a : [{ name: data.file_name_a, code: data.code_a }];
+    const filesB =
+      data.files_b.length > 0 ? data.files_b : [{ name: data.file_name_b, code: data.code_b }];
 
     const htmlReport = html`<!doctype html>
       <html lang="fa" dir="rtl">
         <head>
           <meta charset="utf-8" />
           <title>پرونده مستند تشابه کد — ${data.qid}</title>
+          <link href="${assetPath('fonts/fonts.css')}" rel="stylesheet" />
           <style>
             body {
-              font-family: Tahoma, sans-serif;
+              font-family: Vazirmatn, Tahoma, sans-serif;
               margin: 24px;
               color: #212529;
             }
@@ -277,15 +308,23 @@ router.get(
               grid-template-columns: 1fr 1fr;
               gap: 16px;
             }
+            .file-title {
+              font-family: 'JetBrains Mono', monospace;
+              font-size: 12px;
+              font-weight: 600;
+              margin-top: 8px;
+              margin-bottom: 4px;
+            }
             pre {
               direction: ltr;
               text-align: left;
-              font-family: monospace;
+              font-family: 'JetBrains Mono', monospace;
               font-size: 12px;
               border: 1px solid #ced4da;
               padding: 8px;
               border-radius: 6px;
               white-space: pre-wrap;
+              margin-top: 0;
             }
             @media print {
               .no-print {
@@ -305,27 +344,44 @@ router.get(
           </div>
           <div class="meta">
             <div>
-              <strong>تشابه AST:</strong> ${data.ast_similarity}% |
-              <strong>Containment:</strong> ${data.containment}% |
+              <strong>تشابه AST:</strong> ${data.ast_similarity}٪ |
+              <strong>Containment:</strong> ${data.containment}٪ |
               <strong>اثرانگشت مشترک:</strong> ${data.shared_fp_count} |
-              <strong>وضعیت بررسی:</strong> ${data.review_status}
+              <strong>وضعیت بررسی:</strong>
+              ${REPORT_REVIEW_STATUS_FA[data.review_status] ?? data.review_status}
             </div>
             <div><strong>یادداشت کادر آموزشی:</strong> ${data.reviewer_notes || '—'}</div>
           </div>
           <div class="grid">
             <div>
-              <h4>${data.name_a ?? data.uid_a} (${data.uid_a})</h4>
+              <h4>${labelA}</h4>
               <div style="font-size:12px;color:#6c757d;margin-bottom:6px;">
-                ${data.file_name_a} — ${formatDate(new Date(data.submitted_at_a), tz)}
+                زمان ارسال: ${formatJalaliFriendly(data.submitted_at_a, tz)}
               </div>
-              <pre>${renderLines(data.code_a, data.matched_lines.a)}</pre>
+              ${filesA.map((f, idx) => {
+                const matched =
+                  data.matched_lines.by_file?.a?.[f.name] ??
+                  (idx === 0 ? data.matched_lines.a : []);
+                return html`
+                  <div class="file-title" dir="ltr">${f.name}</div>
+                  <pre>${renderLines(f.code, matched)}</pre>
+                `;
+              })}
             </div>
             <div>
-              <h4>${data.name_b ?? data.uid_b} (${data.uid_b})</h4>
+              <h4>${labelB}</h4>
               <div style="font-size:12px;color:#6c757d;margin-bottom:6px;">
-                ${data.file_name_b} — ${formatDate(new Date(data.submitted_at_b), tz)}
+                زمان ارسال: ${formatJalaliFriendly(data.submitted_at_b, tz)}
               </div>
-              <pre>${renderLines(data.code_b, data.matched_lines.b)}</pre>
+              ${filesB.map((f, idx) => {
+                const matched =
+                  data.matched_lines.by_file?.b?.[f.name] ??
+                  (idx === 0 ? data.matched_lines.b : []);
+                return html`
+                  <div class="file-title" dir="ltr">${f.name}</div>
+                  <pre>${renderLines(f.code, matched)}</pre>
+                `;
+              })}
             </div>
           </div>
         </body>
@@ -394,16 +450,46 @@ router.get(
     if (!data) throw new HttpStatusError(404, 'Cluster not found');
 
     const tz =
-      pageContext.course_instance.display_timezone || pageContext.course.display_timezone || 'UTC';
+      pageContext.course_instance.display_timezone ||
+      pageContext.course.display_timezone ||
+      'Asia/Tehran';
+    const blindMode = req.query.blind === '1' || req.query.blind === 'true';
+    const blindMap = blindMode
+      ? buildDeterministicBlindMap([
+          ...data.members.map((m) => m.user_id),
+          ...data.pairs.flatMap((p) => [p.user_id_a, p.user_id_b]),
+        ])
+      : null;
+    const formatMemberName = (userId: string, name: string | null, uid: string) =>
+      blindMap ? (blindMap.get(userId) ?? 'ناشناس') : (name ?? uid);
+    const formatMemberUid = (userId: string, uid: string) =>
+      blindMap ? (blindMap.get(userId) ?? 'ناشناس') : uid;
+
+    // Determine earliest member with organic edit history (Patient Zero heuristic for report)
+    const sortedBySubmit = [...data.members].sort((a, b) =>
+      a.submitted_at.localeCompare(b.submitted_at),
+    );
+    const patientZero =
+      sortedBySubmit.find((m) => m.snapshots.length >= 2 && m.paste_events.length === 0) ??
+      sortedBySubmit[0] ??
+      null;
+
+    const times = data.members.map((m) => new Date(m.submitted_at).getTime());
+    const minT = Math.min(...times);
+    const maxT = Math.max(minT + 1, ...times);
+    const svgW = 720;
+    const rowH = 30;
+    const svgH = Math.max(80, data.members.length * rowH + 34);
 
     const htmlReport = html`<!doctype html>
       <html lang="fa" dir="rtl">
         <head>
           <meta charset="utf-8" />
           <title>پرونده مستند خوشه ${data.cluster_id} — ${data.qid}</title>
+          <link href="${assetPath('fonts/fonts.css')}" rel="stylesheet" />
           <style>
             body {
-              font-family: Tahoma, sans-serif;
+              font-family: Vazirmatn, Tahoma, sans-serif;
               margin: 24px;
               color: #212529;
             }
@@ -414,6 +500,14 @@ router.get(
               border-radius: 6px;
               font-size: 12px;
               margin-bottom: 16px;
+            }
+            .pz-card {
+              background: #e7f5ff;
+              border: 1px solid #a5d8ff;
+              padding: 10px 14px;
+              border-radius: 8px;
+              margin-bottom: 16px;
+              font-size: 13px;
             }
             table {
               width: 100%;
@@ -446,6 +540,54 @@ router.get(
             توجه آموزشی: شاخص‌های خودکار تشابه و تله‌متری برای اولویت‌بندی بررسی هستند و پیش از تصمیم
             نهایی باید با دفاع شفاهی و تاریخچه نگارش ارزیابی شوند.
           </div>
+          ${patientZero
+            ? html`
+                <div class="pz-card">
+                  <strong>محتمل‌ترین مبدأ (Patient Zero):</strong>
+                  ${formatMemberName(patientZero.user_id, patientZero.name, patientZero.uid)} (
+                  ${formatMemberUid(patientZero.user_id, patientZero.uid)}) — ارسال در
+                  ${formatJalaliFriendly(patientZero.submitted_at, tz)} |
+                  ${patientZero.snapshots.length} اسنپ‌شات |
+                  ${patientZero.paste_events.length} رویداد Paste
+                </div>
+              `
+            : ''}
+          <h3>خط زمانی ارسال‌های خوشه</h3>
+          <svg
+            viewBox="0 0 ${svgW} ${svgH}"
+            style="width:100%;max-width:760px;height:auto;border:1px solid #dee2e6;border-radius:6px;margin-bottom:16px;"
+          >
+            ${data.members.map((m, idx) => {
+              const t = new Date(m.submitted_at).getTime();
+              const x = 150 + ((t - minT) / (maxT - minT)) * (svgW - 180);
+              const y = 20 + idx * rowH;
+              const isPz = patientZero?.user_id === m.user_id;
+              return html`
+                <g>
+                  <text x="140" y="${y + 4}" text-anchor="end" font-size="11" fill="#495057">
+                    ${formatMemberName(m.user_id, m.name, m.uid).slice(0, 22)}
+                  </text>
+                  <line
+                    x1="150"
+                    y1="${y}"
+                    x2="${svgW - 20}"
+                    y2="${y}"
+                    stroke="#e9ecef"
+                    stroke-width="1"
+                  />
+                  ${m.paste_events.map((pe) => {
+                    const pt = new Date(pe.created_at).getTime();
+                    const px = Math.max(
+                      150,
+                      Math.min(svgW - 20, 150 + ((pt - minT) / (maxT - minT)) * (svgW - 180)),
+                    );
+                    return html`<circle cx="${px}" cy="${y}" r="3.5" fill="#dc3545" />`;
+                  })}
+                  <circle cx="${x}" cy="${y}" r="5.5" fill="${isPz ? '#0d6efd' : '#198754'}" />
+                </g>
+              `;
+            })}
+          </svg>
           <h3>اعضای خوشه به ترتیب زمان ارسال</h3>
           <table>
             <thead>
@@ -461,16 +603,14 @@ router.get(
               ${data.members.map(
                 (m) => html`
                   <tr>
-                    <td>${m.name ?? m.uid}</td>
-                    <td>${m.uid}</td>
-                    <td>${formatDate(new Date(m.submitted_at), tz)}</td>
+                    <td>${formatMemberName(m.user_id, m.name, m.uid)}</td>
+                    <td>${formatMemberUid(m.user_id, m.uid)}</td>
+                    <td>${formatJalaliFriendly(m.submitted_at, tz)}</td>
                     <td>${m.snapshots.length}</td>
                     <td>
-                      ${
-                        m.paste_events.length > 0
-                          ? m.paste_events.map((pe) => `${pe.pasted_chars} کاراکتر`).join('، ')
-                          : '۰'
-                      }
+                      ${m.paste_events.length > 0
+                        ? m.paste_events.map((pe) => `${pe.pasted_chars} کاراکتر`).join('، ')
+                        : '۰'}
                     </td>
                   </tr>
                 `,
@@ -494,12 +634,18 @@ router.get(
               ${data.pairs.map(
                 (p) => html`
                   <tr>
-                    <td>${p.name_a ?? p.uid_a} (${p.uid_a})</td>
-                    <td>${p.name_b ?? p.uid_b} (${p.uid_b})</td>
-                    <td>${p.ast_similarity}%</td>
-                    <td>${p.containment}%</td>
+                    <td>
+                      ${formatMemberName(p.user_id_a, p.name_a, p.uid_a)} (
+                      ${formatMemberUid(p.user_id_a, p.uid_a)})
+                    </td>
+                    <td>
+                      ${formatMemberName(p.user_id_b, p.name_b, p.uid_b)} (
+                      ${formatMemberUid(p.user_id_b, p.uid_b)})
+                    </td>
+                    <td>${p.ast_similarity}٪</td>
+                    <td>${p.containment}٪</td>
                     <td>${p.time_gap_seconds != null ? `${p.time_gap_seconds} ثانیه` : '—'}</td>
-                    <td>${p.review_status}</td>
+                    <td>${REPORT_REVIEW_STATUS_FA[p.review_status] ?? p.review_status}</td>
                     <td>${p.reviewer_notes || '—'}</td>
                   </tr>
                 `,
@@ -524,7 +670,23 @@ router.get(
       throw new HttpStatusError(403, 'Access denied');
     }
     const type = req.query.type === 'pairs' ? 'pairs' : 'signals';
-    const csv = await buildIntegrityCsv(pageContext.assessment.id, type);
+    const minRiskRaw =
+      typeof req.query.min_risk === 'string' ? Number.parseInt(req.query.min_risk, 10) : 0;
+    const csv = await buildIntegrityCsv(pageContext.assessment.id, type, {
+      blindMode: req.query.blind === '1' || req.query.blind === 'true',
+      persian: req.query.persian === '1' || req.query.persian === 'true',
+      questionId:
+        typeof req.query.question_id === 'string' && /^\d+$/.test(req.query.question_id)
+          ? req.query.question_id
+          : undefined,
+      minRisk: Number.isFinite(minRiskRaw) ? minRiskRaw : 0,
+      reviewStatus:
+        typeof req.query.review_status === 'string' && req.query.review_status !== 'all'
+          ? req.query.review_status
+          : undefined,
+      includeSuppressed:
+        req.query.include_suppressed === '1' || req.query.include_suppressed === 'true',
+    });
     const safeTid = (pageContext.assessment.tid ?? pageContext.assessment.id).replaceAll(
       /[^a-zA-Z0-9_-]/g,
       '_',
@@ -706,7 +868,22 @@ router.post(
         assessmentId: pageContext.assessment.id,
         awardedByUserId: pageContext.authz_data.authn_user.id,
         note:
-          typeof req.body.note === 'string' ? req.body.note.slice(0, 300) : 'کدنویسی اصیل و تمیز',
+          typeof req.body.note === 'string' && req.body.note.trim()
+            ? req.body.note.trim().slice(0, 300)
+            : 'کدنویسی اصیل و تمیز',
+      });
+      res.json({ ok: true });
+      return;
+    }
+
+    if (req.body.__action === 'revoke_clean_code_kudos') {
+      if (!pageContext.authz_data.has_course_instance_permission_edit) {
+        throw new HttpStatusError(403, 'Access denied');
+      }
+      const submissionId = IdSchema.parse(req.body.submission_id);
+      await revokeCleanCodeKudos({
+        submissionId,
+        assessmentId: pageContext.assessment.id,
       });
       res.json({ ok: true });
       return;
@@ -743,14 +920,17 @@ router.post(
         typeof req.body.reason === 'string' && req.body.reason.trim()
           ? req.body.reason.trim().slice(0, 300)
           : 'همکاری مجاز (تأیید استاد)';
+      const scope =
+        req.body.scope === 'course_instance' ? 'course_instance' : 'assessment';
       await whitelistIntegrityPair({
         assessmentId: pageContext.assessment.id,
         userIdA,
         userIdB,
         reason,
         createdByUserId: pageContext.authz_data.authn_user.id,
+        scope,
       });
-      res.json({ ok: true });
+      res.json({ ok: true, scope });
       return;
     }
 

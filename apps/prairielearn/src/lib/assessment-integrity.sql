@@ -708,6 +708,21 @@ ORDER BY
   snap_id ASC;
 
 -- BLOCK select_prior_reviewed_pairs
+WITH
+  latest_completed_run AS (
+    SELECT
+      id
+    FROM
+      assessment_integrity_runs
+    WHERE
+      assessment_id = $assessment_id
+      AND status = 'completed'
+    ORDER BY
+      created_at DESC,
+      id DESC
+    LIMIT
+      1
+  )
 SELECT DISTINCT
   ON (
     p.question_id,
@@ -730,6 +745,7 @@ SELECT DISTINCT
   p.reviewed_at
 FROM
   integrity_similarity_pairs AS p
+  JOIN latest_completed_run AS lcr ON (lcr.id = p.run_id)
 WHERE
   p.assessment_id = $assessment_id
   AND (
@@ -744,6 +760,21 @@ ORDER BY
   p.id DESC;
 
 -- BLOCK select_prior_reviewed_signals
+WITH
+  latest_completed_run AS (
+    SELECT
+      id
+    FROM
+      assessment_integrity_runs
+    WHERE
+      assessment_id = $assessment_id
+      AND status = 'completed'
+    ORDER BY
+      created_at DESC,
+      id DESC
+    LIMIT
+      1
+  )
 SELECT DISTINCT
   ON (s.question_id, s.user_id) s.question_id,
   s.user_id,
@@ -754,6 +785,7 @@ SELECT DISTINCT
   s.reviewed_at
 FROM
   integrity_student_signals AS s
+  JOIN latest_completed_run AS lcr ON (lcr.id = s.run_id)
 WHERE
   s.assessment_id = $assessment_id
   AND (
@@ -765,6 +797,19 @@ ORDER BY
   s.user_id,
   s.reviewed_at DESC NULLS LAST,
   s.id DESC;
+
+-- BLOCK select_official_group_member_pairs
+SELECT DISTINCT
+  LEAST(tu1.user_id, tu2.user_id)::text AS user_id_a,
+  GREATEST(tu1.user_id, tu2.user_id)::text AS user_id_b
+FROM
+  team_configs AS tc
+  JOIN teams AS t ON (t.team_config_id = tc.id AND t.deleted_at IS NULL)
+  JOIN team_users AS tu1 ON (tu1.team_id = t.id)
+  JOIN team_users AS tu2 ON (tu2.team_id = t.id AND tu1.user_id < tu2.user_id)
+WHERE
+  tc.assessment_id = $assessment_id
+  AND tc.deleted_at IS NULL;
 
 -- BLOCK acquire_assessment_integrity_lock
 SELECT
@@ -1170,11 +1215,14 @@ SELECT
   s.reasons_json,
   s.review_status,
   s.review_stale,
-  s.reviewer_notes
+  s.reviewer_notes,
+  COALESCE(NULLIF(BTRIM(rev.name), ''), split_part(rev.uid, '@', 1)) AS reviewed_by_name,
+  s.reviewed_at
 FROM
   integrity_student_signals AS s
   JOIN users AS u ON (u.id = s.user_id)
   JOIN questions AS q ON (q.id = s.question_id)
+  LEFT JOIN users AS rev ON (rev.id = s.reviewed_by_user_id)
 WHERE
   s.run_id = $run_id
 ORDER BY
@@ -1182,6 +1230,22 @@ ORDER BY
   s.raw_risk_score DESC,
   s.max_similarity DESC,
   u.uid ASC;
+
+-- BLOCK select_student_signal_by_id_for_audit
+SELECT
+  s.id,
+  a.course_instance_id,
+  s.assessment_id,
+  s.question_id,
+  s.user_id,
+  s.review_status,
+  s.reviewer_notes
+FROM
+  integrity_student_signals AS s
+  JOIN assessments AS a ON (a.id = s.assessment_id)
+WHERE
+  s.id = $signal_id
+  AND s.assessment_id = $assessment_id;
 
 -- BLOCK update_student_signal_review
 UPDATE integrity_student_signals
@@ -1221,7 +1285,9 @@ SELECT
   p.matched_lines_json,
   p.review_status,
   p.review_stale,
-  p.reviewer_notes
+  p.reviewer_notes,
+  COALESCE(NULLIF(BTRIM(rev.name), ''), split_part(rev.uid, '@', 1)) AS reviewed_by_name,
+  p.reviewed_at
 FROM
   integrity_similarity_pairs AS p
   JOIN questions AS q ON (q.id = p.question_id)
@@ -1229,12 +1295,87 @@ FROM
   JOIN users AS ub ON (ub.id = p.user_id_b)
   JOIN submissions AS sa ON (sa.id = p.submission_id_a)
   JOIN submissions AS sb ON (sb.id = p.submission_id_b)
+  LEFT JOIN users AS rev ON (rev.id = p.reviewed_by_user_id)
 WHERE
   p.run_id = $run_id
 ORDER BY
   p.is_suppressed ASC,
   p.ast_similarity DESC,
   p.containment DESC;
+
+-- BLOCK select_similarity_pair_by_id_for_audit
+SELECT
+  p.id,
+  a.course_instance_id,
+  p.assessment_id,
+  p.question_id,
+  p.user_id_a,
+  p.user_id_b,
+  p.review_status,
+  p.reviewer_notes
+FROM
+  integrity_similarity_pairs AS p
+  JOIN assessments AS a ON (a.id = p.assessment_id)
+WHERE
+  p.id = $pair_id
+  AND p.assessment_id = $assessment_id;
+
+-- BLOCK insert_integrity_review_audit_log
+INSERT INTO
+  integrity_review_audit_logs (
+    course_instance_id,
+    assessment_id,
+    entity_type,
+    entity_id,
+    question_id,
+    user_id_a,
+    user_id_b,
+    previous_status,
+    new_status,
+    previous_notes,
+    new_notes,
+    changed_by_user_id
+  )
+VALUES
+  (
+    $course_instance_id,
+    $assessment_id,
+    $entity_type,
+    $entity_id,
+    $question_id,
+    $user_id_a,
+    $user_id_b,
+    $previous_status,
+    $new_status,
+    $previous_notes,
+    $new_notes,
+    $changed_by_user_id
+  );
+
+-- BLOCK select_integrity_review_audit_logs_for_assessment
+SELECT
+  l.id::text,
+  l.entity_type,
+  l.entity_id::text,
+  l.question_id::text,
+  l.user_id_a::text,
+  l.user_id_b::text,
+  l.previous_status,
+  l.new_status,
+  l.previous_notes,
+  l.new_notes,
+  COALESCE(NULLIF(BTRIM(u.name), ''), split_part(u.uid, '@', 1), 'سیستم') AS changed_by_name,
+  l.created_at
+FROM
+  integrity_review_audit_logs AS l
+  LEFT JOIN users AS u ON (u.id = l.changed_by_user_id)
+WHERE
+  l.assessment_id = $assessment_id
+ORDER BY
+  l.created_at DESC,
+  l.id DESC
+LIMIT
+  500;
 
 -- BLOCK select_pair_for_diff
 SELECT
@@ -1419,19 +1560,27 @@ WITH
     SELECT
       q.id AS question_id,
       CASE
+        WHEN gj.output ILIKE '%IndentationError%' OR gj.output ILIKE '%TabError%' THEN 'IndentationError'
         WHEN gj.output ILIKE '%SyntaxError%' THEN 'SyntaxError'
+        WHEN gj.output ILIKE '%EOFError%' THEN 'EOFError'
         WHEN gj.output ILIKE '%ValueError%' THEN 'ValueError'
         WHEN gj.output ILIKE '%TypeError%' THEN 'TypeError'
         WHEN gj.output ILIKE '%NameError%' THEN 'NameError'
         WHEN gj.output ILIKE '%IndexError%' THEN 'IndexError'
+        WHEN gj.output ILIKE '%KeyError%' THEN 'KeyError'
+        WHEN gj.output ILIKE '%AttributeError%' THEN 'AttributeError'
         WHEN gj.output ILIKE '%ZeroDivisionError%' THEN 'ZeroDivisionError'
+        WHEN gj.output ILIKE '%RecursionError%' THEN 'RecursionError'
+        WHEN gj.output ILIKE '%ModuleNotFoundError%' OR gj.output ILIKE '%ImportError%' THEN 'ModuleNotFoundError'
+        WHEN gj.output ILIKE '%MemoryError%' THEN 'MemoryError'
         WHEN gj.output ILIKE '%فایل کد ارسالی پیدا نشد%'
         OR gj.output ILIKE '%پیدا نشد%' THEN 'فایل خالی / ذخیره‌نشده'
         WHEN gj.output ILIKE '%زمان اجرای برنامه%'
         OR gj.output ILIKE '%Timeout%' THEN 'Timeout (حلقه بی‌نهایت)'
         ELSE 'خروجی نادرست (AssertionError)'
       END AS error_kind,
-      COUNT(*)::integer AS cnt
+      COUNT(*)::integer AS cnt,
+      COUNT(DISTINCT ai.user_id)::integer AS affected_students
     FROM
       assessments AS a
       JOIN assessment_instances AS ai ON (ai.assessment_id = a.id)
@@ -1471,7 +1620,11 @@ SELECT
     (
       SELECT
         JSONB_AGG(
-          JSONB_BUILD_OBJECT('kind', ec.error_kind, 'count', ec.cnt)
+          JSONB_BUILD_OBJECT(
+            'kind', ec.error_kind,
+            'count', ec.cnt,
+            'affected_students', ec.affected_students
+          )
           ORDER BY
             ec.cnt DESC
         )
@@ -1499,9 +1652,32 @@ SELECT
   COUNT(*)::integer AS total_runs,
   COUNT(*) FILTER (
     WHERE
-      (t ->> 'outcome') != 'passed'
-      AND COALESCE((t ->> 'points_frac')::double precision, 0) < 1
-  )::integer AS fail_count
+      (
+        (t ->> 'outcome') IS NOT NULL
+        AND (t ->> 'outcome') != 'passed'
+      )
+      OR (
+        (t ->> 'outcome') IS NULL
+        AND (
+          COALESCE((t ->> 'points')::double precision, 0) < COALESCE((t ->> 'max_points')::double precision, 1.0)
+          OR COALESCE((t ->> 'points_frac')::double precision, 1.0) < 1.0
+        )
+      )
+  )::integer AS fail_count,
+  COUNT(DISTINCT ai.user_id) FILTER (
+    WHERE
+      (
+        (t ->> 'outcome') IS NOT NULL
+        AND (t ->> 'outcome') != 'passed'
+      )
+      OR (
+        (t ->> 'outcome') IS NULL
+        AND (
+          COALESCE((t ->> 'points')::double precision, 0) < COALESCE((t ->> 'max_points')::double precision, 1.0)
+          OR COALESCE((t ->> 'points_frac')::double precision, 1.0) < 1.0
+        )
+      )
+  )::integer AS distinct_failing_students
 FROM
   assessments AS a
   JOIN assessment_instances AS ai ON (ai.assessment_id = a.id)
@@ -1702,28 +1878,50 @@ WHERE
   AND ai.assessment_id = $assessment_id;
 
 -- BLOCK select_submission_hour_timeline
-SELECT
-  (DATE_TRUNC('hour', s.date AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS hour_bucket,
-  COUNT(*)::integer AS total_submissions,
-  COUNT(*) FILTER (
+WITH
+  hourly_counts AS (
+    SELECT
+      (DATE_TRUNC('hour', s.date AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS hour_bucket,
+      COUNT(*)::integer AS total_submissions,
+      COUNT(*) FILTER (
+        WHERE
+          COALESCE(s.score, 0) >= 1
+      )::integer AS passed_submissions
+    FROM
+      assessments AS a
+      JOIN assessment_instances AS ai ON (ai.assessment_id = a.id)
+      JOIN instance_questions AS iq ON (iq.assessment_instance_id = ai.id)
+      JOIN variants AS v ON (v.instance_question_id = iq.id)
+      JOIN submissions AS s ON (s.variant_id = v.id)
     WHERE
-      COALESCE(s.score, 0) >= 1
-  )::integer AS passed_submissions
+      a.id = $assessment_id
+      AND NOT users_is_instructor_in_course_instance (ai.user_id, a.course_instance_id)
+    GROUP BY
+      1
+    ORDER BY
+      1 DESC
+    LIMIT
+      72
+  ),
+  due_info AS (
+    SELECT
+      MAX(aacr.date_control_due_date) AS due_date
+    FROM
+      assessment_access_control_rules AS aacr
+    WHERE
+      aacr.assessment_id = $assessment_id
+      AND aacr.number = 0
+  )
+SELECT
+  hc.hour_bucket,
+  hc.total_submissions,
+  hc.passed_submissions,
+  di.due_date
 FROM
-  assessments AS a
-  JOIN assessment_instances AS ai ON (ai.assessment_id = a.id)
-  JOIN instance_questions AS iq ON (iq.assessment_instance_id = ai.id)
-  JOIN variants AS v ON (v.instance_question_id = iq.id)
-  JOIN submissions AS s ON (s.variant_id = v.id)
-WHERE
-  a.id = $assessment_id
-  AND NOT users_is_instructor_in_course_instance (ai.user_id, a.course_instance_id)
-GROUP BY
-  1
+  hourly_counts AS hc
+  CROSS JOIN due_info AS di
 ORDER BY
-  1 ASC
-LIMIT
-  72;
+  hc.hour_bucket ASC;
 
 -- BLOCK insert_clean_code_kudos
 INSERT INTO
@@ -1753,7 +1951,38 @@ FROM
 WHERE
   s.id = $submission_id
   AND a.id = $assessment_id
-ON CONFLICT (submission_id, kudos_type) DO NOTHING;
+ON CONFLICT (submission_id, kudos_type) DO UPDATE
+SET
+  note = EXCLUDED.note,
+  awarded_by_user_id = EXCLUDED.awarded_by_user_id;
+
+-- BLOCK delete_assessment_clean_code_kudos
+DELETE FROM student_submission_kudos AS k USING assessments AS a
+WHERE
+  k.submission_id = $submission_id
+  AND k.kudos_type = 'clean_code'
+  AND a.id = $assessment_id
+  AND k.course_instance_id = a.course_instance_id
+RETURNING
+  k.student_user_id::text;
+
+-- BLOCK select_assessment_clean_code_kudos
+SELECT
+  k.submission_id::text,
+  k.student_user_id::text,
+  k.note,
+  k.created_at,
+  COALESCE(NULLIF(BTRIM(u.name), ''), split_part(u.uid, '@', 1)) AS awarded_by_name
+FROM
+  student_submission_kudos AS k
+  JOIN submissions AS s ON (s.id = k.submission_id)
+  JOIN variants AS v ON (v.id = s.variant_id)
+  JOIN instance_questions AS iq ON (iq.id = v.instance_question_id)
+  JOIN assessment_instances AS ai ON (ai.id = iq.assessment_instance_id)
+  LEFT JOIN users AS u ON (u.id = k.awarded_by_user_id)
+WHERE
+  ai.assessment_id = $assessment_id
+  AND k.kudos_type = 'clean_code';
 
 -- BLOCK select_student_stylometry_history
 WITH
@@ -1823,22 +2052,34 @@ SELECT
   wp.user_id_b,
   ub.uid AS uid_b,
   ub.name AS name_b,
+  wp.assessment_id,
+  CASE
+    WHEN wp.assessment_id IS NULL THEN 'course_instance'
+    ELSE 'assessment'
+  END AS scope,
   wp.reason,
+  COALESCE(NULLIF(BTRIM(cb.name), ''), split_part(cb.uid, '@', 1)) AS created_by_name,
   wp.created_at
 FROM
   integrity_whitelisted_pairs AS wp
   JOIN assessments AS a ON (a.course_instance_id = wp.course_instance_id)
   JOIN users AS ua ON (ua.id = wp.user_id_a)
   JOIN users AS ub ON (ub.id = wp.user_id_b)
+  LEFT JOIN users AS cb ON (cb.id = wp.created_by_user_id)
 WHERE
   a.id = $assessment_id
+  AND (
+    wp.assessment_id IS NULL
+    OR wp.assessment_id = $assessment_id
+  )
 ORDER BY
   wp.created_at DESC;
 
--- BLOCK upsert_whitelisted_pair
+-- BLOCK upsert_whitelisted_pair_global
 INSERT INTO
   integrity_whitelisted_pairs (
     course_instance_id,
+    assessment_id,
     user_id_a,
     user_id_b,
     reason,
@@ -1846,6 +2087,7 @@ INSERT INTO
   )
 SELECT
   a.course_instance_id,
+  NULL,
   LEAST($user_id_a::bigint, $user_id_b::bigint),
   GREATEST($user_id_a::bigint, $user_id_b::bigint),
   $reason,
@@ -1854,7 +2096,38 @@ FROM
   assessments AS a
 WHERE
   a.id = $assessment_id
-ON CONFLICT (course_instance_id, user_id_a, user_id_b) DO UPDATE
+ON CONFLICT (course_instance_id, user_id_a, user_id_b)
+WHERE
+  assessment_id IS NULL DO UPDATE
+SET
+  reason = EXCLUDED.reason,
+  created_by_user_id = EXCLUDED.created_by_user_id,
+  created_at = CURRENT_TIMESTAMP;
+
+-- BLOCK upsert_whitelisted_pair_assessment
+INSERT INTO
+  integrity_whitelisted_pairs (
+    course_instance_id,
+    assessment_id,
+    user_id_a,
+    user_id_b,
+    reason,
+    created_by_user_id
+  )
+SELECT
+  a.course_instance_id,
+  $assessment_id::bigint,
+  LEAST($user_id_a::bigint, $user_id_b::bigint),
+  GREATEST($user_id_a::bigint, $user_id_b::bigint),
+  $reason,
+  $created_by_user_id
+FROM
+  assessments AS a
+WHERE
+  a.id = $assessment_id
+ON CONFLICT (course_instance_id, assessment_id, user_id_a, user_id_b)
+WHERE
+  assessment_id IS NOT NULL DO UPDATE
 SET
   reason = EXCLUDED.reason,
   created_by_user_id = EXCLUDED.created_by_user_id,
@@ -1865,6 +2138,10 @@ DELETE FROM integrity_whitelisted_pairs AS wp USING assessments AS a
 WHERE
   a.id = $assessment_id
   AND wp.course_instance_id = a.course_instance_id
+  AND (
+    wp.assessment_id IS NULL
+    OR wp.assessment_id = $assessment_id
+  )
   AND wp.user_id_a = LEAST($user_id_a::bigint, $user_id_b::bigint)
   AND wp.user_id_b = GREATEST($user_id_a::bigint, $user_id_b::bigint);
 

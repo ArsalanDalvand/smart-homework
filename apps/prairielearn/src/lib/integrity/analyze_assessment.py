@@ -1211,22 +1211,31 @@ def _detect_ai_signals(
     return signals, sorted(observed)
 
 
+_ORAL_STDLIB_MODULES = {"collections", "itertools", "re", "math", "heapq", "bisect"}
+
+
 def generate_oral_defense_questions(
-    code: str,
+    code_or_files: str | list[dict[str, Any]],
     starter_codes: list[str] | None = None,
+    *,
+    files: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Generate 3-4 personalized Persian oral defense questions directly from the student's AST,
-    prioritizing non-starter advanced/AI constructs."""
-    questions: list[dict[str, Any]] = []
-    try:
-        tree = ast.parse(code)
-    except SyntaxError:
-        return [
-            {
-                "line": 1,
-                "question": "این کد خطای نحوی (SyntaxError) دارد؛ توضیح بده کدام خط مشکل دارد و چطور آن را اصلاح می‌کنی؟",
-            }
-        ]
+    """Generate up to 5 personalized Persian oral defense questions across one or multiple Python files,
+    prioritizing non-starter advanced/AI constructs, with expected TA answer guides."""
+    file_entries: list[tuple[str, str]] = []
+    raw_files = files if files is not None else (code_or_files if isinstance(code_or_files, list) else None)
+    if raw_files is not None:
+        for item in raw_files:
+            if isinstance(item, dict):
+                fname = str(item.get("name") or "solution.py").strip() or "solution.py"
+                fcode = str(item.get("code") or "")
+                if fcode.strip():
+                    file_entries.append((fname, fcode))
+    elif isinstance(code_or_files, str):
+        file_entries.append(("vscode_solution.py", code_or_files))
+
+    if not file_entries:
+        return []
 
     starter_lines: set[str] = set()
     for sc in starter_codes or []:
@@ -1235,142 +1244,264 @@ def generate_oral_defense_questions(
             if st:
                 starter_lines.add(st)
 
-    lines = code.splitlines()
+    questions: list[dict[str, Any]] = []
+    seen_keys: set[tuple[str, int]] = set()
+    max_questions = 5
 
-    def snippet(lineno: int) -> str:
-        if 1 <= lineno <= len(lines):
-            return lines[lineno - 1].strip()
-        return ""
-
-    def is_starter_line(lineno: int) -> bool:
-        s = snippet(lineno)
-        return bool(s) and s in starter_lines
-
-    # Priority 1: Advanced / AI-indicative constructs added by the student
-    for node in ast.walk(tree):
-        if len(questions) >= 4:
-            break
-        lineno = getattr(node, "lineno", 0)
-        if lineno <= 0 or is_starter_line(lineno):
-            continue
-        if isinstance(node, (ast.ListComp, ast.DictComp, ast.SetComp, ast.GeneratorExp)):
-            questions.append(
-                {
-                    "line": lineno,
-                    "snippet": snippet(lineno),
-                    "question": f"در خط {lineno} از Comprehension استفاده کردی؛ همین خط را با یک حلقه for معمولی بازنویسی کن و توضیح بده هر بخش آن دقیقاً چه کار می‌کند.",
-                }
-            )
-        elif isinstance(node, ast.Lambda):
-            questions.append(
-                {
-                    "line": lineno,
-                    "snippet": snippet(lineno),
-                    "question": f"در خط {lineno} از تابع lambda استفاده کردی؛ ورودی و خروجی آن چیست و اگر بخواهی با def بنویسی چطور می‌شود؟",
-                }
-            )
-        elif isinstance(node, ast.Try):
-            questions.append(
-                {
-                    "line": lineno,
-                    "snippet": snippet(lineno),
-                    "question": f"در خط {lineno} بلوک try/except گذاشتی؛ دقیقاً چه ورودی یا شرایطی باعث ورود به شاخه except می‌شود؟",
-                }
-            )
-        elif isinstance(node, ast.NamedExpr):
-            questions.append(
-                {
-                    "line": lineno,
-                    "snippet": snippet(lineno),
-                    "question": f"در خط {lineno} از عملگر := استفاده کردی؛ تفاوت آن با = معمولی چیست و بدون آن چطور می‌نویسی؟",
-                }
-            )
-        elif isinstance(node, ast.If) and isinstance(node.test, ast.Compare) and isinstance(node.test.left, ast.Name) and node.test.left.id == "__name__":
-            questions.append(
-                {
-                    "line": lineno,
-                    "snippet": snippet(lineno),
-                    "question": f"شرط if __name__ == '__main__' در خط {lineno} چه نقشی دارد و اگر حذفش کنیم در اجرای این برنامه چه تغییری ایجاد می‌شود؟",
-                }
-            )
-        elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice) and node.slice.step is not None:
-            questions.append(
-                {
-                    "line": lineno,
-                    "snippet": snippet(lineno),
-                    "question": f"در خط {lineno} از Slicing با گام (step) استفاده کردی؛ روی یک مثال کوتاه توضیح بده دقیقاً چه عناصری انتخاب می‌شوند.",
-                }
-            )
-
-    # Priority 2: Core student AST logic
-    for node in ast.walk(tree):
-        if len(questions) >= 4:
-            break
-        lineno = getattr(node, "lineno", 0)
-        if lineno <= 0 or is_starter_line(lineno):
-            continue
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-            if node.func.id == "print" and any(kw.arg == "sep" for kw in node.keywords):
+    parsed_files: list[tuple[str, ast.AST, list[str]]] = []
+    for fname, fcode in file_entries:
+        try:
+            tree = ast.parse(fcode)
+            parsed_files.append((fname, tree, fcode.splitlines()))
+        except SyntaxError as exc:
+            err_line = getattr(exc, "lineno", None) or 1
+            if (fname, err_line) not in seen_keys:
+                seen_keys.add((fname, err_line))
                 questions.append(
                     {
-                        "line": lineno,
-                        "snippet": snippet(lineno),
-                        "question": f"در خط {lineno} چرا از پارامتر sep در print استفاده کردی؟ اگر sep را حذف کنی خروجی دقیقاً چه فرقی می‌کند؟",
+                        "file_name": fname,
+                        "line": err_line,
+                        "snippet": fcode.splitlines()[err_line - 1].strip() if err_line <= len(fcode.splitlines()) else "",
+                        "question": f"فایل «{fname}» در خط {err_line} خطای نحوی (SyntaxError) دارد؛ توضیح بده کدام بخش مشکل دارد و چطور اصلاحش می‌کنی؟",
+                        "expected_answer": "دانشجو باید محل پرانتز/دونقطه/تورفتگی اشتباه در خط مشخص‌شده را تشخیص دهد و نحو صحیح را بیان کند.",
                     }
                 )
-            elif node.func.id in ("float", "int") and node.args and isinstance(node.args[0], ast.Call):
-                if isinstance(node.args[0].func, ast.Name) and node.args[0].func.id == "input":
-                    other = "int" if node.func.id == "float" else "float"
-                    questions.append(
-                        {
-                            "line": lineno,
-                            "snippet": snippet(lineno),
-                            "question": f"در خط {lineno} چرا ورودی را به {node.func.id} تبدیل کردی؟ اگر به جای آن {other} می‌گذاشتی روی چه ورودی‌هایی خطا یا خروجی اشتباه می‌داد؟",
-                        }
-                    )
-        elif isinstance(node, ast.If):
-            questions.append(
-                {
-                    "line": lineno,
-                    "snippet": snippet(lineno),
-                    "question": f"شرط خط {lineno} چه زمانی True و چه زمانی False می‌شود؟ یک ورودی مثال بزن که وارد شاخه مقابل (elif/else) شود.",
-                }
-            )
-        elif isinstance(node, ast.Assign) and isinstance(node.value, ast.BinOp):
-            if node.targets and isinstance(node.targets[0], ast.Name):
-                var_name = node.targets[0].id
-                questions.append(
-                    {
-                        "line": lineno,
-                        "snippet": snippet(lineno),
-                        "question": f"در خط {lineno} مقدار متغیر «{var_name}» دقیقاً چطور محاسبه می‌شود و اگر ترتیب این خط با خط بعدی عوض شود چه اتفاقی می‌افتد؟",
-                    }
-                )
-        elif isinstance(node, (ast.For, ast.While)):
-            questions.append(
-                {
-                    "line": lineno,
-                    "snippet": snippet(lineno),
-                    "question": f"حلقه در خط {lineno} دقیقاً چند بار تکرار می‌شود و شرط توقف آن چیست؟",
-                }
-            )
 
-    if len(questions) < 3:
+    def add_question(fname: str, lines: list[str], lineno: int, question: str, expected_answer: str) -> None:
+        if len(questions) >= max_questions or lineno <= 0:
+            return
+        key = (fname, lineno)
+        if key in seen_keys:
+            return
+        snip = lines[lineno - 1].strip() if 1 <= lineno <= len(lines) else ""
+        if snip and snip in starter_lines:
+            return
+        seen_keys.add(key)
         questions.append(
             {
-                "line": 1,
-                "snippet": snippet(1),
-                "question": "اگر یکی از ورودی‌های مسئله صفر یا عدد اعشاری باشد، خروجی دقیق برنامه‌ات خط‌به‌خط چه خواهد بود؟",
+                "file_name": fname,
+                "line": lineno,
+                "snippet": snip,
+                "question": question,
+                "expected_answer": expected_answer,
             }
         )
 
-    seen_lines: set[int] = set()
-    unique: list[dict[str, Any]] = []
-    for q in questions:
-        if q["line"] not in seen_lines:
-            seen_lines.add(q["line"])
-            unique.append(q)
-    return unique[:4]
+    # Priority 1: Advanced / AI-indicative & algorithmic constructs across all files
+    for fname, tree, lines in parsed_files:
+        if len(questions) >= max_questions:
+            break
+        for node in ast.walk(tree):
+            if len(questions) >= max_questions:
+                break
+            lineno = getattr(node, "lineno", 0)
+            if lineno <= 0:
+                continue
+
+            # Recursion check
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                calls_self = any(
+                    isinstance(sub, ast.Call)
+                    and isinstance(sub.func, ast.Name)
+                    and sub.func.id == node.name
+                    for sub in ast.walk(node)
+                )
+                if calls_self:
+                    add_question(
+                        fname,
+                        lines,
+                        lineno,
+                        f"در فایل «{fname}» خط {lineno} تابع «{node.name}» بازگشتی (Recursive) است؛ شرط پایه (Base Case) چیست و اگر حذف شود چه خطایی رخ می‌دهد؟",
+                        "باید شرط توقف دقیق تابع را نام ببرد و توضیح دهد بدون آن RecursionError / پر شدن پشته رخ می‌دهد.",
+                    )
+                    continue
+
+            # Stdlib modules (collections, itertools, re, math, heapq, bisect)
+            if isinstance(node, ast.Import):
+                mods = [a.name.split(".")[0] for a in node.names if a.name.split(".")[0] in _ORAL_STDLIB_MODULES]
+                if mods:
+                    add_question(
+                        fname,
+                        lines,
+                        lineno,
+                        f"در فایل «{fname}» خط {lineno} از ماژول «{mods[0]}» استفاده کردی؛ دقیقاً چه قابلیت آن را به‌کار بردی و بدون آن چطور می‌نوشتی؟",
+                        f"باید ابزار استفاده‌شده از {mods[0]} و معادل دستی آن (مثلاً حلقه یا شرط) را توضیح دهد.",
+                    )
+                    continue
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                top_mod = node.module.split(".")[0]
+                if top_mod in _ORAL_STDLIB_MODULES:
+                    names = ", ".join(a.name for a in node.names[:3])
+                    add_question(
+                        fname,
+                        lines,
+                        lineno,
+                        f"در خط {lineno} از «{top_mod}» بخش «{names}» را import کردی؛ این ابزار دقیقاً چه مشکلی را حل می‌کند؟",
+                        f"توضیح دقیق نقش {names} و نحوه پیاده‌سازی دستی آن در پایتون.",
+                    )
+                    continue
+
+            if isinstance(node, (ast.ListComp, ast.DictComp, ast.SetComp, ast.GeneratorExp)):
+                add_question(
+                    fname,
+                    lines,
+                    lineno,
+                    f"در خط {lineno} از Comprehension استفاده کردی؛ همین خط را با یک حلقه for معمولی بازنویسی کن و توضیح بده هر بخش آن دقیقاً چه کار می‌کند.",
+                    "تبدیل صحیح ساختار به حلقه for + append/شرط if و توضیح ترتیب ارزیابی.",
+                )
+            elif isinstance(node, ast.Lambda):
+                add_question(
+                    fname,
+                    lines,
+                    lineno,
+                    f"در خط {lineno} از تابع lambda استفاده کردی؛ ورودی و خروجی آن چیست و اگر بخواهی با def بنویسی چطور می‌شود؟",
+                    "نوشتن تابع معادل با def و توضیح آرگومان‌ها و مقدار بازگشتی.",
+                )
+            elif isinstance(node, ast.Try):
+                add_question(
+                    fname,
+                    lines,
+                    lineno,
+                    f"در خط {lineno} بلوک try/except گذاشتی؛ دقیقاً چه ورودی یا شرایطی باعث ورود به شاخه except می‌شود؟",
+                    "ذکر یک ورودی مشخص که Exception می‌اندازد و علت هندل کردن آن.",
+                )
+            elif isinstance(node, ast.NamedExpr):
+                add_question(
+                    fname,
+                    lines,
+                    lineno,
+                    f"در خط {lineno} از عملگر := استفاده کردی؛ تفاوت آن با = معمولی چیست و بدون آن چطور می‌نویسی؟",
+                    "توضیح مقداردهی درون عبارت و معادل‌سازی در دو خط جدا.",
+                )
+            elif isinstance(node, (ast.Dict, ast.Set)):
+                kind_fa = "دیکشنری (dict)" if isinstance(node, ast.Dict) else "مجموعه (set)"
+                add_question(
+                    fname,
+                    lines,
+                    lineno,
+                    f"در خط {lineno} از {kind_fa} استفاده کردی؛ چرا اینجا از list استفاده نکردی و چه مزیتی برایت داشته است؟",
+                    "اشاره به جستجوی سریع O(1)، جفت کلید-مقدار یا حذف خودکار تکرارها.",
+                )
+            elif isinstance(node, ast.If) and isinstance(node.test, ast.Compare) and isinstance(node.test.left, ast.Name) and node.test.left.id == "__name__":
+                add_question(
+                    fname,
+                    lines,
+                    lineno,
+                    f"شرط if __name__ == '__main__' در خط {lineno} چه نقشی دارد و اگر حذفش کنیم در اجرای این برنامه چه تغییری ایجاد می‌شود؟",
+                    "توضیح تفاوت اجرای مستقیم فایل با import شدن توسط فایل تست گریدر.",
+                )
+            elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice) and node.slice.step is not None:
+                add_question(
+                    fname,
+                    lines,
+                    lineno,
+                    f"در خط {lineno} از Slicing با گام (step) استفاده کردی؛ روی یک مثال کوتاه توضیح بده دقیقاً چه عناصری انتخاب می‌شوند.",
+                    "ردیابی گام‌به‌گام اندیس‌ها (به‌ویژه در گام منفی مثل معکوس‌کردن رشته/لیست).",
+                )
+            elif isinstance(node, ast.Call):
+                is_sorted_key = (
+                    (isinstance(node.func, ast.Name) and node.func.id == "sorted")
+                    or (isinstance(node.func, ast.Attribute) and node.func.attr == "sort")
+                ) and any(kw.arg == "key" for kw in node.keywords)
+                if is_sorted_key:
+                    add_question(
+                        fname,
+                        lines,
+                        lineno,
+                        f"در خط {lineno} مرتب‌سازی با پارامتر key انجام دادی؛ معیار مقایسه عناصر چیست و خروجی روی دو نمونه ورودی چطور مرتب می‌شود؟",
+                        "توضیح تابعی که به key داده شده و ترتیب صعودی/نزولی عناصر پس از مرتب‌سازی.",
+                    )
+                elif isinstance(node.func, ast.Name) and node.func.id in ("zip", "enumerate", "any", "all"):
+                    fn_name = node.func.id
+                    add_question(
+                        fname,
+                        lines,
+                        lineno,
+                        f"در خط {lineno} از تابع «{fn_name}» استفاده کردی؛ روی یک مثال کوچک دقیقاً چه خروجی/رفتاری تولید می‌کند؟",
+                        f"توضیح عملکرد {fn_name} (جفت‌سازی / اندیس‌دهی / ارزیابی کوتاه‌مدار بولی).",
+                    )
+
+    # Priority 2: Core student AST logic across all files
+    for fname, tree, lines in parsed_files:
+        if len(questions) >= max_questions:
+            break
+        for node in ast.walk(tree):
+            if len(questions) >= max_questions:
+                break
+            lineno = getattr(node, "lineno", 0)
+            if lineno <= 0:
+                continue
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                if node.func.id == "print" and any(kw.arg == "sep" for kw in node.keywords):
+                    add_question(
+                        fname,
+                        lines,
+                        lineno,
+                        f"در خط {lineno} چرا از پارامتر sep در print استفاده کردی؟ اگر sep را حذف کنی خروجی دقیقاً چه فرقی می‌کند؟",
+                        "پیش‌فرض sep فاصله (' ') است و حذف آن باعث چاپ فاصله به‌جای جداکننده فعلی می‌شود.",
+                    )
+                elif node.func.id in ("float", "int") and node.args and isinstance(node.args[0], ast.Call):
+                    if isinstance(node.args[0].func, ast.Name) and node.args[0].func.id == "input":
+                        other = "int" if node.func.id == "float" else "float"
+                        add_question(
+                            fname,
+                            lines,
+                            lineno,
+                            f"در خط {lineno} چرا ورودی را به {node.func.id} تبدیل کردی؟ اگر به جای آن {other} می‌گذاشتی روی چه ورودی‌هایی خطا یا خروجی اشتباه می‌داد؟",
+                            "تفاوت اعداد صحیح و اعشاری (مثلاً ورود '3.5' به int باعث ValueError می‌شود).",
+                        )
+            elif isinstance(node, ast.If):
+                add_question(
+                    fname,
+                    lines,
+                    lineno,
+                    f"شرط خط {lineno} چه زمانی True و چه زمانی False می‌شود؟ یک ورودی مثال بزن که وارد شاخه مقابل (elif/else) شود.",
+                    "ارائه یک مقدار مرزی/مشخص که شرط را False کند و مسیر جایگزین را نشان دهد.",
+                )
+            elif isinstance(node, ast.Assign) and isinstance(node.value, ast.BinOp):
+                if node.targets and isinstance(node.targets[0], ast.Name):
+                    var_name = node.targets[0].id
+                    add_question(
+                        fname,
+                        lines,
+                        lineno,
+                        f"در خط {lineno} مقدار متغیر «{var_name}» دقیقاً چطور محاسبه می‌شود و اگر ترتیب این خط با خط بعدی عوض شود چه اتفاقی می‌افتد؟",
+                        "ردیابی مقدار متغیر قبل و بعد از این خط و توضیح وابستگی ترتیبی دستورات.",
+                    )
+            elif isinstance(node, (ast.For, ast.While)):
+                add_question(
+                    fname,
+                    lines,
+                    lineno,
+                    f"حلقه در خط {lineno} دقیقاً چند بار تکرار می‌شود و شرط توقف آن چیست؟",
+                    "بیان تعداد تکرار یا شرط پایان و توضیح چگونگی تغییر متغیر کنترل حلقه.",
+                )
+
+    # Priority 3: Smart non-import / non-comment fallback if fewer than 3 questions found
+    if len(questions) < 3:
+        for fname, _tree, lines in parsed_files:
+            if len(questions) >= 3:
+                break
+            meaningful_line = 1
+            for idx, raw_line in enumerate(lines, start=1):
+                st = raw_line.strip()
+                if not st or st.startswith("#") or st.startswith("import ") or st.startswith("from "):
+                    continue
+                if st.startswith('"""') or st.startswith("'''"):
+                    continue
+                if st in starter_lines:
+                    continue
+                meaningful_line = idx
+                break
+            add_question(
+                fname,
+                lines,
+                meaningful_line,
+                f"در فایل «{fname}» (شروع از خط {meaningful_line})، اگر ورودی صفر، منفی یا حالت مرزی به برنامه بدهیم خروجی دقیق خط‌به‌خط چه خواهد بود؟",
+                "دانشجو باید برنامه را روی یک ورودی مرزی به‌صورت ذهنی/دستی ردیابی کند.",
+            )
+
+    return questions[:max_questions]
 
 
 class UnionFind:
@@ -1999,9 +2130,11 @@ def main() -> None:
     raw = sys.stdin.read()
     payload = json.loads(raw) if raw.strip() else {}
     if "--oral-defense" in sys.argv:
+        raw_files = payload.get("files")
         questions = generate_oral_defense_questions(
             str(payload.get("code") or ""),
             starter_codes=payload.get("starter_codes"),
+            files=raw_files if isinstance(raw_files, list) else None,
         )
         sys.stdout.write(json.dumps({"questions": questions}, ensure_ascii=False))
         return

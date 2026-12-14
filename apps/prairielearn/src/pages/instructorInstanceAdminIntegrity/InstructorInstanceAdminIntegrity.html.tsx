@@ -1,11 +1,12 @@
-import { useState } from 'react';
-import { Alert, Badge, Button, Form, Tab, Tabs } from 'react-bootstrap';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, Badge, Button, ButtonGroup, Form, Modal, Spinner, Tab, Tabs } from 'react-bootstrap';
 
 import type { RepeatPairRow } from '../../lib/assessment-integrity.js';
 import type {
   AssessmentOverviewRow,
   ChronicallyStrugglingRow,
   CleanCodeLeaderRow,
+  GhostStudentRow,
   QuestionHealthRow,
   SignalPrecisionRow,
   SnapshotStorageStats,
@@ -19,7 +20,14 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function AssessmentRiskTrendChart({ assessments }: { assessments: AssessmentOverviewRow[] }) {
+function AssessmentRiskTrendChart({
+  assessments,
+  urlPrefix,
+}: {
+  assessments: AssessmentOverviewRow[];
+  urlPrefix: string;
+}) {
+  const [mode, setMode] = useState<'count' | 'pct'>('count');
   const analyzed = assessments.filter((a) => a.last_run_at !== null);
   if (analyzed.length === 0) {
     return (
@@ -36,25 +44,52 @@ function AssessmentRiskTrendChart({ assessments }: { assessments: AssessmentOver
   const padBottom = 34;
   const plotW = width - padX * 2;
   const plotH = height - padTop - padBottom;
+  const getValues = (a: AssessmentOverviewRow) => {
+    if (mode === 'pct') {
+      const denom = Math.max(1, a.total_students);
+      return {
+        high: Math.round((a.high_risk_count / denom) * 100),
+        med: Math.round((a.medium_risk_count / denom) * 100),
+      };
+    }
+    return { high: a.high_risk_count, med: a.medium_risk_count };
+  };
   const maxVal = Math.max(
     1,
-    ...analyzed.map((a) => Math.max(a.high_risk_count + a.medium_risk_count, a.flagged_pairs)),
+    ...analyzed.map((a) => {
+      const v = getValues(a);
+      return v.high + v.med;
+    }),
   );
   const step = plotW / analyzed.length;
   const barW = Math.max(12, Math.min(34, step * 0.55));
 
   return (
     <div>
-      <div className="d-flex justify-content-between align-items-center small text-muted mb-2">
-        <span>روند پرونده‌های ریسک‌دار در طول تکالیف ترم</span>
-        <span className="d-flex gap-3">
+      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 small text-muted mb-2">
+        <span>روند پرونده‌های ریسک‌دار در طول تکالیف ترم (کلیک روی هر ستون برای جزئیات)</span>
+        <div className="d-flex align-items-center gap-3">
           <span>
             <span className="text-danger">■</span> ریسک بالا
           </span>
           <span>
             <span className="text-warning">■</span> ریسک متوسط
           </span>
-        </span>
+          <ButtonGroup size="sm" aria-label="حالت نمایش نمودار">
+            <Button
+              variant={mode === 'count' ? 'secondary' : 'outline-secondary'}
+              onClick={() => setMode('count')}
+            >
+              تعداد
+            </Button>
+            <Button
+              variant={mode === 'pct' ? 'secondary' : 'outline-secondary'}
+              onClick={() => setMode('pct')}
+            >
+              درصد
+            </Button>
+          </ButtonGroup>
+        </div>
       </div>
       <svg
         viewBox={`0 0 ${width} ${height}`}
@@ -68,15 +103,21 @@ function AssessmentRiskTrendChart({ assessments }: { assessments: AssessmentOver
           y1={padTop + plotH}
           x2={width - padX}
           y2={padTop + plotH}
-          stroke="#dee2e6"
+          stroke="var(--bs-border-color, #dee2e6)"
         />
         {analyzed.map((a, idx) => {
           const x = padX + idx * step + (step - barW) / 2;
-          const highH = (a.high_risk_count / maxVal) * plotH;
-          const medH = (a.medium_risk_count / maxVal) * plotH;
+          const v = getValues(a);
+          const highH = (v.high / maxVal) * plotH;
+          const medH = (v.med / maxVal) * plotH;
           const label = (a.tid ?? a.title ?? `#${a.assessment_id}`).slice(0, 14);
+          const unit = mode === 'pct' ? '٪' : ' نفر';
           return (
-            <g key={a.assessment_id}>
+            <a
+              key={a.assessment_id}
+              href={`${urlPrefix}/assessment/${a.assessment_id}/integrity`}
+              style={{ textDecoration: 'none' }}
+            >
               <rect
                 x={x}
                 y={padTop + plotH - highH - medH}
@@ -86,7 +127,8 @@ function AssessmentRiskTrendChart({ assessments }: { assessments: AssessmentOver
                 fill="#ffc107"
               >
                 <title>
-                  {a.title ?? a.tid}: {a.medium_risk_count} ریسک متوسط
+                  {a.title ?? a.tid}: {v.med}
+                  {unit} ریسک متوسط
                 </title>
               </rect>
               <rect
@@ -98,7 +140,8 @@ function AssessmentRiskTrendChart({ assessments }: { assessments: AssessmentOver
                 fill="#dc3545"
               >
                 <title>
-                  {a.title ?? a.tid}: {a.high_risk_count} ریسک بالا / {a.flagged_pairs} جفت مشابه
+                  {a.title ?? a.tid}: {v.high}
+                  {unit} ریسک بالا / {a.flagged_pairs} جفت مشابه
                 </title>
               </rect>
               <text
@@ -106,11 +149,11 @@ function AssessmentRiskTrendChart({ assessments }: { assessments: AssessmentOver
                 y={height - 10}
                 textAnchor="middle"
                 fontSize="10"
-                fill="#495057"
+                fill="var(--bs-secondary-color, #6c757d)"
               >
                 {label}
               </text>
-            </g>
+            </a>
           );
         })}
       </svg>
@@ -126,6 +169,7 @@ export function InstructorInstanceAdminIntegrity({
   assessments,
   repeatPairs,
   chronicallyStruggling,
+  ghostStudents = [],
   questionHealth,
   cleanCodeLeaders,
   signalPrecision = [],
@@ -139,6 +183,7 @@ export function InstructorInstanceAdminIntegrity({
   assessments: AssessmentOverviewRow[];
   repeatPairs: RepeatPairRow[];
   chronicallyStruggling: ChronicallyStrugglingRow[];
+  ghostStudents?: GhostStudentRow[];
   questionHealth: QuestionHealthRow[];
   cleanCodeLeaders: CleanCodeLeaderRow[];
   signalPrecision?: SignalPrecisionRow[];
@@ -146,13 +191,42 @@ export function InstructorInstanceAdminIntegrity({
   termRiskRanking?: TermStudentRiskRow[];
 }) {
   const [retentionDays, setRetentionDays] = useState(30);
+  const [previewStats, setPreviewStats] = useState<SnapshotStorageStats>(storageStats);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [showPruneModal, setShowPruneModal] = useState(false);
+  const pruneFormRef = useRef<HTMLFormElement | null>(null);
   const [blindMode, setBlindMode] = useState(false);
   const [riskFilter, setRiskFilter] = useState<'all' | 'confirmed' | 'unreviewed' | 'repeat'>('all');
+
+  // Fetch dry-run reclaimable byte estimates whenever retention window changes
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    setPreviewLoading(true);
+    fetch(`${urlPrefix}/instance_admin/integrity/prune_preview.json?retention_days=${retentionDays}`, {
+      signal: controller.signal,
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && data && typeof data.prunable_candidates === 'number') {
+          setPreviewStats(data as SnapshotStorageStats);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setPreviewLoading(false);
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [retentionDays, urlPrefix]);
 
   const allUserIds = [
     ...termRiskRanking.map((r) => r.user_id),
     ...repeatPairs.flatMap((rp) => [rp.user_id_a, rp.user_id_b]),
     ...chronicallyStruggling.map((st) => st.user_id),
+    ...ghostStudents.map((g) => g.user_id),
     ...cleanCodeLeaders.map((st) => st.user_id),
   ];
   const blindMap = blindMode ? buildDeterministicBlindMap(allUserIds) : null;
@@ -245,7 +319,7 @@ export function InstructorInstanceAdminIntegrity({
           )}
           <div className="card mb-4">
             <div className="card-body">
-              <AssessmentRiskTrendChart assessments={assessments} />
+              <AssessmentRiskTrendChart assessments={assessments} urlPrefix={urlPrefix} />
             </div>
           </div>
 
@@ -640,7 +714,12 @@ export function InstructorInstanceAdminIntegrity({
                       return (
                         <tr key={`${q.assessment_id}-${q.question_id}`}>
                           <td>
-                            <div className="fw-semibold">{q.question_title ?? q.qid}</div>
+                            <a
+                              href={`${urlPrefix}/assessment/${q.assessment_id}/integrity`}
+                              className="fw-semibold text-decoration-none"
+                            >
+                              {q.question_title ?? q.qid}
+                            </a>
                             <div className="small text-muted">
                               <code>{q.assessment_tid}</code> / <code>{q.qid}</code>
                             </div>
@@ -680,10 +759,22 @@ export function InstructorInstanceAdminIntegrity({
           </div>
         </Tab>
 
-        <Tab eventKey="at-risk" title={`رادار افت تحصیلی (${chronicallyStruggling.length})`}>
-          <div className="card">
-            <div className="card-header fw-semibold">
-              دانشجویانی که در ۲ تکلیف یا بیشتر دچار گیر افتادن (۴+ تلاش بدون نمره کامل) شده‌اند
+        <Tab
+          eventKey="at-risk"
+          title={`رادار افت تحصیلی (${chronicallyStruggling.length + ghostStudents.length})`}
+        >
+          <div className="card mb-4">
+            <div className="card-header fw-semibold d-flex flex-wrap justify-content-between align-items-center gap-2">
+              <span>
+                دانشجویانی که در ۲ تکلیف یا بیشتر دچار گیر افتادن (۴+ تلاش بدون نمره کامل) شده‌اند
+              </span>
+              <a
+                href={`${urlPrefix}/instance_admin/integrity/at-risk.csv${blindMode ? '?blind=1' : ''}`}
+                className="btn btn-sm btn-outline-secondary"
+              >
+                <i className="bi bi-filetype-csv me-1" aria-hidden="true" />
+                دریافت CSV رادار
+              </a>
             </div>
             <div className="table-responsive">
               <table className="table table-sm table-hover align-middle mb-0">
@@ -725,6 +816,49 @@ export function InstructorInstanceAdminIntegrity({
                               </Badge>
                             ))}
                           </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="card-header fw-semibold">
+              دانشجویان خاموش (Ghost Radar — ثبت‌نام‌شده ولی در ۲+ تکلیف اخیر هیچ ارسالی نداشته‌اند)
+            </div>
+            <div className="table-responsive">
+              <table className="table table-sm table-hover align-middle mb-0">
+                <thead>
+                  <tr>
+                    <th>دانشجو</th>
+                    <th>تعداد تکالیف بررسی‌شده بدون ارسال</th>
+                    <th>آخرین فعالیت ثبت‌شده</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ghostStudents.length === 0 ? (
+                    <tr>
+                      <td colSpan={3} className="text-center text-muted py-4">
+                        همه دانشجویان در تکالیف اخیر حداقل یک فعالیت داشته‌اند.
+                      </td>
+                    </tr>
+                  ) : (
+                    ghostStudents.map((g) => (
+                      <tr key={g.user_id}>
+                        <td>
+                          <div className="fw-semibold">
+                            {formatName(g.user_id, g.user_name, g.uid)}
+                          </div>
+                          <div className="small text-muted">{formatUid(g.user_id, g.uid)}</div>
+                        </td>
+                        <td>
+                          <Badge bg="secondary">{g.checked_assessments} تکلیف</Badge>
+                        </td>
+                        <td className="small text-muted" dir="ltr">
+                          {g.last_submission_at ?? 'هرگز'}
                         </td>
                       </tr>
                     ))
@@ -788,34 +922,60 @@ export function InstructorInstanceAdminIntegrity({
             </div>
             <div className="card-body">
               <div className="row g-3 mb-3">
-                <div className="col-md-4">
+                <div className="col-md-3">
                   <div className="border rounded p-3">
                     <div className="small text-muted">تعداد کل اسنپ‌شات‌های ذخیره‌شده</div>
-                    <div className="fs-4 fw-bold">{storageStats.total_snapshots}</div>
+                    <div className="fs-4 fw-bold">{previewStats.total_snapshots}</div>
                   </div>
                 </div>
-                <div className="col-md-4">
+                <div className="col-md-3">
                   <div className="border rounded p-3">
-                    <div className="small text-muted">حجم تقریبی متن اسنپ‌شات‌ها</div>
-                    <div className="fs-4 fw-bold">{formatBytes(storageStats.total_bytes)}</div>
+                    <div className="small text-muted">حجم کل متن اسنپ‌شات‌ها</div>
+                    <div className="fs-4 fw-bold">{formatBytes(previewStats.total_bytes)}</div>
                   </div>
                 </div>
-                <div className="col-md-4">
+                <div className="col-md-3">
                   <div className="border rounded p-3">
-                    <div className="small text-muted">اسنپ‌شات‌های میانی قدیمی‌تر از ۳۰ روز</div>
-                    <div className="fs-4 fw-bold">{storageStats.prunable_candidates}</div>
+                    <div className="small text-muted">
+                      کاندیداهای قدیمی‌تر از {retentionDays} روز
+                    </div>
+                    <div className="fs-4 fw-bold">
+                      {previewLoading ? (
+                        <Spinner animation="border" size="sm" />
+                      ) : (
+                        previewStats.prunable_candidates
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="col-md-3">
+                  <div className="border rounded p-3">
+                    <div className="small text-muted">فضای قابل آزادسازی (Dry-Run)</div>
+                    <div className="fs-4 fw-bold text-success">
+                      {previewLoading ? (
+                        <Spinner animation="border" size="sm" />
+                      ) : (
+                        formatBytes(previewStats.reclaimable_bytes)
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
 
               <Alert variant="info" className="small">
                 پاک‌سازی هوشمند <strong>تنها اسنپ‌شات‌های میانی (heartbeat)</strong> مربوط به
-                Workspaceهای سالم را حذف می‌کند و <strong>اولین و آخرین (submit) اسنپ‌شات</strong> و
-                همچنین <strong>تمامی مدارک پرونده‌های مشکوک/پرریسک</strong> را به‌طور کامل حفظ می‌کند.
+                Workspaceهای سالم (در تکالیف تحلیل‌شده و به‌روز) را حذف می‌کند و{' '}
+                <strong>اولین و آخرین (submit) اسنپ‌شات</strong> و همچنین{' '}
+                <strong>تمامی مدارک پرونده‌های مشکوک/پرریسک و تکالیف تحلیل‌نشده</strong> را به‌طور
+                کامل حفظ می‌کند.
               </Alert>
 
               {canEdit && (
-                <form method="POST" className="d-flex flex-wrap align-items-center gap-2">
+                <form
+                  ref={pruneFormRef}
+                  method="POST"
+                  className="d-flex flex-wrap align-items-center gap-2"
+                >
                   <input type="hidden" name="__csrf_token" value={csrfToken} />
                   <input type="hidden" name="__action" value="prune_snapshots" />
                   <Form.Label htmlFor="retention-days" className="mb-0 small">
@@ -834,12 +994,54 @@ export function InstructorInstanceAdminIntegrity({
                     <option value={60}>۶۰ روز</option>
                     <option value={90}>۹۰ روز</option>
                   </Form.Select>
-                  <Button type="submit" size="sm" variant="outline-danger">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline-danger"
+                    disabled={previewLoading || previewStats.prunable_candidates === 0}
+                    onClick={() => setShowPruneModal(true)}
+                  >
                     <i className="bi bi-trash me-1" aria-hidden="true" />
-                    اجرای پاک‌سازی ایمن
+                    پیش‌نمایش و اجرای پاک‌سازی ایمن
                   </Button>
                 </form>
               )}
+
+              <Modal show={showPruneModal} onHide={() => setShowPruneModal(false)} centered dir="rtl">
+                <Modal.Header closeButton>
+                  <Modal.Title className="h6">تأیید پاک‌سازی اسنپ‌شات‌های میانی</Modal.Title>
+                </Modal.Header>
+                <Modal.Body className="small">
+                  <p className="mb-2">
+                    آیا مطمئن هستید که می‌خواهید{' '}
+                    <strong>{previewStats.prunable_candidates} اسنپ‌شات میانی سالم</strong>{' '}
+                    قدیمی‌تر از <strong>{retentionDays} روز</strong> را حذف کنید؟
+                  </p>
+                  <p className="mb-0 text-muted">
+                    حجم تقریبی آزادسازی:{' '}
+                    <strong className="text-success">
+                      {formatBytes(previewStats.reclaimable_bytes)}
+                    </strong>
+                    . اولین و آخرین اسنپ‌شات هر سوال و همه شواهد پرونده‌های مشکوک/تکالیف تحلیل‌نشده
+                    دست‌نخورده باقی می‌مانند.
+                  </p>
+                </Modal.Body>
+                <Modal.Footer>
+                  <Button variant="secondary" size="sm" onClick={() => setShowPruneModal(false)}>
+                    انصراف
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => {
+                      setShowPruneModal(false);
+                      pruneFormRef.current?.submit();
+                    }}
+                  >
+                    بله، پاک‌سازی اجرا شود
+                  </Button>
+                </Modal.Footer>
+              </Modal>
             </div>
           </div>
         </Tab>

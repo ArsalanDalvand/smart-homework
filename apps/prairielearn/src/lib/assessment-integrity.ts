@@ -9,6 +9,7 @@ import * as sqldb from '@prairielearn/postgres';
 import { DateFromISOString, IdSchema } from '@prairielearn/zod';
 
 import { config } from './config.js';
+import { buildDeterministicBlindMap, escapeCsvCellSafe } from './integrity-blind.shared.js';
 import {
   type PatientZeroResult,
   computePatientZeroByCluster,
@@ -28,6 +29,7 @@ import {
   computeMaxBurstPaste60s,
 } from './integrity/telemetry-heuristics.js';
 import { decodeUserWatermarks } from './integrity/watermark.js';
+import { invalidateStudentGamificationCache } from './student-gamification.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 const ANALYZER_SCRIPT = path.join(
@@ -37,6 +39,25 @@ const ANALYZER_SCRIPT = path.join(
 );
 const ALGO_VERSION = 2;
 const BATCH_CHUNK_SIZE = 250;
+const ORAL_DEFENSE_CACHE_MAX = 500;
+
+export interface OralDefenseQuestionItem {
+  file_name?: string;
+  line: number;
+  snippet?: string;
+  question: string;
+  expected_answer?: string;
+}
+
+export interface OralDefenseResult {
+  submission_id: string;
+  qid: string;
+  uid: string;
+  user_name: string | null;
+  questions: OralDefenseQuestionItem[];
+}
+
+const oralDefenseCache = new Map<string, OralDefenseResult>();
 
 const SubmittedFileSchema = z.object({
   name: z.string(),
@@ -319,6 +340,8 @@ export const StudentSignalRowSchema = z.object({
   review_status: SignalReviewStatusSchema.default('unreviewed'),
   review_stale: z.boolean().default(false),
   reviewer_notes: z.string().nullable().default(null),
+  reviewed_by_name: z.string().nullable().default(null),
+  reviewed_at: DateFromISOString.nullable().default(null),
 });
 export type StudentSignalRow = z.infer<typeof StudentSignalRowSchema>;
 
@@ -357,6 +380,8 @@ const SimilarityPairDbRowSchema = z.object({
   review_status: z.enum(['unreviewed', 'suspicious', 'confirmed', 'cleared']),
   review_stale: z.boolean().default(false),
   reviewer_notes: z.string().nullable(),
+  reviewed_by_name: z.string().nullable().default(null),
+  reviewed_at: DateFromISOString.nullable().default(null),
 });
 
 export interface SimilarityPairRow {
@@ -389,6 +414,8 @@ export interface SimilarityPairRow {
   review_status: 'unreviewed' | 'suspicious' | 'confirmed' | 'cleared';
   review_stale: boolean;
   reviewer_notes: string | null;
+  reviewed_by_name: string | null;
+  reviewed_at: string | null;
 }
 
 export const ErrorHeatmapRowSchema = z.object({
@@ -399,7 +426,13 @@ export const ErrorHeatmapRowSchema = z.object({
   passed_students: z.number().int(),
   avg_attempts: z.number(),
   median_duration_sec: z.number().int(),
-  top_errors: z.array(z.object({ kind: z.string(), count: z.number().int() })),
+  top_errors: z.array(
+    z.object({
+      kind: z.string(),
+      count: z.number().int(),
+      affected_students: z.number().int().optional(),
+    }),
+  ),
 });
 export type ErrorHeatmapRow = z.infer<typeof ErrorHeatmapRowSchema>;
 
@@ -409,6 +442,7 @@ export const TestCaseBreakdownRowSchema = z.object({
   test_name: z.string(),
   total_runs: z.number().int(),
   fail_count: z.number().int(),
+  distinct_failing_students: z.number().int().default(0),
 });
 export type TestCaseBreakdownRow = z.infer<typeof TestCaseBreakdownRowSchema>;
 
@@ -448,12 +482,14 @@ const SubmissionHourTimelineDbRowSchema = z.object({
   hour_bucket: DateFromISOString,
   total_submissions: z.number().int(),
   passed_submissions: z.number().int(),
+  due_date: DateFromISOString.nullable().default(null),
 });
 
 export interface SubmissionHourTimelineRow {
   hour_bucket: string;
   total_submissions: number;
   passed_submissions: number;
+  due_date?: string | null;
 }
 
 const WhitelistedPairDbRowSchema = z.object({
@@ -464,7 +500,10 @@ const WhitelistedPairDbRowSchema = z.object({
   user_id_b: IdSchema,
   uid_b: z.string(),
   name_b: z.string().nullable(),
+  assessment_id: IdSchema.nullable().default(null),
+  scope: z.enum(['assessment', 'course_instance']).default('course_instance'),
   reason: z.string().nullable(),
+  created_by_name: z.string().nullable().default(null),
   created_at: DateFromISOString,
 });
 
@@ -476,8 +515,57 @@ export interface WhitelistedPairRow {
   user_id_b: string;
   uid_b: string;
   name_b: string | null;
+  assessment_id: string | null;
+  scope: 'assessment' | 'course_instance';
   reason: string | null;
+  created_by_name: string | null;
   created_at: string;
+}
+
+const AuditLogDbRowSchema = z.object({
+  id: z.string(),
+  entity_type: z.enum(['pair', 'signal']),
+  entity_id: z.string(),
+  question_id: z.string(),
+  user_id_a: z.string(),
+  user_id_b: z.string().nullable(),
+  previous_status: z.string().nullable(),
+  new_status: z.string(),
+  previous_notes: z.string().nullable(),
+  new_notes: z.string().nullable(),
+  changed_by_name: z.string(),
+  created_at: DateFromISOString,
+});
+
+export interface IntegrityAuditLogRow {
+  id: string;
+  entity_type: 'pair' | 'signal';
+  entity_id: string;
+  question_id: string;
+  user_id_a: string;
+  user_id_b: string | null;
+  previous_status: string | null;
+  new_status: string;
+  previous_notes: string | null;
+  new_notes: string | null;
+  changed_by_name: string;
+  created_at: string;
+}
+
+const AssessmentCleanCodeKudosDbRowSchema = z.object({
+  submission_id: z.string(),
+  student_user_id: z.string(),
+  note: z.string().nullable(),
+  created_at: DateFromISOString,
+  awarded_by_name: z.string().nullable(),
+});
+
+export interface AssessmentCleanCodeKudosRow {
+  submission_id: string;
+  student_user_id: string;
+  note: string | null;
+  created_at: string;
+  awarded_by_name: string | null;
 }
 
 export interface QuestionReferenceRow {
@@ -817,6 +905,7 @@ async function executeAssessmentIntegrityRun({
     priorReviewedPairs,
     priorReviewedSignals,
     whitelistedPairs,
+    officialGroupPairs,
     externalPasteRows,
     snapshotTextRows,
   ] = await Promise.all([
@@ -863,6 +952,11 @@ async function executeAssessmentIntegrityRun({
       sql.select_whitelisted_pairs,
       { assessment_id: assessmentId },
       WhitelistedPairDbRowSchema,
+    ),
+    sqldb.queryRows(
+      sql.select_official_group_member_pairs,
+      { assessment_id: assessmentId },
+      z.object({ user_id_a: IdSchema, user_id_b: IdSchema }),
     ),
     sqldb.queryRows(
       sql.select_assessment_external_paste_events,
@@ -1058,14 +1152,15 @@ async function executeAssessmentIntegrityRun({
   }
 
   const priorReviewByKey = new Map(
-    priorReviewedPairs.map((r) => [`${r.question_id}:${r.user_id_a}:${r.user_id_b}`, r]),
+    priorReviewedPairs.map((r) => [`${r.question_id}:${canonicalPairKey(r.user_id_a, r.user_id_b)}`, r]),
   );
   const priorSignalReviewByKey = new Map(
     priorReviewedSignals.map((r) => [`${r.question_id}:${r.user_id}`, r]),
   );
-  const whitelistedPairKeys = new Set(
-    whitelistedPairs.map((wp) => canonicalPairKey(wp.user_id_a, wp.user_id_b)),
-  );
+  const whitelistedPairKeys = new Set([
+    ...whitelistedPairs.map((wp) => canonicalPairKey(wp.user_id_a, wp.user_id_b)),
+    ...officialGroupPairs.map((gp) => canonicalPairKey(gp.user_id_a, gp.user_id_b)),
+  ]);
 
   const failedHashMap = new Map<string, string[]>();
   for (const row of failedHashes) {
@@ -1497,7 +1592,9 @@ async function executeAssessmentIntegrityRun({
   let carriedOverReviews = 0;
   let staleReviews = 0;
   const enrichedPairs = analysis.pairs.map((pair) => {
-    const prior = priorReviewByKey.get(`${pair.question_id}:${pair.user_id_a}:${pair.user_id_b}`);
+    const prior = priorReviewByKey.get(
+      `${pair.question_id}:${canonicalPairKey(pair.user_id_a, pair.user_id_b)}`,
+    );
     if (!prior) {
       return {
         pair,
@@ -1538,6 +1635,7 @@ async function executeAssessmentIntegrityRun({
     skipped_short_submissions: analysis.stats.skipped_short_submissions,
     carried_over_reviews: carriedOverReviews,
     stale_reviews: staleReviews,
+    official_group_pairs: officialGroupPairs.length,
     legacy_archive_count: legacyArchiveRow.legacy_count,
     mass_convergence_alerts: analysis.mass_convergence_alerts,
     strategies: analysis.strategies,
@@ -1662,6 +1760,15 @@ async function executeAssessmentIntegrityRun({
       summary_json: JSON.stringify(summary),
     });
   });
+
+  if (moduleRow) {
+    const uniqueUserIds = new Set(computedSignals.map((sig) => sig.sub.user_id));
+    await Promise.all(
+      [...uniqueUserIds].map((userId) =>
+        invalidateStudentGamificationCache(moduleRow.course_instance_id, userId),
+      ),
+    );
+  }
 
   return { carriedOverReviews, staleReviews };
 }
@@ -1843,13 +1950,52 @@ export async function updateStudentSignalReview({
   reviewerNotes: string | null;
   reviewerUserId: string;
 }): Promise<void> {
-  await sqldb.execute(sql.update_student_signal_review, {
-    signal_id: signalId,
-    assessment_id: assessmentId,
-    review_status: reviewStatus,
-    reviewer_notes: reviewerNotes,
-    reviewed_by_user_id: reviewerUserId,
+  const prev = await sqldb.runInTransactionAsync(async () => {
+    const existing = await sqldb.queryOptionalRow(
+      sql.select_student_signal_by_id_for_audit,
+      { signal_id: signalId, assessment_id: assessmentId },
+      z.object({
+        id: IdSchema,
+        course_instance_id: IdSchema,
+        assessment_id: IdSchema,
+        question_id: IdSchema,
+        user_id: IdSchema,
+        review_status: z.string(),
+        reviewer_notes: z.string().nullable(),
+      }),
+    );
+
+    await sqldb.execute(sql.update_student_signal_review, {
+      signal_id: signalId,
+      assessment_id: assessmentId,
+      review_status: reviewStatus,
+      reviewer_notes: reviewerNotes,
+      reviewed_by_user_id: reviewerUserId,
+    });
+
+    if (existing) {
+      await sqldb.execute(sql.insert_integrity_review_audit_log, {
+        course_instance_id: existing.course_instance_id,
+        assessment_id: existing.assessment_id,
+        entity_type: 'signal',
+        entity_id: existing.id,
+        question_id: existing.question_id,
+        user_id_a: existing.user_id,
+        user_id_b: null,
+        previous_status: existing.review_status,
+        new_status: reviewStatus,
+        previous_notes: existing.reviewer_notes,
+        new_notes: reviewerNotes,
+        changed_by_user_id: reviewerUserId,
+      });
+    }
+
+    return existing;
   });
+
+  if (prev) {
+    await invalidateStudentGamificationCache(prev.course_instance_id, prev.user_id);
+  }
 }
 
 export async function loadStudentExperienceFlag(userId: string, courseInstanceId: string) {
@@ -1897,6 +2043,8 @@ export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
     repeatPairs,
     rawHourTimeline,
     rawWhitelistedPairs,
+    rawAuditLogs,
+    rawAwardedKudos,
   ] = await Promise.all([
     sqldb.queryOptionalRow(
       sql.select_assessment_module_name,
@@ -1962,6 +2110,16 @@ export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
       { assessment_id: assessmentId },
       WhitelistedPairDbRowSchema,
     ),
+    sqldb.queryRows(
+      sql.select_integrity_review_audit_logs_for_assessment,
+      { assessment_id: assessmentId },
+      AuditLogDbRowSchema,
+    ),
+    sqldb.queryRows(
+      sql.select_assessment_clean_code_kudos,
+      { assessment_id: assessmentId },
+      AssessmentCleanCodeKudosDbRowSchema,
+    ),
   ]);
 
   const [baselineStatus, rawQuestionRefs] = metaRow
@@ -2010,9 +2168,20 @@ export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
     hour_bucket: row.hour_bucket.toISOString(),
     total_submissions: row.total_submissions,
     passed_submissions: row.passed_submissions,
+    due_date: row.due_date ? row.due_date.toISOString() : null,
   }));
 
   const whitelistedPairs: WhitelistedPairRow[] = rawWhitelistedPairs.map((row) => ({
+    ...row,
+    created_at: row.created_at.toISOString(),
+  }));
+
+  const auditLogs: IntegrityAuditLogRow[] = rawAuditLogs.map((row) => ({
+    ...row,
+    created_at: row.created_at.toISOString(),
+  }));
+
+  const awardedKudos: AssessmentCleanCodeKudosRow[] = rawAwardedKudos.map((row) => ({
     ...row,
     created_at: row.created_at.toISOString(),
   }));
@@ -2050,6 +2219,8 @@ export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
       repeatPairs,
       hourTimeline,
       whitelistedPairs,
+      auditLogs,
+      awardedKudos,
     };
   }
 
@@ -2070,6 +2241,7 @@ export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
     ...p,
     submitted_at_a: p.submitted_at_a.toISOString(),
     submitted_at_b: p.submitted_at_b.toISOString(),
+    reviewed_at: p.reviewed_at ? p.reviewed_at.toISOString() : null,
   }));
 
   const patientZeroByCluster = computePatientZeroByCluster(similarityPairs, studentSignals);
@@ -2095,6 +2267,8 @@ export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
     repeatPairs,
     hourTimeline,
     whitelistedPairs,
+    auditLogs,
+    awardedKudos,
   };
 }
 
@@ -2185,13 +2359,56 @@ export async function updateSimilarityPairReview({
   reviewerNotes: string | null;
   reviewerUserId: string;
 }): Promise<void> {
-  await sqldb.execute(sql.update_similarity_pair_review, {
-    pair_id: pairId,
-    assessment_id: assessmentId,
-    review_status: reviewStatus,
-    reviewer_notes: reviewerNotes,
-    reviewed_by_user_id: reviewerUserId,
+  const prev = await sqldb.runInTransactionAsync(async () => {
+    const existing = await sqldb.queryOptionalRow(
+      sql.select_similarity_pair_by_id_for_audit,
+      { pair_id: pairId, assessment_id: assessmentId },
+      z.object({
+        id: IdSchema,
+        course_instance_id: IdSchema,
+        assessment_id: IdSchema,
+        question_id: IdSchema,
+        user_id_a: IdSchema,
+        user_id_b: IdSchema,
+        review_status: z.string(),
+        reviewer_notes: z.string().nullable(),
+      }),
+    );
+
+    await sqldb.execute(sql.update_similarity_pair_review, {
+      pair_id: pairId,
+      assessment_id: assessmentId,
+      review_status: reviewStatus,
+      reviewer_notes: reviewerNotes,
+      reviewed_by_user_id: reviewerUserId,
+    });
+
+    if (existing) {
+      await sqldb.execute(sql.insert_integrity_review_audit_log, {
+        course_instance_id: existing.course_instance_id,
+        assessment_id: existing.assessment_id,
+        entity_type: 'pair',
+        entity_id: existing.id,
+        question_id: existing.question_id,
+        user_id_a: existing.user_id_a,
+        user_id_b: existing.user_id_b,
+        previous_status: existing.review_status,
+        new_status: reviewStatus,
+        previous_notes: existing.reviewer_notes,
+        new_notes: reviewerNotes,
+        changed_by_user_id: reviewerUserId,
+      });
+    }
+
+    return existing;
   });
+
+  if (prev) {
+    await Promise.all([
+      invalidateStudentGamificationCache(prev.course_instance_id, prev.user_id_a),
+      invalidateStudentGamificationCache(prev.course_instance_id, prev.user_id_b),
+    ]);
+  }
 }
 
 export async function loadWorkspaceReplayData(workspaceId: string, assessmentId: string) {
@@ -2225,7 +2442,11 @@ export async function generateOralDefenseForSubmission(
   submissionId: string,
   assessmentId: string,
   coursePath: string,
-) {
+): Promise<OralDefenseResult | null> {
+  const cacheKey = `${submissionId}:${ALGO_VERSION}`;
+  const cached = oralDefenseCache.get(cacheKey);
+  if (cached) return cached;
+
   const row = await sqldb.queryOptionalRow(
     sql.select_submission_for_oral_defense,
     { submission_id: submissionId, assessment_id: assessmentId },
@@ -2251,26 +2472,39 @@ export async function generateOralDefenseForSubmission(
 
   const parsed = await invokePythonScript(
     ['--oral-defense'],
-    { code, starter_codes: starterCodes },
+    {
+      code,
+      files: pyFiles.map((f) => ({ name: f.name, code: f.code })),
+      starter_codes: starterCodes,
+    },
     z.object({
       questions: z.array(
         z.object({
+          file_name: z.string().optional(),
           line: z.number().int(),
           snippet: z.string().optional(),
           question: z.string(),
+          expected_answer: z.string().optional(),
         }),
       ),
     }),
     { timeoutMs: 15_000, maxStdoutBytes: 2 * 1024 * 1024 },
   );
 
-  return {
+  const result: OralDefenseResult = {
     submission_id: row.submission_id,
     qid: row.qid,
     uid: row.uid,
     user_name: row.user_name,
     questions: parsed.questions,
   };
+
+  if (oralDefenseCache.size >= ORAL_DEFENSE_CACHE_MAX) {
+    const oldestKey = oralDefenseCache.keys().next().value;
+    if (oldestKey) oralDefenseCache.delete(oldestKey);
+  }
+  oralDefenseCache.set(cacheKey, result);
+  return result;
 }
 
 export async function awardCleanCodeKudos({
@@ -2290,6 +2524,43 @@ export async function awardCleanCodeKudos({
     awarded_by_user_id: awardedByUserId,
     note,
   });
+  const meta = await sqldb.queryOptionalRow(
+    sql.select_assessment_module_name,
+    { assessment_id: assessmentId },
+    z.object({ course_instance_id: IdSchema }),
+  );
+  const target = await sqldb.queryOptionalRow(
+    sql.select_submission_for_reference_diff,
+    { submission_id: submissionId, assessment_id: assessmentId },
+    z.object({ user_id: IdSchema }),
+  );
+  if (meta && target) {
+    await invalidateStudentGamificationCache(meta.course_instance_id, target.user_id);
+  }
+}
+
+export async function revokeCleanCodeKudos({
+  submissionId,
+  assessmentId,
+}: {
+  submissionId: string;
+  assessmentId: string;
+}): Promise<void> {
+  const deleted = await sqldb.queryOptionalRow(
+    sql.delete_assessment_clean_code_kudos,
+    { submission_id: submissionId, assessment_id: assessmentId },
+    z.object({ student_user_id: IdSchema }),
+  );
+  if (deleted) {
+    const meta = await sqldb.queryOptionalRow(
+      sql.select_assessment_module_name,
+      { assessment_id: assessmentId },
+      z.object({ course_instance_id: IdSchema }),
+    );
+    if (meta) {
+      await invalidateStudentGamificationCache(meta.course_instance_id, deleted.student_user_id);
+    }
+  }
 }
 
 export async function decodeWatermarkUsers(text: string) {
@@ -2320,15 +2591,21 @@ export async function whitelistIntegrityPair({
   userIdB,
   reason,
   createdByUserId,
+  scope = 'course_instance',
 }: {
   assessmentId: string;
   userIdA: string;
   userIdB: string;
   reason: string | null;
   createdByUserId: string;
+  scope?: 'assessment' | 'course_instance';
 }): Promise<void> {
   if (userIdA === userIdB) return;
-  await sqldb.execute(sql.upsert_whitelisted_pair, {
+  const query =
+    scope === 'assessment'
+      ? sql.upsert_whitelisted_pair_assessment
+      : sql.upsert_whitelisted_pair_global;
+  await sqldb.execute(query, {
     assessment_id: assessmentId,
     user_id_a: userIdA,
     user_id_b: userIdB,
@@ -2655,117 +2932,213 @@ export async function loadClusterTimelineData(
   };
 }
 
-function escapeCsvCell(value: unknown): string {
-  const str = value == null ? '' : String(value);
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replaceAll('"', '""')}"`;
-  }
-  return str;
+const REVIEW_STATUS_FA: Record<string, string> = {
+  unreviewed: 'بررسی‌نشده',
+  oral_invited: 'دعوت به دفاع شفاهی',
+  suspicious: 'مشکوک',
+  confirmed: 'تخلف تأییدشده',
+  cleared: 'تبرئه‌شده',
+};
+
+export interface IntegrityCsvOptions {
+  blindMode?: boolean;
+  persian?: boolean;
+  questionId?: string;
+  minRisk?: number;
+  reviewStatus?: string;
+  includeSuppressed?: boolean;
 }
 
 export async function buildIntegrityCsv(
   assessmentId: string,
   type: 'signals' | 'pairs',
+  options: IntegrityCsvOptions = {},
 ): Promise<string> {
   const latestRun = await sqldb.queryOptionalRow(
     sql.select_latest_integrity_run,
     { assessment_id: assessmentId },
     IntegrityRunSchema,
   );
+  const {
+    blindMode = false,
+    persian = false,
+    questionId,
+    minRisk = 0,
+    reviewStatus,
+    includeSuppressed = false,
+  } = options;
 
   // Prefix UTF-8 BOM so Microsoft Excel renders Persian headers and names cleanly.
   const BOM = '\uFEFF';
   if (type === 'pairs') {
-    const header = [
-      'pair_id',
-      'cluster_id',
-      'qid',
-      'uid_a',
-      'name_a',
-      'uid_b',
-      'name_b',
-      'ast_similarity_pct',
-      'containment_pct',
-      'shared_fp_count',
-      'is_suppressed',
-      'shared_bug_signal',
-      'time_gap_seconds',
-      'review_status',
-      'review_stale',
-      'reviewer_notes',
-    ];
-    if (!latestRun) return `${BOM}${header.join(',')}\n`;
-    const rows = await sqldb.queryRows(
+    const header = persian
+      ? [
+          'شناسه جفت',
+          'خوشه',
+          'سوال',
+          'شناسه دانشجوی اول',
+          'نام دانشجوی اول',
+          'شناسه دانشجوی دوم',
+          'نام دانشجوی دوم',
+          'تشابه AST (٪)',
+          'پوشش کد (٪)',
+          'اثرانگشت مشترک',
+          'نادیده‌گرفته‌شده',
+          'باگ مشترک',
+          'فاصله زمانی (ثانیه)',
+          'وضعیت بررسی',
+          'نیازمند بازبینی',
+          'یادداشت بازبین',
+        ]
+      : [
+          'pair_id',
+          'cluster_id',
+          'qid',
+          'uid_a',
+          'name_a',
+          'uid_b',
+          'name_b',
+          'ast_similarity_pct',
+          'containment_pct',
+          'shared_fp_count',
+          'is_suppressed',
+          'shared_bug_signal',
+          'time_gap_seconds',
+          'review_status',
+          'review_stale',
+          'reviewer_notes',
+        ];
+    if (!latestRun) return `${BOM}${header.map(escapeCsvCellSafe).join(',')}\n`;
+    let rows = await sqldb.queryRows(
       sql.select_similarity_pairs_for_run,
       { run_id: latestRun.id },
       SimilarityPairDbRowSchema,
     );
+    if (!includeSuppressed) {
+      rows = rows.filter((r) => !r.is_suppressed);
+    }
+    if (questionId && questionId !== 'all') {
+      rows = rows.filter((r) => r.question_id === questionId);
+    }
+    if (reviewStatus && reviewStatus !== 'all') {
+      rows = rows.filter((r) => r.review_status === reviewStatus);
+    }
+    const blindMap = blindMode
+      ? buildDeterministicBlindMap(rows.flatMap((r) => [r.user_id_a, r.user_id_b]))
+      : null;
+
     const lines = [
-      header.join(','),
-      ...rows.map((r) =>
-        [
+      header.map(escapeCsvCellSafe).join(','),
+      ...rows.map((r) => {
+        const labelA = blindMap?.get(r.user_id_a);
+        const labelB = blindMap?.get(r.user_id_b);
+        return [
           r.id,
           r.cluster_id ?? '',
           r.qid,
-          r.uid_a,
-          r.name_a ?? '',
-          r.uid_b,
-          r.name_b ?? '',
+          labelA ?? r.uid_a,
+          labelA ?? r.name_a ?? '',
+          labelB ?? r.uid_b,
+          labelB ?? r.name_b ?? '',
           r.ast_similarity,
           r.containment,
           r.shared_fp_count,
           r.is_suppressed,
           r.shared_bug_signal,
           r.time_gap_seconds ?? '',
-          r.review_status,
+          persian ? (REVIEW_STATUS_FA[r.review_status] ?? r.review_status) : r.review_status,
           r.review_stale,
           r.reviewer_notes ?? '',
         ]
-          .map(escapeCsvCell)
-          .join(','),
-      ),
+          .map(escapeCsvCellSafe)
+          .join(',');
+      }),
     ];
     return `${BOM}${lines.join('\n')}\n`;
   }
 
-  const header = [
-    'qid',
-    'uid',
-    'name',
-    'submission_score',
-    'risk_score',
-    'raw_risk_score',
-    'data_coverage',
-    'drift_score',
-    'max_similarity_pct',
-    'total_pasted_chars',
-    'max_single_paste_chars',
-    'total_typed_chars',
-    'unexplained_chars',
-    'snapshot_count',
-    'terminal_runs',
-    'terminal_suspicious_cmds',
-    'active_solve_seconds',
-    'solve_seconds',
-    'solution_similarity_pct',
-    'ai_canary_similarity_pct',
-    'foreign_watermark_uids',
-    'axis_incremental',
-    'axis_debug_cycle',
-    'axis_telemetry_align',
-    'axis_independence',
-    'review_status',
-    'reviewer_notes',
-    'reasons',
-  ];
-  if (!latestRun) return `${BOM}${header.join(',')}\n`;
-  const rows = await sqldb.queryRows(
+  const header = persian
+    ? [
+        'سوال',
+        'شناسه دانشجو',
+        'نام دانشجو',
+        'نمره ارسال',
+        'امتیاز ریسک',
+        'ریسک خام',
+        'پوشش داده',
+        'انحراف سبک',
+        'بیشینه تشابه (٪)',
+        'کل Paste',
+        'بزرگ‌ترین Paste',
+        'کل تایپ',
+        'کاراکتر توضیح‌نداده',
+        'تعداد اسنپ‌شات',
+        'اجرای ترمینال',
+        'دستور مشکوک',
+        'زمان حل فعال (ثانیه)',
+        'زمان کل (ثانیه)',
+        'تشابه راه‌حل (٪)',
+        'تشابه قناری AI (٪)',
+        'واترمارک کپی‌شدگان',
+        'محور تدریجی',
+        'محور دیباگ',
+        'محور هم‌راستایی',
+        'محور استقلال',
+        'وضعیت بررسی',
+        'یادداشت بازبین',
+        'دلایل و شواهد',
+      ]
+    : [
+        'qid',
+        'uid',
+        'name',
+        'submission_score',
+        'risk_score',
+        'raw_risk_score',
+        'data_coverage',
+        'drift_score',
+        'max_similarity_pct',
+        'total_pasted_chars',
+        'max_single_paste_chars',
+        'total_typed_chars',
+        'unexplained_chars',
+        'snapshot_count',
+        'terminal_runs',
+        'terminal_suspicious_cmds',
+        'active_solve_seconds',
+        'solve_seconds',
+        'solution_similarity_pct',
+        'ai_canary_similarity_pct',
+        'foreign_watermark_uids',
+        'axis_incremental',
+        'axis_debug_cycle',
+        'axis_telemetry_align',
+        'axis_independence',
+        'review_status',
+        'reviewer_notes',
+        'reasons',
+      ];
+  if (!latestRun) return `${BOM}${header.map(escapeCsvCellSafe).join(',')}\n`;
+  let rows = await sqldb.queryRows(
     sql.select_student_signals_for_run,
     { run_id: latestRun.id },
     StudentSignalRowSchema,
   );
+  if (questionId && questionId !== 'all') {
+    rows = rows.filter((r) => r.question_id === questionId);
+  }
+  if (minRisk > 0) {
+    rows = rows.filter((r) => r.risk_score >= minRisk);
+  }
+  if (reviewStatus && reviewStatus !== 'all') {
+    rows = rows.filter((r) => r.review_status === reviewStatus);
+  }
+  const blindMap = blindMode
+    ? buildDeterministicBlindMap(rows.map((r) => r.user_id))
+    : null;
+
   const lines = [
-    header.join(','),
+    header.map(escapeCsvCellSafe).join(','),
     ...rows.map((r) => {
       const rawAxes = Array.isArray(r.process_metrics_json.axes)
         ? (r.process_metrics_json.axes as { key?: string; score?: number | null }[])
@@ -2774,10 +3147,11 @@ export async function buildIntegrityCsv(
         const found = rawAxes.find((a) => a.key === k);
         return found?.score != null ? found.score : '';
       };
+      const label = blindMap?.get(r.user_id);
       return [
         r.qid,
-        r.uid,
-        r.user_name ?? '',
+        label ?? r.uid,
+        label ?? r.user_name ?? '',
         r.submission_score ?? '',
         r.risk_score,
         r.raw_risk_score,
@@ -2795,16 +3169,16 @@ export async function buildIntegrityCsv(
         r.solve_seconds ?? '',
         r.solution_similarity,
         r.ai_canary_similarity,
-        r.foreign_watermark_uids.join('; '),
+        blindMode ? '' : r.foreign_watermark_uids.join('; '),
         axisScore('incremental'),
         axisScore('debug_cycle'),
         axisScore('telemetry_align'),
         axisScore('independence'),
-        r.review_status,
+        persian ? (REVIEW_STATUS_FA[r.review_status] ?? r.review_status) : r.review_status,
         r.reviewer_notes ?? '',
         r.reasons_json.join(' | '),
       ]
-        .map(escapeCsvCell)
+        .map(escapeCsvCellSafe)
         .join(',');
     }),
   ];

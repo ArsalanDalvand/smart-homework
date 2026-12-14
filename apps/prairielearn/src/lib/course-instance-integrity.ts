@@ -81,8 +81,24 @@ export const SnapshotStorageStatsSchema = z.object({
   total_snapshots: z.number().int(),
   total_bytes: z.coerce.number(),
   prunable_candidates: z.number().int(),
+  reclaimable_bytes: z.coerce.number().default(0),
 });
 export type SnapshotStorageStats = z.infer<typeof SnapshotStorageStatsSchema>;
+
+export const GhostStudentRowSchema = z.object({
+  user_id: IdSchema,
+  uid: z.string(),
+  user_name: z.string().nullable(),
+  checked_assessments: z.number().int(),
+  last_submission_at: DateFromISOString.nullable(),
+});
+export interface GhostStudentRow {
+  user_id: string;
+  uid: string;
+  user_name: string | null;
+  checked_assessments: number;
+  last_submission_at: string | null;
+}
 
 export const TermStudentRiskRowSchema = z.object({
   user_id: IdSchema,
@@ -112,6 +128,7 @@ export async function loadCourseInstanceIntegrityOverview(
   signalPrecision: SignalPrecisionRow[];
   storageStats: SnapshotStorageStats;
   termRiskRanking: TermStudentRiskRow[];
+  ghostStudents: GhostStudentRow[];
 }> {
   const [
     rawAssessments,
@@ -122,6 +139,7 @@ export async function loadCourseInstanceIntegrityOverview(
     signalPrecision,
     storageStats,
     termRiskRanking,
+    rawGhostStudents,
   ] = await Promise.all([
     sqldb.queryRows(
       sql.select_assessment_integrity_overview,
@@ -163,11 +181,21 @@ export async function loadCourseInstanceIntegrityOverview(
       { course_instance_id: courseInstanceId },
       TermStudentRiskRowSchema,
     ),
+    sqldb.queryRows(
+      sql.select_ghost_students,
+      { course_instance_id: courseInstanceId },
+      GhostStudentRowSchema,
+    ),
   ]);
 
   const assessments: AssessmentOverviewRow[] = rawAssessments.map((a) => ({
     ...a,
     last_run_at: a.last_run_at ? a.last_run_at.toISOString() : null,
+  }));
+
+  const ghostStudents: GhostStudentRow[] = rawGhostStudents.map((g) => ({
+    ...g,
+    last_submission_at: g.last_submission_at ? g.last_submission_at.toISOString() : null,
   }));
 
   return {
@@ -179,7 +207,66 @@ export async function loadCourseInstanceIntegrityOverview(
     signalPrecision,
     storageStats,
     termRiskRanking,
+    ghostStudents,
   };
+}
+
+export async function getSnapshotPrunePreview(
+  courseInstanceId: string,
+  retentionDays = 30,
+): Promise<SnapshotStorageStats> {
+  return sqldb.queryRow(
+    sql.select_snapshot_storage_stats,
+    { course_instance_id: courseInstanceId, retention_days: retentionDays },
+    SnapshotStorageStatsSchema,
+  );
+}
+
+export function buildAtRiskStudentsCsv({
+  chronicallyStruggling,
+  ghostStudents,
+  blindMode = false,
+}: {
+  chronicallyStruggling: ChronicallyStrugglingRow[];
+  ghostStudents: GhostStudentRow[];
+  blindMode?: boolean;
+}): string {
+  const blindMap = blindMode
+    ? buildDeterministicBlindMap([
+        ...chronicallyStruggling.map((s) => s.user_id),
+        ...ghostStudents.map((g) => g.user_id),
+      ])
+    : null;
+  const header = ['نوع هشدار', 'نام دانشجو', 'شناسه', 'تعداد تکالیف', 'جزئیات']
+    .map(escapeCsvCellSafe)
+    .join(',');
+  const lines = [
+    ...chronicallyStruggling.map((s) => {
+      const lbl = blindMap?.get(s.user_id);
+      return [
+        'افت تحصیلی (۴+ تلاش ناموفق)',
+        lbl ?? s.user_name ?? s.uid,
+        lbl ?? s.uid,
+        s.struggled_assessments,
+        `${s.struggled_questions} سوال / ${s.total_attempts} تلاش (${s.assessment_tids.join('، ')})`,
+      ]
+        .map(escapeCsvCellSafe)
+        .join(',');
+    }),
+    ...ghostStudents.map((g) => {
+      const lbl = blindMap?.get(g.user_id);
+      return [
+        'خاموش (بدون ارسال اخیر)',
+        lbl ?? g.user_name ?? g.uid,
+        lbl ?? g.uid,
+        g.checked_assessments,
+        g.last_submission_at ? `آخرین ارسال: ${g.last_submission_at}` : 'هیچ ارسالی ثبت نشده',
+      ]
+        .map(escapeCsvCellSafe)
+        .join(',');
+    }),
+  ];
+  return `\uFEFF${[header, ...lines].join('\r\n')}\r\n`;
 }
 
 export function buildTermRiskRankingCsv({
@@ -233,11 +320,14 @@ export function buildTermRiskRankingCsv({
 export async function pruneHealthyIntermediateSnapshots(
   courseInstanceId: string,
   retentionDays = 30,
-): Promise<number> {
+): Promise<{ deletedCount: number; freedBytes: number }> {
   const deleted = await sqldb.queryRows(
     sql.prune_healthy_intermediate_snapshots,
     { course_instance_id: courseInstanceId, retention_days: retentionDays },
-    z.object({ id: IdSchema }),
+    z.object({ id: IdSchema, byte_len: z.coerce.number().default(0) }),
   );
-  return deleted.length;
+  return {
+    deletedCount: deleted.length,
+    freedBytes: deleted.reduce((sum, row) => sum + row.byte_len, 0),
+  };
 }

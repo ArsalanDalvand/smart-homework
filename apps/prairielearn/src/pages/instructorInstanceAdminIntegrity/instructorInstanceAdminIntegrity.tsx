@@ -8,7 +8,9 @@ import { Hydrate } from '@prairielearn/react/server';
 import { PageLayout } from '../../components/PageLayout.js';
 import { extractPageContext } from '../../lib/client/page-context.js';
 import {
+  buildAtRiskStudentsCsv,
   buildTermRiskRankingCsv,
+  getSnapshotPrunePreview,
   loadCourseInstanceIntegrityOverview,
   pruneHealthyIntermediateSnapshots,
 } from '../../lib/course-instance-integrity.js';
@@ -59,6 +61,7 @@ router.get(
               signalPrecision={overview.signalPrecision}
               storageStats={overview.storageStats}
               termRiskRanking={overview.termRiskRanking}
+              ghostStudents={overview.ghostStudents}
             />
           </Hydrate>
         ),
@@ -94,6 +97,53 @@ router.get(
   }),
 );
 
+router.get(
+  '/at-risk.csv',
+  asyncHandler(async (req, res) => {
+    const pageContext = extractPageContext(res.locals, {
+      pageType: 'courseInstance',
+      accessType: 'instructor',
+    });
+
+    if (!pageContext.authz_data.has_course_instance_permission_view) {
+      throw new HttpStatusError(403, 'Access denied (must be a student data viewer)');
+    }
+
+    const blindMode = req.query.blind === '1' || req.query.blind === 'true';
+    const overview = await loadCourseInstanceIntegrityOverview(pageContext.course_instance.id);
+    const csv = buildAtRiskStudentsCsv({
+      chronicallyStruggling: overview.chronicallyStruggling,
+      ghostStudents: overview.ghostStudents,
+      blindMode,
+    });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="at-risk-students-${pageContext.course_instance.id}${blindMode ? '-blind' : ''}.csv"`,
+    );
+    res.send(csv);
+  }),
+);
+
+router.get(
+  '/prune_preview.json',
+  asyncHandler(async (req, res) => {
+    const pageContext = extractPageContext(res.locals, {
+      pageType: 'courseInstance',
+      accessType: 'instructor',
+    });
+
+    if (!pageContext.authz_data.has_course_instance_permission_view) {
+      throw new HttpStatusError(403, 'Access denied (must be a student data viewer)');
+    }
+
+    const rawDays = Number.parseInt(String(req.query.retention_days ?? '30'), 10);
+    const retentionDays = Number.isFinite(rawDays) ? Math.min(365, Math.max(7, rawDays)) : 30;
+    const stats = await getSnapshotPrunePreview(pageContext.course_instance.id, retentionDays);
+    res.json(stats);
+  }),
+);
+
 router.post(
   '/',
   asyncHandler(async (req, res) => {
@@ -108,14 +158,15 @@ router.post(
     if (req.body.__action === 'prune_snapshots') {
       const rawDays = Number.parseInt(String(req.body.retention_days ?? '30'), 10);
       const retentionDays = Number.isFinite(rawDays) ? Math.min(365, Math.max(7, rawDays)) : 30;
-      const deletedCount = await pruneHealthyIntermediateSnapshots(
+      const result = await pruneHealthyIntermediateSnapshots(
         pageContext.course_instance.id,
         retentionDays,
       );
+      const freedMb = (result.freedBytes / (1024 * 1024)).toFixed(2);
       flash(
         'success',
-        deletedCount > 0
-          ? `${deletedCount} اسنپ‌شات میانی سالم (قدیمی‌تر از ${retentionDays} روز) با حفظ مدارک پرونده‌های مشکوک پاک‌سازی شد.`
+        result.deletedCount > 0
+          ? `${result.deletedCount} اسنپ‌شات میانی سالم (${freedMb} مگابایت، قدیمی‌تر از ${retentionDays} روز) با حفظ مدارک پرونده‌های مشکوک و تمرین‌های تحلیل‌نشده پاک‌سازی شد.`
           : `اسنپ‌شات میانی قابل پاک‌سازی (قدیمی‌تر از ${retentionDays} روز) یافت نشد.`,
       );
       res.redirect(req.originalUrl);

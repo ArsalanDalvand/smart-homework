@@ -500,6 +500,26 @@ print(calculate_discounted_price(100, 12))
         qs = generate_oral_defense_questions(code)
         self.assertGreaterEqual(len(qs), 2)
         self.assertTrue(any("Comprehension" in q["question"] for q in qs))
+        self.assertTrue(all(q.get("expected_answer") for q in qs))
+
+    def test_oral_defense_multifile_recursion_stdlib_sort_and_smart_fallback(self) -> None:
+        file_a = "# comment header\nimport math\nfrom collections import Counter\n\ndef fact(n):\n    if n <= 1:\n        return 1\n    return n * fact(n - 1)\n"
+        file_b = "pairs = [('b', 2), ('a', 1)]\npairs.sort(key=lambda p: p[1])\nfreq = {'a': 1}\nfor idx, val in enumerate(pairs):\n    print(idx, val)\n"
+        qs = generate_oral_defense_questions(
+            "",
+            files=[{"name": "helpers.py", "code": file_a}, {"name": "main.py", "code": file_b}],
+        )
+        self.assertGreaterEqual(len(qs), 4)
+        self.assertLessEqual(len(qs), 5)
+        file_names = {q.get("file_name") for q in qs}
+        self.assertIn("helpers.py", file_names)
+        self.assertIn("main.py", file_names)
+        self.assertTrue(all(q.get("expected_answer") for q in qs))
+
+        # Smart fallback skips import/comment line 1
+        simple = "# just a comment\nimport sys\nx = 42\nprint(x)\n"
+        qs_simple = generate_oral_defense_questions(simple)
+        self.assertTrue(any(q["line"] >= 3 for q in qs_simple))
 
 
 if __name__ == "__main__":

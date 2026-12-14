@@ -260,11 +260,17 @@ WHERE
   qp.total_students >= 3
 ORDER BY
   (
-    CASE
-      WHEN qp.total_students > 0 THEN (qp.passed_students::double precision / qp.total_students)
-      ELSE 1
-    END
-  ) ASC,
+    (
+      1.0 - (
+        qp.passed_students::double precision / GREATEST(1, qp.total_students)
+      )
+    ) * 50.0 + (
+      COALESCE(qi.high_risk_count, 0)::double precision / GREATEST(1, qp.total_students)
+    ) * 45.0 + LEAST(
+      25.0,
+      COALESCE(qi.avg_pasted_chars, 0)::double precision / 20.0
+    ) + LEAST(20.0, qp.avg_attempts * 2.0)
+  ) DESC,
   qp.avg_attempts DESC
 LIMIT
   40;
@@ -280,6 +286,7 @@ FROM
   JOIN users AS u ON (u.id = k.student_user_id)
 WHERE
   k.course_instance_id = $course_instance_id
+  AND k.kudos_type = 'clean_code'
 GROUP BY
   u.id,
   u.uid,
@@ -356,22 +363,49 @@ LIMIT
   20;
 
 -- BLOCK select_snapshot_storage_stats
-SELECT
-  COUNT(wcs.id)::integer AS total_snapshots,
-  COALESCE(SUM(OCTET_LENGTH(wcs.content_text)), 0)::bigint AS total_bytes,
-  COUNT(wcs.id) FILTER (
-    WHERE
-      wcs.trigger_source = 'heartbeat'
-      AND wcs.created_at < CURRENT_TIMESTAMP - ($retention_days::integer * INTERVAL '1 day')
-  )::integer AS prunable_candidates
-FROM
-  workspace_code_snapshots AS wcs
-  JOIN variants AS v ON (v.workspace_id = wcs.workspace_id)
-WHERE
-  v.course_instance_id = $course_instance_id;
-
--- BLOCK prune_healthy_intermediate_snapshots
 WITH
+  unanalyzed_or_stale_assessments AS (
+    SELECT
+      a.id AS assessment_id
+    FROM
+      assessments AS a
+    WHERE
+      a.course_instance_id = $course_instance_id
+      AND a.deleted_at IS NULL
+      AND (
+        NOT EXISTS (
+          SELECT
+            1
+          FROM
+            assessment_integrity_runs AS r
+          WHERE
+            r.assessment_id = a.id
+            AND r.status = 'completed'
+        )
+        OR COALESCE(
+          (
+            SELECT
+              MAX(s.date)
+            FROM
+              assessment_instances AS ai
+              JOIN instance_questions AS iq ON (iq.assessment_instance_id = ai.id)
+              JOIN variants AS v ON (v.instance_question_id = iq.id)
+              JOIN submissions AS s ON (s.variant_id = v.id)
+            WHERE
+              ai.assessment_id = a.id
+          ),
+          TO_TIMESTAMP(0)
+        ) > (
+          SELECT
+            MAX(r.created_at)
+          FROM
+            assessment_integrity_runs AS r
+          WHERE
+            r.assessment_id = a.id
+            AND r.status = 'completed'
+        )
+      )
+  ),
   protected_workspaces AS (
     SELECT DISTINCT
       s.workspace_id
@@ -401,6 +435,166 @@ WITH
       AND v.workspace_id IS NOT NULL
       AND p.review_status != 'cleared'
       AND p.is_suppressed = FALSE
+    UNION
+    SELECT DISTINCT
+      v.workspace_id
+    FROM
+      variants AS v
+      JOIN instance_questions AS iq ON (iq.id = v.instance_question_id)
+      JOIN assessment_instances AS ai ON (ai.id = iq.assessment_instance_id)
+      JOIN unanalyzed_or_stale_assessments AS usa ON (usa.assessment_id = ai.assessment_id)
+    WHERE
+      v.course_instance_id = $course_instance_id
+      AND v.workspace_id IS NOT NULL
+  ),
+  ranked AS (
+    SELECT
+      wcs.id,
+      wcs.workspace_id,
+      wcs.trigger_source,
+      wcs.created_at,
+      OCTET_LENGTH(wcs.content_text)::bigint AS byte_len,
+      ROW_NUMBER() OVER (
+        PARTITION BY
+          wcs.workspace_id,
+          wcs.file_name
+        ORDER BY
+          wcs.created_at ASC,
+          wcs.id ASC
+      ) AS rn_first,
+      ROW_NUMBER() OVER (
+        PARTITION BY
+          wcs.workspace_id,
+          wcs.file_name
+        ORDER BY
+          wcs.created_at DESC,
+          wcs.id DESC
+      ) AS rn_last
+    FROM
+      workspace_code_snapshots AS wcs
+      JOIN variants AS v ON (v.workspace_id = wcs.workspace_id)
+    WHERE
+      v.course_instance_id = $course_instance_id
+  )
+SELECT
+  COUNT(*)::integer AS total_snapshots,
+  COALESCE(SUM(r.byte_len), 0)::bigint AS total_bytes,
+  COUNT(*) FILTER (
+    WHERE
+      r.trigger_source = 'heartbeat'
+      AND r.rn_first > 1
+      AND r.rn_last > 1
+      AND r.created_at < CURRENT_TIMESTAMP - ($retention_days::integer * INTERVAL '1 day')
+      AND r.workspace_id NOT IN (
+        SELECT
+          workspace_id
+        FROM
+          protected_workspaces
+      )
+  )::integer AS prunable_candidates,
+  COALESCE(
+    SUM(r.byte_len) FILTER (
+      WHERE
+        r.trigger_source = 'heartbeat'
+        AND r.rn_first > 1
+        AND r.rn_last > 1
+        AND r.created_at < CURRENT_TIMESTAMP - ($retention_days::integer * INTERVAL '1 day')
+        AND r.workspace_id NOT IN (
+          SELECT
+            workspace_id
+          FROM
+            protected_workspaces
+        )
+    ),
+    0
+  )::bigint AS reclaimable_bytes
+FROM
+  ranked AS r;
+
+-- BLOCK prune_healthy_intermediate_snapshots
+WITH
+  unanalyzed_or_stale_assessments AS (
+    SELECT
+      a.id AS assessment_id
+    FROM
+      assessments AS a
+    WHERE
+      a.course_instance_id = $course_instance_id
+      AND a.deleted_at IS NULL
+      AND (
+        NOT EXISTS (
+          SELECT
+            1
+          FROM
+            assessment_integrity_runs AS r
+          WHERE
+            r.assessment_id = a.id
+            AND r.status = 'completed'
+        )
+        OR COALESCE(
+          (
+            SELECT
+              MAX(s.date)
+            FROM
+              assessment_instances AS ai
+              JOIN instance_questions AS iq ON (iq.assessment_instance_id = ai.id)
+              JOIN variants AS v ON (v.instance_question_id = iq.id)
+              JOIN submissions AS s ON (s.variant_id = v.id)
+            WHERE
+              ai.assessment_id = a.id
+          ),
+          TO_TIMESTAMP(0)
+        ) > (
+          SELECT
+            MAX(r.created_at)
+          FROM
+            assessment_integrity_runs AS r
+          WHERE
+            r.assessment_id = a.id
+            AND r.status = 'completed'
+        )
+      )
+  ),
+  protected_workspaces AS (
+    SELECT DISTINCT
+      s.workspace_id
+    FROM
+      integrity_student_signals AS s
+      JOIN assessments AS a ON (a.id = s.assessment_id)
+    WHERE
+      a.course_instance_id = $course_instance_id
+      AND s.workspace_id IS NOT NULL
+      AND (
+        s.risk_score >= 35
+        OR s.review_status IN ('oral_invited', 'suspicious', 'confirmed')
+      )
+    UNION
+    SELECT DISTINCT
+      v.workspace_id
+    FROM
+      integrity_similarity_pairs AS p
+      JOIN assessments AS a ON (a.id = p.assessment_id)
+      JOIN submissions AS sub ON (
+        sub.id = p.submission_id_a
+        OR sub.id = p.submission_id_b
+      )
+      JOIN variants AS v ON (v.id = sub.variant_id)
+    WHERE
+      a.course_instance_id = $course_instance_id
+      AND v.workspace_id IS NOT NULL
+      AND p.review_status != 'cleared'
+      AND p.is_suppressed = FALSE
+    UNION
+    SELECT DISTINCT
+      v.workspace_id
+    FROM
+      variants AS v
+      JOIN instance_questions AS iq ON (iq.id = v.instance_question_id)
+      JOIN assessment_instances AS ai ON (ai.id = iq.assessment_instance_id)
+      JOIN unanalyzed_or_stale_assessments AS usa ON (usa.assessment_id = ai.assessment_id)
+    WHERE
+      v.course_instance_id = $course_instance_id
+      AND v.workspace_id IS NOT NULL
   ),
   ranked AS (
     SELECT
@@ -456,7 +650,107 @@ WHERE
       to_delete
   )
 RETURNING
-  id;
+  id,
+  OCTET_LENGTH(content_text)::bigint AS byte_len;
+
+-- BLOCK select_ghost_students
+WITH
+  recent_active_hws AS (
+    SELECT
+      a.id,
+      COALESCE(a.tid, a.title, a.id::text) AS label
+    FROM
+      assessments AS a
+      LEFT JOIN assessment_modules AS am ON (am.id = a.assessment_module_id)
+      LEFT JOIN assessment_sets AS aset ON (aset.id = a.assessment_set_id)
+    WHERE
+      a.course_instance_id = $course_instance_id
+      AND a.deleted_at IS NULL
+      AND a.type = 'Homework'
+      AND COALESCE(am.name, '') <> 'STAFF'
+      AND COALESCE(aset.name, '') <> 'الگو'
+      AND EXISTS (
+        SELECT
+          1
+        FROM
+          assessment_instances AS ai
+        WHERE
+          ai.assessment_id = a.id
+      )
+    ORDER BY
+      a.id DESC
+    LIMIT
+      2
+  ),
+  real_students AS (
+    SELECT
+      e.user_id,
+      u.uid,
+      u.name AS user_name
+    FROM
+      enrollments AS e
+      JOIN course_instances AS ci ON (ci.id = e.course_instance_id)
+      JOIN users AS u ON (u.id = e.user_id)
+    WHERE
+      e.course_instance_id = $course_instance_id
+      AND e.status = 'joined'
+      AND e.user_id IS NOT NULL
+      AND NOT EXISTS (
+        SELECT
+          1
+        FROM
+          course_permissions AS cp
+        WHERE
+          cp.user_id = e.user_id
+          AND cp.course_id = ci.course_id
+          AND cp.course_role <> 'None'
+      )
+  )
+SELECT
+  rs.user_id::text,
+  rs.uid,
+  rs.user_name,
+  (
+    SELECT
+      COUNT(*)::integer
+    FROM
+      recent_active_hws
+  ) AS checked_assessments,
+  (
+    SELECT
+      MAX(s.date)
+    FROM
+      assessment_instances AS ai
+      JOIN assessments AS a ON (a.id = ai.assessment_id AND a.course_instance_id = $course_instance_id)
+      JOIN instance_questions AS iq ON (iq.assessment_instance_id = ai.id)
+      JOIN variants AS v ON (v.instance_question_id = iq.id)
+      JOIN submissions AS s ON (s.variant_id = v.id)
+    WHERE
+      ai.user_id = rs.user_id
+  ) AS last_submission_at
+FROM
+  real_students AS rs
+WHERE
+  (
+    SELECT
+      COUNT(*)
+    FROM
+      recent_active_hws
+  ) >= 2
+  AND NOT EXISTS (
+    SELECT
+      1
+    FROM
+      recent_active_hws AS rh
+      JOIN assessment_instances AS ai ON (ai.assessment_id = rh.id AND ai.user_id = rs.user_id)
+      JOIN instance_questions AS iq ON (iq.assessment_instance_id = ai.id)
+    WHERE
+      iq.number_attempts > 0
+  )
+ORDER BY
+  rs.uid ASC
+LIMIT
+  50;
 
 -- BLOCK select_term_student_risk_ranking
 WITH

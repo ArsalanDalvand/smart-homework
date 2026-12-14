@@ -1,11 +1,24 @@
-import { useEffect, useState } from 'react';
-import { Alert, Badge, Button, Form, Modal, Tab, Tabs } from 'react-bootstrap';
+import { type UIEvent, useEffect, useRef, useState } from 'react';
+import {
+  Alert,
+  Badge,
+  Button,
+  Form,
+  Modal,
+  Offcanvas,
+  OverlayTrigger,
+  Popover,
+  Tab,
+  Tabs,
+} from 'react-bootstrap';
 
 import { run } from '@prairielearn/run';
 
 import type {
+  AssessmentCleanCodeKudosRow,
   AssessmentQuestionOption,
   ErrorHeatmapRow,
+  IntegrityAuditLogRow,
   MassConvergenceAlert,
   PatientZeroInfo,
   QuestionReferenceRow,
@@ -19,6 +32,7 @@ import type {
   TestCaseBreakdownRow,
   WhitelistedPairRow,
 } from '../../lib/assessment-integrity.js';
+import { buildDeterministicBlindMap } from '../../lib/integrity-blind.shared.js';
 import { computeLineDiff } from '../../lib/integrity/line-diff.js';
 import type {
   AuthenticityAxis,
@@ -128,13 +142,16 @@ interface ClusterTimelineResponse {
 
 interface OralDefenseResponse {
   submission_id: string;
+  user_id?: string;
   qid: string;
   uid: string;
   user_name: string | null;
   questions: {
+    file_name?: string;
     line: number;
     snippet?: string;
     question: string;
+    expected_answer?: string;
   }[];
 }
 
@@ -249,15 +266,23 @@ function CodeLinesView({
   code,
   highlightedLines,
   prevCode,
+  otherCode,
+  scrollRef,
+  onScroll,
 }: {
   code: string;
   highlightedLines: number[];
   prevCode?: string;
+  otherCode?: string;
+  scrollRef?: React.RefObject<HTMLPreElement | null>;
+  onScroll?: (e: UIEvent<HTMLPreElement>) => void;
 }) {
   if (prevCode != null) {
     const diffLines = computeLineDiff(prevCode, code);
     return (
       <pre
+        ref={scrollRef}
+        onScroll={onScroll}
         dir="ltr"
         className="border rounded p-2 mb-0 bg-body-tertiary font-monospace small overflow-auto"
         style={{ maxHeight: '420px', textAlign: 'left' }}
@@ -307,9 +332,20 @@ function CodeLinesView({
 
   const highlightSet = new Set(highlightedLines);
   const lines = code.split(/\r\n|\r|\n/);
+  const otherNormalized = run(() => {
+    if (otherCode == null) return null;
+    const set = new Set<string>();
+    for (const ln of otherCode.split(/\r\n|\r|\n/)) {
+      const trimmed = ln.trim();
+      if (trimmed.length > 0) set.add(trimmed);
+    }
+    return set;
+  });
 
   return (
     <pre
+      ref={scrollRef}
+      onScroll={onScroll}
       dir="ltr"
       className="border rounded p-2 mb-0 bg-body-tertiary font-monospace small overflow-auto"
       style={{ maxHeight: '420px', textAlign: 'left' }}
@@ -317,7 +353,18 @@ function CodeLinesView({
       {lines.map((line, idx) => {
         const lineNo = idx + 1;
         const isMatched = highlightSet.has(lineNo);
-        const bgColor = isMatched ? 'rgba(255, 193, 7, 0.28)' : undefined;
+        const trimmed = line.trim();
+        const isUnique =
+          otherNormalized != null && !isMatched && trimmed.length > 0 && !otherNormalized.has(trimmed);
+        const isLiteralShared =
+          otherNormalized != null && !isMatched && trimmed.length > 0 && otherNormalized.has(trimmed);
+        const bgColor = isMatched
+          ? 'rgba(255, 193, 7, 0.28)'
+          : isUnique
+            ? 'rgba(13, 110, 253, 0.14)'
+            : isLiteralShared
+              ? 'rgba(108, 117, 125, 0.12)'
+              : undefined;
         return (
           <div
             key={lineNo}
@@ -527,9 +574,9 @@ function SubmissionHourChart({ rows }: { rows: SubmissionHourTimelineRow[] }) {
   }
 
   const width = 760;
-  const height = 150;
+  const height = 158;
   const padX = 24;
-  const padTop = 16;
+  const padTop = 20;
   const padBottom = 28;
   const plotW = width - padX * 2;
   const plotH = height - padTop - padBottom;
@@ -537,23 +584,39 @@ function SubmissionHourChart({ rows }: { rows: SubmissionHourTimelineRow[] }) {
   const barStep = plotW / rows.length;
   const barW = Math.max(4, Math.min(24, barStep * 0.72));
 
+  const dueIso = rows.find((r) => r.due_date)?.due_date ?? null;
+  const dueX = run(() => {
+    if (!dueIso) return null;
+    const dueMs = new Date(dueIso).getTime();
+    const minMs = new Date(rows[0].hour_bucket).getTime();
+    const maxMs = new Date(rows[rows.length - 1].hour_bucket).getTime() + 3_600_000;
+    if (!Number.isFinite(dueMs) || dueMs < minMs || dueMs > maxMs) return null;
+    const frac = (dueMs - minMs) / Math.max(1, maxMs - minMs);
+    return padX + frac * plotW;
+  });
+
   return (
     <div>
-      <div className="d-flex justify-content-between align-items-center small text-muted mb-2">
+      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 small text-muted mb-2">
         <span>توزیع ساعتی ارسال‌های کلاس (کل ارسال‌ها در برابر ارسال‌های موفق)</span>
-        <span className="d-flex gap-3">
+        <span className="d-flex flex-wrap gap-3">
           <span>
             <span className="text-primary">■</span> کل ارسال‌ها
           </span>
           <span>
             <span className="text-success">■</span> ارسال موفق (نمره کامل)
           </span>
+          {dueX != null && (
+            <span>
+              <span className="text-danger">┃</span> خط پایان مهلت (Deadline)
+            </span>
+          )}
         </span>
       </div>
       <svg
         viewBox={`0 0 ${width} ${height}`}
         className="w-100"
-        style={{ height: '150px', display: 'block' }}
+        style={{ height: '158px', display: 'block' }}
         role="img"
         aria-label="نمودار ساعتی ارسال‌های تکلیف"
       >
@@ -562,7 +625,7 @@ function SubmissionHourChart({ rows }: { rows: SubmissionHourTimelineRow[] }) {
           y1={padTop + plotH}
           x2={width - padX}
           y2={padTop + plotH}
-          stroke="#dee2e6"
+          stroke="var(--bs-border-color, #dee2e6)"
           strokeWidth="1"
         />
         {rows.map((r, idx) => {
@@ -613,7 +676,7 @@ function SubmissionHourChart({ rows }: { rows: SubmissionHourTimelineRow[] }) {
                   y={height - 8}
                   textAnchor="middle"
                   fontSize="9"
-                  fill="#6c757d"
+                  fill="var(--bs-secondary-color, #6c757d)"
                 >
                   {label}
                 </text>
@@ -621,6 +684,22 @@ function SubmissionHourChart({ rows }: { rows: SubmissionHourTimelineRow[] }) {
             </g>
           );
         })}
+        {dueX != null && (
+          <g>
+            <line
+              x1={dueX}
+              y1={padTop - 4}
+              x2={dueX}
+              y2={padTop + plotH}
+              stroke="#dc3545"
+              strokeWidth="1.5"
+              strokeDasharray="4 3"
+            />
+            <text x={dueX} y={11} textAnchor="middle" fontSize="9" fill="#dc3545">
+              ددلاین
+            </text>
+          </g>
+        )}
       </svg>
     </div>
   );
@@ -740,6 +819,7 @@ function CollusionNetworkGraph({
   patientZeroByCluster,
   canaryFreeAiClusters,
   baseUrl,
+  blindMode,
   formatName,
   onSelectPair,
   onOpenTimeline,
@@ -749,6 +829,7 @@ function CollusionNetworkGraph({
   patientZeroByCluster: Record<string, PatientZeroInfo>;
   canaryFreeAiClusters: Record<string, boolean>;
   baseUrl: string;
+  blindMode: boolean;
   formatName: (userId: string, name: string | null, uid: string) => string;
   onSelectPair: (pairId: string) => void;
   onOpenTimeline: (questionId: string, clusterId: number) => void;
@@ -911,7 +992,7 @@ function CollusionNetworkGraph({
                         تایم‌لاین
                       </Button>
                       <a
-                        href={`${baseUrl}/cluster/${cl.questionId}/${cl.clusterId}/report`}
+                        href={`${baseUrl}/cluster/${cl.questionId}/${cl.clusterId}/report${blindMode ? '?blind=1' : ''}`}
                         target="_blank"
                         rel="noreferrer"
                         className="btn btn-sm btn-outline-secondary py-0 px-2"
@@ -1371,6 +1452,8 @@ export function InstructorAssessmentIntegrity({
   repeatPairs,
   hourTimeline,
   whitelistedPairs: initialWhitelistedPairs,
+  auditLogs = [],
+  awardedKudos: initialAwardedKudos = [],
 }: {
   assessmentId: string;
   assessmentTitle: string;
@@ -1396,13 +1479,24 @@ export function InstructorAssessmentIntegrity({
   repeatPairs: RepeatPairRow[];
   hourTimeline: SubmissionHourTimelineRow[];
   whitelistedPairs: WhitelistedPairRow[];
+  auditLogs?: IntegrityAuditLogRow[];
+  awardedKudos?: AssessmentCleanCodeKudosRow[];
 }) {
   const [signals, setSignals] = useState<StudentSignalRow[]>(initialSignals);
   const [pairs, setPairs] = useState<SimilarityPairRow[]>(initialPairs);
-  const [whitelistedKeys, setWhitelistedKeys] = useState<string[]>(() =>
-    initialWhitelistedPairs.map((w) => canonicalPairKey(w.user_id_a, w.user_id_b)),
+  const [whitelistedPairs, setWhitelistedPairs] = useState<WhitelistedPairRow[]>(
+    initialWhitelistedPairs,
   );
+  const whitelistedKeys = whitelistedPairs.map((w) => canonicalPairKey(w.user_id_a, w.user_id_b));
   const [whitelistSaving, setWhitelistSaving] = useState(false);
+  const [whitelistReason, setWhitelistReason] = useState('');
+  const [whitelistScope, setWhitelistScope] = useState<'assessment' | 'course_instance'>(
+    'assessment',
+  );
+  const [actionToast, setActionToast] = useState<{
+    variant: 'success' | 'danger';
+    text: string;
+  } | null>(null);
   const [blindMode, setBlindMode] = useState(false);
   const [isBaseline, setIsBaseline] = useState(initialIsBaseline);
   const [scoringPreset, setScoringPreset] = useState<ScoringPreset>(initialScoringPreset);
@@ -1414,9 +1508,19 @@ export function InstructorAssessmentIntegrity({
   const [questionFilter, setQuestionFilter] = useState<string>('all');
   const [minRiskFilter, setMinRiskFilter] = useState<number>(0);
   const [passedOnlyFilter, setPassedOnlyFilter] = useState<boolean>(false);
+  const [kudosOnlyFilter, setKudosOnlyFilter] = useState<boolean>(false);
   const [signalReviewFilter, setSignalReviewFilter] = useState<string>('all');
+  const [signalSearchQuery, setSignalSearchQuery] = useState<string>('');
+  const [signalSortBy, setSignalSortBy] = useState<'risk_desc' | 'risk_asc' | 'paste_desc'>(
+    'risk_desc',
+  );
   const [signalViewMode, setSignalViewMode] = useState<'by_question' | 'by_student'>('by_question');
   const [reviewFilter, setReviewFilter] = useState<string>('all');
+  const [pairSearchQuery, setPairSearchQuery] = useState<string>('');
+  const [pairSortBy, setPairSortBy] = useState<'ast_desc' | 'containment_desc' | 'gap_asc'>(
+    'ast_desc',
+  );
+  const [drawerUserId, setDrawerUserId] = useState<string | null>(null);
   const [thresholdPct, setThresholdPct] = useState<number>(latestRun?.threshold_pct ?? 75);
   const [maxDfPct, setMaxDfPct] = useState<number>(() => {
     const ratio = Number(latestRun?.summary_json.max_df_ratio ?? 0.45);
@@ -1446,9 +1550,16 @@ export function InstructorAssessmentIntegrity({
   const [sigReviewNotes, setSigReviewNotes] = useState('');
   const [savingSignalReview, setSavingSignalReview] = useState(false);
 
-  // Pair Diff multi-file selector
+  // Pair Diff multi-file selector & Sync Scroll
   const [diffFileIdxA, setDiffFileIdxA] = useState(0);
   const [diffFileIdxB, setDiffFileIdxB] = useState(0);
+  const [syncScroll, setSyncScroll] = useState(true);
+  const diffScrollRefA = useRef<HTMLPreElement | null>(null);
+  const diffScrollRefB = useRef<HTMLPreElement | null>(null);
+  const scrollingPaneRef = useRef<'a' | 'b' | null>(null);
+
+  // Reference Diff multi-file student selector
+  const [refStudentFileIdx, setRefStudentFileIdx] = useState(0);
 
   // Poll running background analysis every 2s until completed or failed.
   useEffect(() => {
@@ -1481,35 +1592,28 @@ export function InstructorAssessmentIntegrity({
 
   const studentSignals = signals;
 
-  // Deterministic anonymization map for Blind Review Mode
-  const anonIndexByUserId = run(() => {
-    const map = new Map<string, number>();
-    const add = (id: string) => {
-      if (!map.has(id)) map.set(id, map.size + 1);
-    };
-    for (const s of studentSignals) add(s.user_id);
-    for (const p of pairs) {
-      add(p.user_id_a);
-      add(p.user_id_b);
-    }
-    for (const s of strugglingStudents) add(s.user_id);
-    for (const rp of repeatPairs) {
-      add(rp.user_id_a);
-      add(rp.user_id_b);
-    }
-    return map;
+  // Deterministic anonymization map shared across exports, reports, and modals
+  const blindMap = run(() => {
+    if (!blindMode) return null;
+    return buildDeterministicBlindMap([
+      ...studentSignals.map((s) => s.user_id),
+      ...pairs.flatMap((p) => [p.user_id_a, p.user_id_b]),
+      ...strugglingStudents.map((s) => s.user_id),
+      ...repeatPairs.flatMap((rp) => [rp.user_id_a, rp.user_id_b]),
+      ...whitelistedPairs.flatMap((wp) => [wp.user_id_a, wp.user_id_b]),
+      ...initialAwardedKudos.map((k) => k.student_user_id),
+      ...auditLogs.flatMap((l) => (l.user_id_b ? [l.user_id_a, l.user_id_b] : [l.user_id_a])),
+    ]);
   });
 
   const formatStudentName = (userId: string, name: string | null, uid: string): string => {
     if (!blindMode) return name ?? uid;
-    const idx = anonIndexByUserId.get(userId);
-    return idx != null ? `دانشجوی #${idx}` : 'دانشجوی ناشناس';
+    return blindMap?.get(userId) ?? 'دانشجوی ناشناس';
   };
 
   const formatStudentUid = (userId: string, uid: string): string => {
     if (!blindMode) return uid;
-    const idx = anonIndexByUserId.get(userId);
-    return idx != null ? `ANON-${idx}` : 'ANON';
+    return blindMap?.get(userId) ?? 'ناشناس';
   };
 
   // Side-by-side Diff modal state
@@ -1523,6 +1627,12 @@ export function InstructorAssessmentIntegrity({
 
   // Code Replay modal state
   const [replayTitle, setReplayTitle] = useState('');
+  const [replayUser, setReplayUser] = useState<{
+    userId: string;
+    userName: string | null;
+    uid: string;
+    qid: string;
+  } | null>(null);
   const [replaySignal, setReplaySignal] = useState<StudentSignalRow | null>(null);
   const [replayData, setReplayData] = useState<ReplayResponse | null>(null);
   const [replayLoading, setReplayLoading] = useState(false);
@@ -1564,9 +1674,17 @@ export function InstructorAssessmentIntegrity({
   const [oralData, setOralData] = useState<OralDefenseResponse | null>(null);
   const [oralLoading, setOralLoading] = useState(false);
   const [oralError, setOralError] = useState<string | null>(null);
+  const [oralUserId, setOralUserId] = useState<string | null>(null);
+  const [oralCopied, setOralCopied] = useState(false);
+  const [expandedExpectedAnswers, setExpandedExpectedAnswers] = useState<Record<number, boolean>>(
+    {},
+  );
+  const [oralVerdictSaving, setOralVerdictSaving] = useState(false);
 
-  // Clean Code Kudos state
-  const [awardedKudosIds, setAwardedKudosIds] = useState<string[]>([]);
+  // Clean Code Kudos state (persisted from server)
+  const [awardedKudosList, setAwardedKudosList] =
+    useState<AssessmentCleanCodeKudosRow[]>(initialAwardedKudos);
+  const awardedKudosMap = new Map(awardedKudosList.map((k) => [k.submission_id, k]));
   const [awardingKudosId, setAwardingKudosId] = useState<string | null>(null);
 
   // Watermark Decoder state
@@ -1627,13 +1745,35 @@ export function InstructorAssessmentIntegrity({
     return set;
   });
 
-  const filteredSignals = studentSignals.filter(
-    (s) =>
-      (questionFilter === 'all' || s.question_id === questionFilter) &&
-      s.risk_score >= minRiskFilter &&
-      (!passedOnlyFilter || (s.submission_score ?? 0) >= 0.5) &&
-      (signalReviewFilter === 'all' || s.review_status === signalReviewFilter),
-  );
+  const normalizedSignalSearch = signalSearchQuery.trim().toLowerCase();
+  const filteredSignals = studentSignals
+    .filter((s) => {
+      if (questionFilter !== 'all' && s.question_id !== questionFilter) return false;
+      if (s.risk_score < minRiskFilter) return false;
+      if (passedOnlyFilter && (s.submission_score ?? 0) < 0.5) return false;
+      if (kudosOnlyFilter && (s.risk_score >= 35 || (s.submission_score ?? 0) < 0.8)) {
+        return false;
+      }
+      if (signalReviewFilter !== 'all' && s.review_status !== signalReviewFilter) return false;
+      if (normalizedSignalSearch) {
+        const displayName = formatStudentName(s.user_id, s.user_name, s.uid).toLowerCase();
+        const displayUid = formatStudentUid(s.user_id, s.uid).toLowerCase();
+        const qid = s.qid.toLowerCase();
+        if (
+          !displayName.includes(normalizedSignalSearch) &&
+          !displayUid.includes(normalizedSignalSearch) &&
+          !qid.includes(normalizedSignalSearch)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (signalSortBy === 'risk_asc') return a.risk_score - b.risk_score;
+      if (signalSortBy === 'paste_desc') return b.total_pasted_chars - a.total_pasted_chars;
+      return b.risk_score - a.risk_score;
+    });
 
   // Student-level rollup across all questions in this assessment
   const studentRollups = run(() => {
@@ -1685,11 +1825,32 @@ export function InstructorAssessmentIntegrity({
     );
   });
 
-  const filteredPairs = pairs.filter(
-    (p) =>
-      (questionFilter === 'all' || p.question_id === questionFilter) &&
-      (reviewFilter === 'all' || p.review_status === reviewFilter),
-  );
+  const normalizedPairSearch = pairSearchQuery.trim().toLowerCase();
+  const filteredPairs = pairs
+    .filter((p) => {
+      if (questionFilter !== 'all' && p.question_id !== questionFilter) return false;
+      if (reviewFilter !== 'all' && p.review_status !== reviewFilter) return false;
+      if (normalizedPairSearch) {
+        const aName = formatStudentName(p.user_id_a, p.name_a, p.uid_a).toLowerCase();
+        const bName = formatStudentName(p.user_id_b, p.name_b, p.uid_b).toLowerCase();
+        const qid = p.qid.toLowerCase();
+        if (
+          !aName.includes(normalizedPairSearch) &&
+          !bName.includes(normalizedPairSearch) &&
+          !qid.includes(normalizedPairSearch)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (pairSortBy === 'containment_desc') return b.containment - a.containment;
+      if (pairSortBy === 'gap_asc') {
+        return (a.time_gap_seconds ?? 1e9) - (b.time_gap_seconds ?? 1e9);
+      }
+      return b.ast_similarity - a.ast_similarity;
+    });
 
   const handleStartAsyncAnalysis = async (e: { preventDefault: () => void }) => {
     e.preventDefault();
@@ -1914,8 +2075,20 @@ export function InstructorAssessmentIntegrity({
     workspaceId: string,
     label: string,
     signal: StudentSignalRow | null = null,
+    userMeta: { userId: string; userName: string | null; uid: string; qid: string } | null = null,
   ) => {
     setReplayTitle(label);
+    setReplayUser(
+      userMeta ??
+        (signal
+          ? {
+              userId: signal.user_id,
+              userName: signal.user_name,
+              uid: signal.uid,
+              qid: signal.qid,
+            }
+          : null),
+    );
     setReplaySignal(signal);
     setReplayLoading(true);
     setReplayError(null);
@@ -1948,6 +2121,7 @@ export function InstructorAssessmentIntegrity({
     setRefDiffError(null);
     setRefDiffData(null);
     setSelectedRefIdx(0);
+    setRefStudentFileIdx(0);
     try {
       const res = await fetch(`${baseUrl}/submission/${submissionId}/reference_diff.json`);
       if (!res.ok) throw new Error('دریافت مقایسه با کد مرجع ناموفق بود.');
@@ -1998,10 +2172,33 @@ export function InstructorAssessmentIntegrity({
     }
   };
 
-  const toggleWhitelistPair = async (userIdA: string, userIdB: string) => {
+  const handleSyncedDiffScroll = (source: 'a' | 'b') => {
+    if (!syncScroll) return;
+    if (scrollingPaneRef.current && scrollingPaneRef.current !== source) return;
+    const srcEl = source === 'a' ? diffScrollRefA.current : diffScrollRefB.current;
+    const dstEl = source === 'a' ? diffScrollRefB.current : diffScrollRefA.current;
+    if (!srcEl || !dstEl) return;
+    scrollingPaneRef.current = source;
+    const srcMax = Math.max(1, srcEl.scrollHeight - srcEl.clientHeight);
+    const dstMax = Math.max(1, dstEl.scrollHeight - dstEl.clientHeight);
+    dstEl.scrollTop = (srcEl.scrollTop / srcMax) * dstMax;
+    window.requestAnimationFrame(() => {
+      scrollingPaneRef.current = null;
+    });
+  };
+
+  const toggleWhitelistPair = async (
+    userIdA: string,
+    userIdB: string,
+    explicitReason?: string,
+    explicitScope?: 'assessment' | 'course_instance',
+  ) => {
     const key = canonicalPairKey(userIdA, userIdB);
     const isCurrentlyWhitelisted = whitelistedKeys.includes(key);
+    const reasonText = (explicitReason ?? whitelistReason).trim() || 'همکاری مجاز (تأیید استاد)';
+    const scope = explicitScope ?? whitelistScope;
     setWhitelistSaving(true);
+    setActionToast(null);
     try {
       const res = await fetch(baseUrl, {
         method: 'POST',
@@ -2014,23 +2211,80 @@ export function InstructorAssessmentIntegrity({
           __csrf_token: csrfToken,
           user_id_a: userIdA,
           user_id_b: userIdB,
-          reason: reviewerNotes || 'همکاری مجاز (تأیید استاد)',
+          reason: reasonText,
+          scope,
         }),
       });
-      if (res.ok) {
-        setWhitelistedKeys((prev) =>
-          isCurrentlyWhitelisted ? prev.filter((k) => k !== key) : [...prev, key],
-        );
+      if (!res.ok) {
+        setActionToast({ variant: 'danger', text: 'ثبت یا حذف لیست سفید ناموفق بود.' });
+        return;
       }
+      if (isCurrentlyWhitelisted) {
+        setWhitelistedPairs((prev) =>
+          prev.filter((w) => canonicalPairKey(w.user_id_a, w.user_id_b) !== key),
+        );
+        setPairs((prev) =>
+          prev.map((p) =>
+            canonicalPairKey(p.user_id_a, p.user_id_b) === key ? { ...p, is_suppressed: false } : p,
+          ),
+        );
+        setActionToast({ variant: 'success', text: 'جفت از لیست سفید همکاری مجاز حذف شد.' });
+      } else {
+        const samplePair = pairs.find((p) => canonicalPairKey(p.user_id_a, p.user_id_b) === key);
+        const sigA = studentSignals.find((s) => s.user_id === userIdA);
+        const sigB = studentSignals.find((s) => s.user_id === userIdB);
+        setWhitelistedPairs((prev) => [
+          {
+            id: `${Date.now()}`,
+            user_id_a: userIdA,
+            uid_a: samplePair?.uid_a ?? sigA?.uid ?? userIdA,
+            name_a: samplePair?.name_a ?? sigA?.user_name ?? null,
+            user_id_b: userIdB,
+            uid_b: samplePair?.uid_b ?? sigB?.uid ?? userIdB,
+            name_b: samplePair?.name_b ?? sigB?.user_name ?? null,
+            reason: reasonText,
+            assessment_id: scope === 'assessment' ? 'current' : null,
+            scope,
+            created_by_name: null,
+            created_at: new Date().toISOString(),
+          },
+          ...prev.filter((w) => canonicalPairKey(w.user_id_a, w.user_id_b) !== key),
+        ]);
+        setPairs((prev) =>
+          prev.map((p) =>
+            canonicalPairKey(p.user_id_a, p.user_id_b) === key ? { ...p, is_suppressed: true } : p,
+          ),
+        );
+        setDiffData((prev) =>
+          prev && canonicalPairKey(prev.user_id_a, prev.user_id_b) === key
+            ? { ...prev, is_suppressed: true }
+            : prev,
+        );
+        setWhitelistReason('');
+        setActionToast({
+          variant: 'success',
+          text:
+            scope === 'course_instance'
+              ? 'جفت به لیست سفید کل ترم اضافه و از ریسک مستثنی شد.'
+              : 'جفت به لیست سفید این تکلیف اضافه و مستثنی شد.',
+        });
+      }
+    } catch {
+      setActionToast({ variant: 'danger', text: 'خطا در ارتباط با سرور هنگام تغییر لیست سفید.' });
     } finally {
       setWhitelistSaving(false);
     }
   };
 
-  const openOralDefense = async (submissionId: string) => {
+  const openOralDefense = async (submissionId: string, userId?: string) => {
     setOralLoading(true);
     setOralError(null);
     setOralData(null);
+    setOralUserId(
+      userId ?? studentSignals.find((s) => s.submission_id === submissionId)?.user_id ?? null,
+    );
+    setOralCopied(false);
+    setExpandedExpectedAnswers({});
     try {
       const res = await fetch(`${baseUrl}/submission/${submissionId}/oral_questions.json`);
       if (!res.ok) throw new Error('تولید سوالات دفاع شفاهی ناموفق بود.');
@@ -2043,8 +2297,63 @@ export function InstructorAssessmentIntegrity({
     }
   };
 
-  const handleAwardKudos = async (submissionId: string) => {
+  const handleCopyAllOral = async () => {
+    if (!oralData) return;
+    const text = oralData.questions
+      .map(
+        (q, idx) =>
+          `${idx + 1}. [${q.file_name ?? 'code'}:${q.line}] ${q.question}${
+            q.expected_answer ? `\n   انتظار: ${q.expected_answer}` : ''
+          }`,
+      )
+      .join('\n\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setOralCopied(true);
+      window.setTimeout(() => setOralCopied(false), 2000);
+    } catch {
+      setActionToast({ variant: 'danger', text: 'کپی به کلیپ‌بورد در این مرورگر مجاز نبود.' });
+    }
+  };
+
+  const handleQuickVerdictFromOral = async (
+    submissionId: string,
+    status: 'oral_invited' | 'cleared' | 'confirmed',
+  ) => {
+    const targetSignal = studentSignals.find((s) => s.submission_id === submissionId);
+    if (!targetSignal) return;
+    setOralVerdictSaving(true);
+    try {
+      const res = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          __csrf_token: csrfToken,
+          __action: 'review_signal',
+          signal_id: targetSignal.id,
+          review_status: status,
+          reviewer_notes: targetSignal.reviewer_notes ?? undefined,
+        }),
+      });
+      if (res.ok) {
+        setSignals((prev) =>
+          prev.map((s) =>
+            s.id === targetSignal.id ? { ...s, review_status: status, review_stale: false } : s,
+          ),
+        );
+        setActionToast({
+          variant: 'success',
+          text: `وضعیت پرونده به «${SIGNAL_REVIEW_LABELS[status].label}» تغییر یافت.`,
+        });
+      }
+    } finally {
+      setOralVerdictSaving(false);
+    }
+  };
+
+  const handleAwardKudos = async (submissionId: string, customNote?: string) => {
     setAwardingKudosId(submissionId);
+    const noteText = (customNote ?? '').trim() || 'کدنویسی اصیل و تمیز';
     try {
       const res = await fetch(baseUrl, {
         method: 'POST',
@@ -2056,13 +2365,46 @@ export function InstructorAssessmentIntegrity({
           __action: 'award_kudos',
           __csrf_token: csrfToken,
           submission_id: submissionId,
-          note: 'کدنویسی اصیل و تمیز',
+          note: noteText,
         }),
       });
       if (res.ok) {
-        setAwardedKudosIds((prev) =>
-          prev.includes(submissionId) ? prev : [...prev, submissionId],
-        );
+        const sig = studentSignals.find((s) => s.submission_id === submissionId);
+        setAwardedKudosList((prev) => [
+          {
+            submission_id: submissionId,
+            student_user_id: sig?.user_id ?? '',
+            note: noteText,
+            awarded_by_name: null,
+            created_at: new Date().toISOString(),
+          },
+          ...prev.filter((k) => k.submission_id !== submissionId),
+        ]);
+        setActionToast({ variant: 'success', text: 'نشان تشویق کد اصیل ثبت شد.' });
+      }
+    } finally {
+      setAwardingKudosId(null);
+    }
+  };
+
+  const handleRevokeKudos = async (submissionId: string) => {
+    setAwardingKudosId(submissionId);
+    try {
+      const res = await fetch(baseUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          __action: 'revoke_clean_code_kudos',
+          __csrf_token: csrfToken,
+          submission_id: submissionId,
+        }),
+      });
+      if (res.ok) {
+        setAwardedKudosList((prev) => prev.filter((k) => k.submission_id !== submissionId));
+        setActionToast({ variant: 'success', text: 'نشان تشویق کد اصیل لغو شد.' });
       }
     } finally {
       setAwardingKudosId(null);
@@ -2117,8 +2459,34 @@ export function InstructorAssessmentIntegrity({
   const skippedShortSubs = Number(latestRun?.summary_json.skipped_short_submissions ?? 0);
   const carriedOverReviews = Number(latestRun?.summary_json.carried_over_reviews ?? 0);
 
+  const totalFlaggedTargets =
+    signals.filter((s) => s.risk_score >= 35).length + pairs.filter((p) => !p.is_suppressed).length;
+  const reviewedTargets =
+    signals.filter((s) => s.risk_score >= 35 && s.review_status !== 'unreviewed').length +
+    pairs.filter((p) => !p.is_suppressed && p.review_status !== 'unreviewed').length;
+  const triagePct =
+    totalFlaggedTargets > 0 ? Math.round((reviewedTargets / totalFlaggedTargets) * 100) : 100;
+
+  const csvQueryParams = new URLSearchParams({
+    persian: '1',
+    ...(blindMode ? { blind: '1' } : {}),
+    ...(questionFilter !== 'all' ? { question_id: questionFilter } : {}),
+    ...(minRiskFilter > 0 ? { min_risk: String(minRiskFilter) } : {}),
+    ...(signalReviewFilter !== 'all' ? { review_status: signalReviewFilter } : {}),
+  });
+
   return (
     <div dir="rtl">
+      {actionToast && (
+        <Alert
+          variant={actionToast.variant}
+          dismissible
+          onClose={() => setActionToast(null)}
+          className="py-2 small mb-3"
+        >
+          {actionToast.text}
+        </Alert>
+      )}
       <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
         <div>
           <h1 className="h4 mb-1">یکپارچگی، ضدتقلب و تحلیل تکلیف</h1>
@@ -2304,6 +2672,33 @@ export function InstructorAssessmentIntegrity({
         </div>
       </div>
 
+      {/* Triage Progress Bar */}
+      {latestRun && totalFlaggedTargets > 0 && (
+        <div className="card mb-3">
+          <div className="card-body py-2 px-3">
+            <div className="d-flex justify-content-between align-items-center small mb-1">
+              <span className="fw-semibold">
+                پیشرفت بررسی پرونده‌های پرچم‌دار (Triage Progress)
+              </span>
+              <span className="text-muted sh-tabular">
+                {reviewedTargets.toLocaleString('fa-IR')} از{' '}
+                {totalFlaggedTargets.toLocaleString('fa-IR')} مورد بررسی شده ({triagePct}٪)
+              </span>
+            </div>
+            <div className="progress" style={{ height: '8px' }}>
+              <div
+                className={`progress-bar ${triagePct >= 100 ? 'bg-success' : 'bg-primary'}`}
+                role="progressbar"
+                style={{ width: `${triagePct}%` }}
+                aria-valuenow={triagePct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {latestRun &&
         (droppedCommonFps > 0 ||
           skippedShortSubs > 0 ||
@@ -2391,14 +2786,21 @@ export function InstructorAssessmentIntegrity({
         {latestRun && (
           <div className="d-flex flex-wrap gap-2">
             <a
-              href={`${baseUrl}/export.csv?type=signals`}
+              href={`${baseUrl}/export.csv?${new URLSearchParams({
+                ...Object.fromEntries(csvQueryParams.entries()),
+                type: 'signals',
+              }).toString()}`}
               className="btn btn-sm btn-outline-secondary"
             >
               <i className="bi bi-file-earmark-spreadsheet me-1" aria-hidden="true" />
               خروجی CSV ریسک‌ها
             </a>
             <a
-              href={`${baseUrl}/export.csv?type=pairs`}
+              href={`${baseUrl}/export.csv?${new URLSearchParams({
+                ...Object.fromEntries(csvQueryParams.entries()),
+                type: 'pairs',
+                ...(reviewFilter !== 'all' ? { review_status: reviewFilter } : {}),
+              }).toString()}`}
               className="btn btn-sm btn-outline-secondary"
             >
               <i className="bi bi-file-earmark-spreadsheet me-1" aria-hidden="true" />
@@ -2430,6 +2832,15 @@ export function InstructorAssessmentIntegrity({
                 </div>
               </div>
               <div className="d-flex flex-wrap align-items-center gap-2">
+                <Form.Control
+                  size="sm"
+                  type="search"
+                  placeholder="جستجوی دانشجو یا سوال..."
+                  aria-label="جستجو در جدول ریسک"
+                  style={{ width: '170px' }}
+                  value={signalSearchQuery}
+                  onChange={(e) => setSignalSearchQuery(e.target.value)}
+                />
                 <Form.Check
                   type="checkbox"
                   id="integrity-passed-only"
@@ -2438,6 +2849,27 @@ export function InstructorAssessmentIntegrity({
                   checked={passedOnlyFilter}
                   onChange={(e) => setPassedOnlyFilter(e.target.checked)}
                 />
+                <Form.Check
+                  type="checkbox"
+                  id="integrity-kudos-candidates"
+                  label="نامزدهای کد اصیل"
+                  className="small mb-0"
+                  checked={kudosOnlyFilter}
+                  onChange={(e) => setKudosOnlyFilter(e.target.checked)}
+                />
+                <Form.Select
+                  size="sm"
+                  aria-label="مرتب‌سازی"
+                  style={{ width: 'auto' }}
+                  value={signalSortBy}
+                  onChange={(e) =>
+                    setSignalSortBy(e.target.value as 'risk_desc' | 'risk_asc' | 'paste_desc')
+                  }
+                >
+                  <option value="risk_desc">بیشترین ریسک</option>
+                  <option value="risk_asc">کمترین ریسک (اصیل‌ترین)</option>
+                  <option value="paste_desc">بیشترین Paste</option>
+                </Form.Select>
                 <Form.Select
                   size="sm"
                   aria-label="فیلتر وضعیت بررسی"
@@ -2482,9 +2914,13 @@ export function InstructorAssessmentIntegrity({
                     {studentRollups.map((st) => (
                       <tr key={st.user_id}>
                         <td>
-                          <div className="fw-semibold">
+                          <Button
+                            variant="link"
+                            className="p-0 text-end fw-semibold text-decoration-none"
+                            onClick={() => setDrawerUserId(st.user_id)}
+                          >
                             {formatStudentName(st.user_id, st.user_name, st.uid)}
-                          </div>
+                          </Button>
                           <div className="text-muted small">
                             {formatStudentUid(st.user_id, st.uid)}
                           </div>
@@ -2555,9 +2991,14 @@ export function InstructorAssessmentIntegrity({
                         return (
                           <tr key={sig.id}>
                             <td>
-                              <div className="fw-semibold">
+                              <Button
+                                variant="link"
+                                className="p-0 text-end fw-semibold text-decoration-none"
+                                title="باز کردن پرونده تجمیعی دانشجو"
+                                onClick={() => setDrawerUserId(sig.user_id)}
+                              >
                                 {formatStudentName(sig.user_id, sig.user_name, sig.uid)}
-                              </div>
+                              </Button>
                               <div className="text-muted small">
                                 {formatStudentUid(sig.user_id, sig.uid)}
                               </div>
@@ -2684,7 +3125,10 @@ export function InstructorAssessmentIntegrity({
                                 {sig.foreign_watermark_uids.length > 0 && (
                                   <Badge bg="danger">
                                     <i className="bi bi-fingerprint me-1" aria-hidden="true" />
-                                    واترمارک فایل: {sig.foreign_watermark_uids.join(', ')}
+                                    واترمارک فایل:{' '}
+                                    {blindMode
+                                      ? `${sig.foreign_watermark_uids.length} شناسه خارجی`
+                                      : sig.foreign_watermark_uids.join(', ')}
                                   </Badge>
                                 )}
                                 {sig.cross_term_match_json && (
@@ -2693,7 +3137,11 @@ export function InstructorAssessmentIntegrity({
                                     text={
                                       sig.cross_term_match_json.is_self_match ? 'dark' : undefined
                                     }
-                                    title={`تطابق با ${sig.cross_term_match_json.course_instance_name} / ${sig.cross_term_match_json.assessment_tid} (${sig.cross_term_match_json.uid})`}
+                                    title={
+                                      blindMode
+                                        ? `تطابق با ${sig.cross_term_match_json.course_instance_name} / ${sig.cross_term_match_json.assessment_tid}`
+                                        : `تطابق با ${sig.cross_term_match_json.course_instance_name} / ${sig.cross_term_match_json.assessment_tid} (${sig.cross_term_match_json.uid})`
+                                    }
                                   >
                                     <i className="bi bi-clock-history me-1" aria-hidden="true" />
                                     {sig.cross_term_match_json.is_self_match
@@ -2740,17 +3188,52 @@ export function InstructorAssessmentIntegrity({
                                   ))
                                 )}
                                 {nextAction && nextAction.code !== 'none' && (
-                                  <Badge
-                                    bg={nextAction.variant}
-                                    text={
-                                      nextAction.variant === 'warning' ||
-                                      nextAction.variant === 'info'
-                                        ? 'dark'
-                                        : undefined
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant={
+                                      nextAction.variant === 'danger'
+                                        ? 'danger'
+                                        : nextAction.variant === 'warning'
+                                          ? 'warning'
+                                          : nextAction.variant === 'info'
+                                            ? 'info'
+                                            : 'secondary'
                                     }
+                                    className="py-0 px-2"
+                                    style={{ fontSize: '0.74rem' }}
+                                    onClick={() => {
+                                      if (
+                                        (nextAction.code.includes('replay') ||
+                                          nextAction.code.includes('paste')) &&
+                                        sig.workspace_id
+                                      ) {
+                                        void openWorkspaceReplay(
+                                          sig.workspace_id,
+                                          `${formatStudentName(sig.user_id, sig.user_name, sig.uid)} — ${sig.qid}`,
+                                          sig,
+                                        );
+                                      } else if (
+                                        (nextAction.code.includes('oral') ||
+                                          nextAction.code.includes('ai')) &&
+                                        sig.submission_id
+                                      ) {
+                                        void openOralDefense(sig.submission_id, sig.user_id);
+                                      } else if (
+                                        nextAction.code.includes('reference') &&
+                                        sig.submission_id &&
+                                        hasRef
+                                      ) {
+                                        void openReferenceDiff(sig.submission_id);
+                                      } else if (canEdit) {
+                                        openSignalReview(sig);
+                                      } else {
+                                        setDrawerUserId(sig.user_id);
+                                      }
+                                    }}
                                   >
                                     اقدام پیشنهادی: {nextAction.label}
-                                  </Badge>
+                                  </Button>
                                 )}
                               </div>
                             </td>
@@ -2759,7 +3242,7 @@ export function InstructorAssessmentIntegrity({
                                 {canEdit && (
                                   <Button
                                     size="sm"
-                                    variant="outline-dark"
+                                    variant="outline-secondary"
                                     onClick={() => openSignalReview(sig)}
                                   >
                                     <i className="bi bi-check2-square me-1" aria-hidden="true" />
@@ -2801,34 +3284,82 @@ export function InstructorAssessmentIntegrity({
                                   <Button
                                     size="sm"
                                     variant="outline-secondary"
-                                    onClick={() => void openOralDefense(sig.submission_id!)}
+                                    onClick={() =>
+                                      void openOralDefense(sig.submission_id!, sig.user_id)
+                                    }
                                   >
                                     <i className="bi bi-chat-left-quote me-1" aria-hidden="true" />
                                     دفاع شفاهی
                                   </Button>
                                 )}
-                                {canEdit &&
-                                  sig.submission_id &&
-                                  (sig.risk_score < 35 || sig.review_status === 'cleared') && (
-                                    <Button
-                                      size="sm"
-                                      variant={
-                                        awardedKudosIds.includes(sig.submission_id)
-                                          ? 'success'
-                                          : 'outline-success'
-                                      }
-                                      disabled={
-                                        awardingKudosId === sig.submission_id ||
-                                        awardedKudosIds.includes(sig.submission_id)
-                                      }
-                                      onClick={() => void handleAwardKudos(sig.submission_id!)}
-                                    >
-                                      <i className="bi bi-award me-1" aria-hidden="true" />
-                                      {awardedKudosIds.includes(sig.submission_id)
-                                        ? 'تشویق شد'
-                                        : 'تشویق'}
-                                    </Button>
-                                  )}
+                                {sig.submission_id &&
+                                  run(() => {
+                                    const kudosEntry = awardedKudosMap.get(sig.submission_id);
+                                    if (kudosEntry) {
+                                      return (
+                                        <span className="d-inline-flex align-items-center gap-1">
+                                          <OverlayTrigger
+                                            placement="top"
+                                            overlay={
+                                              <Popover id={`kudos-note-${sig.submission_id}`}>
+                                                <Popover.Header as="h3" className="h6">
+                                                  تشویق کد اصیل
+                                                </Popover.Header>
+                                                <Popover.Body className="small">
+                                                  <div>{kudosEntry.note || 'کدنویسی اصیل و تمیز'}</div>
+                                                  {kudosEntry.awarded_by_name && (
+                                                    <div className="text-muted mt-1">
+                                                      ثبت‌کننده: {kudosEntry.awarded_by_name}
+                                                    </div>
+                                                  )}
+                                                </Popover.Body>
+                                              </Popover>
+                                            }
+                                          >
+                                            <Badge
+                                              bg="success"
+                                              className="py-1 px-2"
+                                              style={{ cursor: 'pointer' }}
+                                            >
+                                              <i className="bi bi-award me-1" aria-hidden="true" />
+                                              تشویق شد
+                                            </Badge>
+                                          </OverlayTrigger>
+                                          {canEdit && (
+                                            <Button
+                                              size="sm"
+                                              variant="outline-danger"
+                                              className="py-0 px-1"
+                                              title="لغو تشویق"
+                                              disabled={awardingKudosId === sig.submission_id}
+                                              onClick={() =>
+                                                void handleRevokeKudos(sig.submission_id!)
+                                              }
+                                            >
+                                              <i className="bi bi-x" aria-hidden="true" />
+                                            </Button>
+                                          )}
+                                        </span>
+                                      );
+                                    }
+                                    if (
+                                      canEdit &&
+                                      (sig.risk_score < 35 || sig.review_status === 'cleared')
+                                    ) {
+                                      return (
+                                        <Button
+                                          size="sm"
+                                          variant="outline-success"
+                                          disabled={awardingKudosId === sig.submission_id}
+                                          onClick={() => void handleAwardKudos(sig.submission_id!)}
+                                        >
+                                          <i className="bi bi-award me-1" aria-hidden="true" />
+                                          تشویق
+                                        </Button>
+                                      );
+                                    }
+                                    return null;
+                                  })}
                               </div>
                             </td>
                           </tr>
@@ -2875,29 +3406,56 @@ export function InstructorAssessmentIntegrity({
             patientZeroByCluster={patientZeroByCluster}
             canaryFreeAiClusters={canaryFreeAiClusters}
             baseUrl={baseUrl}
+            blindMode={blindMode}
             formatName={formatStudentName}
             onSelectPair={(pairId) => void openPairDiff(pairId)}
             onOpenTimeline={(qId, clId) => void openClusterTimeline(qId, clId)}
           />
 
-          <div className="card">
-            <div className="card-header d-flex justify-content-between align-items-center">
+          <div className="card mb-4">
+            <div className="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
               <span className="fw-semibold">
                 جفت‌های دارای تشابه ساختاری AST + تشخیص منبع احتمالی
               </span>
-              <Form.Select
-                size="sm"
-                aria-label="فیلتر وضعیت بررسی"
-                style={{ width: 'auto' }}
-                value={reviewFilter}
-                onChange={(e) => setReviewFilter(e.target.value)}
-              >
-                <option value="all">همه وضعیت‌ها</option>
-                <option value="unreviewed">بررسی‌نشده</option>
-                <option value="suspicious">مشکوک</option>
-                <option value="confirmed">تأیید تقلب</option>
-                <option value="cleared">سالم</option>
-              </Form.Select>
+              <div className="d-flex flex-wrap align-items-center gap-2">
+                <Form.Control
+                  size="sm"
+                  type="search"
+                  placeholder="جستجوی دانشجو یا سوال..."
+                  aria-label="جستجو در جفت‌ها"
+                  style={{ width: '170px' }}
+                  value={pairSearchQuery}
+                  onChange={(e) => setPairSearchQuery(e.target.value)}
+                />
+                <Form.Select
+                  size="sm"
+                  aria-label="مرتب‌سازی جفت‌ها"
+                  style={{ width: 'auto' }}
+                  value={pairSortBy}
+                  onChange={(e) =>
+                    setPairSortBy(
+                      e.target.value as 'ast_desc' | 'containment_desc' | 'gap_asc',
+                    )
+                  }
+                >
+                  <option value="ast_desc">بیشترین تشابه AST</option>
+                  <option value="containment_desc">بیشترین Containment</option>
+                  <option value="gap_asc">کمترین فاصله زمانی</option>
+                </Form.Select>
+                <Form.Select
+                  size="sm"
+                  aria-label="فیلتر وضعیت بررسی"
+                  style={{ width: 'auto' }}
+                  value={reviewFilter}
+                  onChange={(e) => setReviewFilter(e.target.value)}
+                >
+                  <option value="all">همه وضعیت‌ها</option>
+                  <option value="unreviewed">بررسی‌نشده</option>
+                  <option value="suspicious">مشکوک</option>
+                  <option value="confirmed">تأیید تقلب</option>
+                  <option value="cleared">سالم</option>
+                </Form.Select>
+              </div>
             </div>
             <div className="table-responsive">
               <table className="table table-sm table-hover align-middle mb-0">
@@ -2987,9 +3545,9 @@ export function InstructorAssessmentIntegrity({
                           <td>
                             <div className="d-flex flex-wrap align-items-center gap-1">
                               <Badge bg={statusMeta.variant}>{statusMeta.label}</Badge>
-                              {isWhitelisted && (
+                              {(isWhitelisted || p.is_suppressed) && (
                                 <Badge bg="info" text="dark">
-                                  همکاری مجاز
+                                  همکاری مجاز / مستثنی
                                 </Badge>
                               )}
                               {p.review_stale && (
@@ -3016,6 +3574,69 @@ export function InstructorAssessmentIntegrity({
                         </tr>
                       );
                     })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="card-header fw-semibold d-flex justify-content-between align-items-center">
+              <span>لیست سفید همکاری مجاز (Whitelisted Pairs — {whitelistedPairs.length})</span>
+            </div>
+            <div className="table-responsive">
+              <table className="table table-sm align-middle mb-0">
+                <thead>
+                  <tr>
+                    <th>دانشجوی اول</th>
+                    <th>دانشجوی دوم</th>
+                    <th>دامنه (Scope)</th>
+                    <th>دلیل ثبت</th>
+                    <th>عملیات</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {whitelistedPairs.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="text-center text-muted py-3 small">
+                        هنوز جفتی در لیست سفید ثبت نشده است. از پنجره مقایسه کد می‌توانید جفت‌ها را به
+                        لیست سفید اضافه کنید.
+                      </td>
+                    </tr>
+                  ) : (
+                    whitelistedPairs.map((w) => (
+                      <tr key={w.id}>
+                        <td className="small fw-semibold">
+                          {formatStudentName(w.user_id_a, w.name_a, w.uid_a)} (
+                          {formatStudentUid(w.user_id_a, w.uid_a)})
+                        </td>
+                        <td className="small fw-semibold">
+                          {formatStudentName(w.user_id_b, w.name_b, w.uid_b)} (
+                          {formatStudentUid(w.user_id_b, w.uid_b)})
+                        </td>
+                        <td>
+                          <Badge
+                            bg={w.scope === 'course_instance' ? 'primary' : 'info'}
+                            text={w.scope === 'course_instance' ? undefined : 'dark'}
+                          >
+                            {w.scope === 'course_instance' ? 'کل ترم' : 'همین تکلیف'}
+                          </Badge>
+                        </td>
+                        <td className="small text-muted">{w.reason}</td>
+                        <td>
+                          {canEdit && (
+                            <Button
+                              size="sm"
+                              variant="outline-danger"
+                              disabled={whitelistSaving}
+                              onClick={() => void toggleWhitelistPair(w.user_id_a, w.user_id_b)}
+                            >
+                              حذف از لیست سفید
+                            </Button>
+                          )}
+                        </td>
+                      </tr>
+                    ))
                   )}
                 </tbody>
               </table>
@@ -3081,6 +3702,9 @@ export function InstructorAssessmentIntegrity({
                                 row.top_errors.slice(0, 4).map((err) => (
                                   <Badge key={err.kind} bg="danger" className="bg-opacity-75">
                                     {err.kind}: {err.count}
+                                    {err.affected_students != null
+                                      ? ` (${err.affected_students} نفر)`
+                                      : ''}
                                   </Badge>
                                 ))
                               )}
@@ -3108,6 +3732,7 @@ export function InstructorAssessmentIntegrity({
                       <th>نام تست‌کیس</th>
                       <th>کل اجراها</th>
                       <th>تعداد شکست</th>
+                      <th>دانشجویان درگیر</th>
                       <th>نرخ شکست</th>
                     </tr>
                   </thead>
@@ -3125,6 +3750,7 @@ export function InstructorAssessmentIntegrity({
                             <td>{t.test_name}</td>
                             <td>{t.total_runs}</td>
                             <td>{t.fail_count}</td>
+                            <td>{t.distinct_failing_students} نفر</td>
                             <td style={{ minWidth: '150px' }}>
                               <div className="d-flex align-items-center gap-2">
                                 <div className="progress flex-grow-1" style={{ height: '8px' }}>
@@ -3258,7 +3884,14 @@ export function InstructorAssessmentIntegrity({
                                 onClick={() =>
                                   void openWorkspaceReplay(
                                     s.workspace_id!,
-                                    `${s.user_name ?? s.uid} — ${s.qid}`,
+                                    `${formatStudentName(s.user_id, s.user_name, s.uid)} — ${s.qid}`,
+                                    null,
+                                    {
+                                      userId: s.user_id,
+                                      userName: s.user_name,
+                                      uid: s.uid,
+                                      qid: s.qid,
+                                    },
                                   )
                                 }
                               >
@@ -3352,15 +3985,25 @@ export function InstructorAssessmentIntegrity({
               {diffData && ` — ${diffData.qid} (${diffData.ast_similarity}٪ تشابه)`}
             </span>
             {diffData && (
-              <a
-                href={`${baseUrl}/pair/${diffData.id}/report`}
-                target="_blank"
-                rel="noreferrer"
-                className="btn btn-sm btn-outline-dark"
-              >
-                <i className="bi bi-printer me-1" aria-hidden="true" />
-                چاپ پرونده مستند (PDF)
-              </a>
+              <>
+                <a
+                  href={`${baseUrl}/pair/${diffData.id}/report${blindMode ? '?blind=1' : ''}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-sm btn-outline-secondary"
+                >
+                  <i className="bi bi-printer me-1" aria-hidden="true" />
+                  چاپ پرونده مستند (PDF)
+                </a>
+                <Form.Check
+                  type="switch"
+                  id="diff-sync-scroll"
+                  label="اسکرول هم‌زمان"
+                  className="small mb-0 ms-2"
+                  checked={syncScroll}
+                  onChange={(e) => setSyncScroll(e.target.checked)}
+                />
+              </>
             )}
           </Modal.Title>
         </Modal.Header>
@@ -3376,6 +4019,41 @@ export function InstructorAssessmentIntegrity({
                   جدیدتری ثبت کرده است؛ لطفاً کدها را بازبینی و مجدداً ذخیره کنید.
                 </Alert>
               )}
+              <div className="d-flex flex-wrap gap-3 small text-muted mb-2">
+                <span>
+                  <span
+                    className="d-inline-block rounded me-1"
+                    style={{
+                      width: '12px',
+                      height: '12px',
+                      backgroundColor: 'rgba(255, 193, 7, 0.45)',
+                    }}
+                  />
+                  خطوط مشابه AST
+                </span>
+                <span>
+                  <span
+                    className="d-inline-block rounded me-1"
+                    style={{
+                      width: '12px',
+                      height: '12px',
+                      backgroundColor: 'rgba(13, 110, 253, 0.28)',
+                    }}
+                  />
+                  خطوط یکتای هر دانشجو
+                </span>
+                <span>
+                  <span
+                    className="d-inline-block rounded me-1"
+                    style={{
+                      width: '12px',
+                      height: '12px',
+                      backgroundColor: 'rgba(108, 117, 125, 0.25)',
+                    }}
+                  />
+                  سطر متنی مشترک/زمینه
+                </span>
+              </div>
               <div className="row g-3 mb-3">
                 {run(() => {
                   const listA =
@@ -3426,7 +4104,13 @@ export function InstructorAssessmentIntegrity({
                             </Form.Select>
                           )}
                         </div>
-                        <CodeLinesView code={fileA.code} highlightedLines={linesA} />
+                        <CodeLinesView
+                          code={fileA.code}
+                          highlightedLines={linesA}
+                          otherCode={fileB.code}
+                          scrollRef={diffScrollRefA}
+                          onScroll={() => handleSyncedDiffScroll('a')}
+                        />
                       </div>
                       <div className="col-md-6">
                         <div className="fw-semibold mb-1">
@@ -3454,7 +4138,13 @@ export function InstructorAssessmentIntegrity({
                             </Form.Select>
                           )}
                         </div>
-                        <CodeLinesView code={fileB.code} highlightedLines={linesB} />
+                        <CodeLinesView
+                          code={fileB.code}
+                          highlightedLines={linesB}
+                          otherCode={fileA.code}
+                          scrollRef={diffScrollRefB}
+                          onScroll={() => handleSyncedDiffScroll('b')}
+                        />
                       </div>
                     </>
                   );
@@ -3463,7 +4153,7 @@ export function InstructorAssessmentIntegrity({
 
               {canEdit && (
                 <div className="border-top pt-3">
-                  <div className="row g-2 align-items-end">
+                  <div className="row g-2 align-items-end mb-2">
                     <div className="col-md-3">
                       <Form.Label className="small">وضعیت بررسی استاد/TA:</Form.Label>
                       <Form.Select
@@ -3479,7 +4169,7 @@ export function InstructorAssessmentIntegrity({
                         <option value="cleared">سالم (مثبت کاذب)</option>
                       </Form.Select>
                     </div>
-                    <div className="col-md-5">
+                    <div className="col-md-7">
                       <Form.Label className="small">یادداشت محرمانه کادر آموزشی:</Form.Label>
                       <Form.Control
                         size="sm"
@@ -3497,10 +4187,35 @@ export function InstructorAssessmentIntegrity({
                         disabled={savingReview}
                         onClick={() => void savePairReview()}
                       >
-                        {savingReview ? 'در حال ثبت...' : 'ذخیره'}
+                        {savingReview ? 'در حال ثبت...' : 'ذخیره بررسی'}
                       </Button>
                     </div>
-                    <div className="col-md-2">
+                  </div>
+                  <div className="row g-2 align-items-end pt-2 border-top">
+                    <div className="col-md-5">
+                      <Form.Label className="small">دلیل همکاری مجاز (Whitelist):</Form.Label>
+                      <Form.Control
+                        size="sm"
+                        type="text"
+                        placeholder="مثلاً: هم‌تیمی رسمی پروژه یا خواهر/برادر"
+                        value={whitelistReason}
+                        onChange={(e) => setWhitelistReason(e.target.value)}
+                      />
+                    </div>
+                    <div className="col-md-4">
+                      <Form.Label className="small">دامنه معافیت:</Form.Label>
+                      <Form.Select
+                        size="sm"
+                        value={whitelistScope}
+                        onChange={(e) =>
+                          setWhitelistScope(e.target.value as 'assessment' | 'course_instance')
+                        }
+                      >
+                        <option value="assessment">فقط همین تکلیف</option>
+                        <option value="course_instance">کل ترم</option>
+                      </Form.Select>
+                    </div>
+                    <div className="col-md-3">
                       {run(() => {
                         const isWl = whitelistedKeys.includes(
                           canonicalPairKey(diffData.user_id_a, diffData.user_id_b),
@@ -3512,10 +4227,15 @@ export function InstructorAssessmentIntegrity({
                             className="w-100"
                             disabled={whitelistSaving}
                             onClick={() =>
-                              void toggleWhitelistPair(diffData.user_id_a, diffData.user_id_b)
+                              void toggleWhitelistPair(
+                                diffData.user_id_a,
+                                diffData.user_id_b,
+                                whitelistReason,
+                                whitelistScope,
+                              )
                             }
                           >
-                            {isWl ? 'حذف Whitelist' : 'همکاری مجاز'}
+                            {isWl ? 'حذف از لیست سفید' : 'افزودن به لیست سفید'}
                           </Button>
                         );
                       })}
@@ -3540,7 +4260,10 @@ export function InstructorAssessmentIntegrity({
       >
         <Modal.Header closeButton>
           <Modal.Title as="h2" className="h5">
-            بازپخش روند نوشتن کد — {replayTitle}
+            بازپخش روند نوشتن کد —{' '}
+            {replayUser
+              ? `${formatStudentName(replayUser.userId, replayUser.userName, replayUser.uid)} — ${replayUser.qid}`
+              : replayTitle}
           </Modal.Title>
         </Modal.Header>
         <Modal.Body>
@@ -3824,9 +4547,22 @@ export function InstructorAssessmentIntegrity({
         }}
       >
         <Modal.Header closeButton>
-          <Modal.Title as="h2" className="h5">
-            سوالات پیشنهادی دفاع شفاهی (تولید خودکار از AST کد)
-            {oralData && ` — ${oralData.user_name ?? oralData.uid} (${oralData.qid})`}
+          <Modal.Title as="h2" className="h5 d-flex align-items-center gap-2 flex-wrap">
+            <span>
+              سوالات پیشنهادی دفاع شفاهی (تولید خودکار از AST کد)
+              {oralData &&
+                ` — ${
+                  oralUserId
+                    ? formatStudentName(oralUserId, oralData.user_name, oralData.uid)
+                    : oralData.user_name ?? oralData.uid
+                } (${oralData.qid})`}
+            </span>
+            {oralData && (
+              <Button size="sm" variant="outline-secondary" onClick={() => void handleCopyAllOral()}>
+                <i className="bi bi-clipboard me-1" aria-hidden="true" />
+                {oralCopied ? 'کپی شد ✓' : 'کپی همه'}
+              </Button>
+            )}
           </Modal.Title>
         </Modal.Header>
         <Modal.Body>
@@ -3840,22 +4576,86 @@ export function InstructorAssessmentIntegrity({
                 این سوالات به‌صورت خودکار بر اساس توابع، حلقه‌ها، شرط‌ها و ساختارهای خاص کد همین دانشجو
                 تولید شده‌اند تا در جلسه ۲ دقیقه‌ای بررسی اصالت از او پرسیده شوند.
               </Alert>
-              {oralData.questions.map((q) => (
-                <div
-                  key={`${q.line}-${q.question}`}
-                  className="border rounded p-3 bg-body-tertiary"
-                >
-                  <div className="d-flex align-items-center gap-2 mb-2">
-                    <Badge bg="dark">خط {q.line}</Badge>
-                    {q.snippet && (
-                      <code dir="ltr" className="small text-primary">
-                        {q.snippet}
-                      </code>
+              {oralData.questions.map((q, idx) => {
+                const isExpanded = Boolean(expandedExpectedAnswers[idx]);
+                return (
+                  <div
+                    key={`${q.file_name ?? 'code'}-${q.line}-${q.question}`}
+                    className="border rounded p-3 bg-body-tertiary"
+                  >
+                    <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
+                      <Badge bg="secondary">
+                        {q.file_name ? `${q.file_name}:${q.line}` : `خط ${q.line}`}
+                      </Badge>
+                      {q.snippet && (
+                        <code dir="ltr" className="small text-primary">
+                          {q.snippet}
+                        </code>
+                      )}
+                    </div>
+                    <div className="fw-semibold mb-2">{q.question}</div>
+                    {q.expected_answer && (
+                      <div>
+                        <Button
+                          size="sm"
+                          variant="link"
+                          className="p-0 small text-decoration-none"
+                          onClick={() =>
+                            setExpandedExpectedAnswers((prev) => ({
+                              ...prev,
+                              [idx]: !isExpanded,
+                            }))
+                          }
+                        >
+                          {isExpanded ? '▾ پنهان کردن معیار پاسخ درست' : '◂ نمایش معیار پاسخ درست'}
+                        </Button>
+                        {isExpanded && (
+                          <div className="mt-1 p-2 rounded border bg-body small text-muted">
+                            {q.expected_answer}
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
-                  <div className="fw-semibold">{q.question}</div>
+                );
+              })}
+              {canEdit && (
+                <div className="border-top pt-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+                  <span className="small text-muted">ثبت مستقیم نتیجه جلسه دفاع شفاهی:</span>
+                  <div className="d-flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline-info"
+                      disabled={oralVerdictSaving}
+                      onClick={() =>
+                        void handleQuickVerdictFromOral(oralData.submission_id, 'oral_invited')
+                      }
+                    >
+                      دعوت به دفاع
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline-success"
+                      disabled={oralVerdictSaving}
+                      onClick={() =>
+                        void handleQuickVerdictFromOral(oralData.submission_id, 'cleared')
+                      }
+                    >
+                      تأیید اصالت (تبرئه)
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline-danger"
+                      disabled={oralVerdictSaving}
+                      onClick={() =>
+                        void handleQuickVerdictFromOral(oralData.submission_id, 'confirmed')
+                      }
+                    >
+                      تخلف تأییدشده
+                    </Button>
+                  </div>
                 </div>
-              ))}
+              )}
             </div>
           )}
         </Modal.Body>
@@ -3912,6 +4712,19 @@ export function InstructorAssessmentIntegrity({
                   refDiffData.references[
                     Math.min(selectedRefIdx, refDiffData.references.length - 1)
                   ];
+                const studentFiles =
+                  refDiffData.student_files && refDiffData.student_files.length > 0
+                    ? refDiffData.student_files
+                    : [{ name: refDiffData.file_name, code: refDiffData.student_code }];
+                const activeStudentFile =
+                  studentFiles[Math.min(refStudentFileIdx, studentFiles.length - 1)];
+                const matchedStudentLines =
+                  activeRef.matched_lines.by_file &&
+                  Object.hasOwn(activeRef.matched_lines.by_file, activeStudentFile.name)
+                    ? activeRef.matched_lines.by_file[activeStudentFile.name]
+                    : refStudentFileIdx === 0
+                      ? activeRef.matched_lines.student
+                      : [];
                 return (
                   <>
                     {activeRef.shared_identifiers.length > 0 && (
@@ -3926,12 +4739,29 @@ export function InstructorAssessmentIntegrity({
                     )}
                     <div className="row g-3">
                       <div className="col-md-6">
-                        <div className="fw-semibold small mb-1">
-                          کد دانشجو (<code>{refDiffData.file_name}</code>)
+                        <div className="d-flex align-items-center justify-content-between gap-2 fw-semibold small mb-1">
+                          <span>
+                            کد دانشجو (<code>{activeStudentFile.name}</code>)
+                          </span>
+                          {studentFiles.length > 1 && (
+                            <Form.Select
+                              size="sm"
+                              aria-label="انتخاب فایل دانشجو"
+                              style={{ width: 'auto' }}
+                              value={refStudentFileIdx}
+                              onChange={(e) => setRefStudentFileIdx(Number(e.target.value))}
+                            >
+                              {studentFiles.map((f, idx) => (
+                                <option key={f.name} value={idx}>
+                                  {f.name}
+                                </option>
+                              ))}
+                            </Form.Select>
+                          )}
                         </div>
                         <CodeLinesView
-                          code={refDiffData.student_code}
-                          highlightedLines={activeRef.matched_lines.student}
+                          code={activeStudentFile.code}
+                          highlightedLines={matchedStudentLines}
                         />
                       </div>
                       <div className="col-md-6">
@@ -4075,6 +4905,33 @@ export function InstructorAssessmentIntegrity({
                 );
               })}
             </div>
+
+            <h4 className="small fw-semibold mb-2 text-danger">
+              ساختارهای ممنوعه / تدریس‌نشده (پرچم‌گذاری ویژه در صورت استفاده):
+            </h4>
+            <div className="d-flex flex-wrap gap-3 mb-3">
+              {SYLLABUS_CONSTRUCT_OPTIONS.map((opt) => {
+                const checked = disallowedConstructs.includes(opt.code);
+                return (
+                  <Form.Check
+                    key={`disallow-${opt.code}`}
+                    type="checkbox"
+                    id={`disallow-construct-${opt.code}`}
+                    label={opt.label}
+                    className="small"
+                    checked={checked}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        setDisallowedConstructs((prev) => [...new Set([...prev, opt.code])]);
+                        setAllowedConstructs((prev) => prev.filter((c) => c !== opt.code));
+                      } else {
+                        setDisallowedConstructs((prev) => prev.filter((c) => c !== opt.code));
+                      }
+                    }}
+                  />
+                );
+              })}
+            </div>
             <div className="d-flex justify-content-end">
               <Button
                 size="sm"
@@ -4206,10 +5063,10 @@ export function InstructorAssessmentIntegrity({
             </span>
             {clusterTimeline && (
               <a
-                href={`${baseUrl}/cluster/${clusterTimeline.question_id}/${clusterTimeline.cluster_id}/report`}
+                href={`${baseUrl}/cluster/${clusterTimeline.question_id}/${clusterTimeline.cluster_id}/report${blindMode ? '?blind=1' : ''}`}
                 target="_blank"
                 rel="noreferrer"
-                className="btn btn-sm btn-outline-dark"
+                className="btn btn-sm btn-outline-secondary"
               >
                 <i className="bi bi-printer me-1" aria-hidden="true" />
                 چاپ پرونده کامل خوشه (PDF)
@@ -4273,6 +5130,183 @@ export function InstructorAssessmentIntegrity({
           )}
         </Modal.Body>
       </Modal>
+
+      {/* Student Case Drawer */}
+      <Offcanvas
+        show={drawerUserId !== null}
+        onHide={() => setDrawerUserId(null)}
+        placement="end"
+        dir="rtl"
+        style={{ width: '480px', maxWidth: '95vw' }}
+      >
+        {drawerUserId &&
+          run(() => {
+            const userSignals = signals.filter((s) => s.user_id === drawerUserId);
+            const firstSig = userSignals[0];
+            const userAuditLogs = auditLogs.filter(
+              (l) => l.user_id_a === drawerUserId || l.user_id_b === drawerUserId,
+            );
+            const displayName = firstSig
+              ? formatStudentName(drawerUserId, firstSig.user_name, firstSig.uid)
+              : formatStudentName(drawerUserId, null, drawerUserId);
+            const displayUid = firstSig
+              ? formatStudentUid(drawerUserId, firstSig.uid)
+              : formatStudentUid(drawerUserId, drawerUserId);
+
+            return (
+              <>
+                <Offcanvas.Header closeButton>
+                  <Offcanvas.Title as="h2" className="h5">
+                    پرونده جامع دانشجو — {displayName}{' '}
+                    <span className="text-muted small">({displayUid})</span>
+                  </Offcanvas.Title>
+                </Offcanvas.Header>
+                <Offcanvas.Body className="d-flex flex-column gap-3">
+                  <div>
+                    <h3 className="h6 mb-2">وضعیت در سوالات این تکلیف ({userSignals.length})</h3>
+                    {userSignals.length === 0 ? (
+                      <div className="text-muted small">سیگنالی برای این دانشجو ثبت نشده است.</div>
+                    ) : (
+                      <div className="d-flex flex-column gap-2">
+                        {userSignals.map((sig) => {
+                          const reviewMeta = SIGNAL_REVIEW_LABELS[sig.review_status];
+                          const hasRef =
+                            questionHasReference.has(sig.question_id) ||
+                            sig.solution_similarity >= 50 ||
+                            sig.ai_canary_similarity >= 50;
+                          const kudosEntry = sig.submission_id
+                            ? awardedKudosMap.get(sig.submission_id)
+                            : undefined;
+                          return (
+                            <div key={sig.id} className="border rounded p-2 bg-body-tertiary">
+                              <div className="d-flex justify-content-between align-items-center mb-1">
+                                <div>
+                                  <code className="fw-semibold">{sig.qid}</code>{' '}
+                                  <RiskBadge score={sig.risk_score} />
+                                </div>
+                                <Badge
+                                  bg={reviewMeta.bg}
+                                  text={
+                                    reviewMeta.bg === 'warning' || reviewMeta.bg === 'info'
+                                      ? 'dark'
+                                      : undefined
+                                  }
+                                >
+                                  {reviewMeta.label}
+                                </Badge>
+                              </div>
+                              <div className="small text-muted mb-2">
+                                Paste: {sig.total_pasted_chars} کاراکتر | تشابه:{' '}
+                                {sig.max_similarity}٪ | اسنپ‌شات: {sig.snapshot_count}
+                              </div>
+                              <div className="d-flex flex-wrap gap-1">
+                                {canEdit && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline-secondary"
+                                    onClick={() => openSignalReview(sig)}
+                                  >
+                                    بررسی
+                                  </Button>
+                                )}
+                                {sig.workspace_id && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline-primary"
+                                    onClick={() =>
+                                      void openWorkspaceReplay(
+                                        sig.workspace_id!,
+                                        `${displayName} — ${sig.qid}`,
+                                        sig,
+                                      )
+                                    }
+                                  >
+                                    بازپخش
+                                  </Button>
+                                )}
+                                {sig.submission_id && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline-secondary"
+                                    onClick={() =>
+                                      void openOralDefense(sig.submission_id!, sig.user_id)
+                                    }
+                                  >
+                                    دفاع شفاهی
+                                  </Button>
+                                )}
+                                {sig.submission_id && hasRef && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline-secondary"
+                                    onClick={() => void openReferenceDiff(sig.submission_id!)}
+                                  >
+                                    مرجع/AI
+                                  </Button>
+                                )}
+                                {canEdit &&
+                                  sig.submission_id &&
+                                  (kudosEntry ? (
+                                    <Button
+                                      size="sm"
+                                      variant="outline-danger"
+                                      disabled={awardingKudosId === sig.submission_id}
+                                      onClick={() => void handleRevokeKudos(sig.submission_id!)}
+                                    >
+                                      لغو تشویق
+                                    </Button>
+                                  ) : (
+                                    <Button
+                                      size="sm"
+                                      variant="outline-success"
+                                      disabled={awardingKudosId === sig.submission_id}
+                                      onClick={() => void handleAwardKudos(sig.submission_id!)}
+                                    >
+                                      تشویق کد اصیل
+                                    </Button>
+                                  ))}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <h3 className="h6 mb-2">تاریخچه تغییرات و ممیزی ({userAuditLogs.length})</h3>
+                    {userAuditLogs.length === 0 ? (
+                      <div className="text-muted small">
+                        هنوز تغییر وضعیت دستی برای این دانشجو ثبت نشده است.
+                      </div>
+                    ) : (
+                      <div className="d-flex flex-column gap-2">
+                        {userAuditLogs.map((log) => (
+                          <div key={log.id} className="border rounded p-2 small">
+                            <div className="d-flex justify-content-between text-muted mb-1">
+                              <span>
+                                {log.entity_type === 'pair' ? 'جفت مشابه' : 'سیگنال فردی'} —{' '}
+                                <strong>{log.changed_by_name}</strong>
+                              </span>
+                              <span>{new Date(log.created_at).toLocaleString('fa-IR')}</span>
+                            </div>
+                            <div>
+                              <Badge bg="secondary">{log.previous_status ?? '—'}</Badge> ←{' '}
+                              <Badge bg="primary">{log.new_status}</Badge>
+                            </div>
+                            {log.new_notes && (
+                              <div className="text-muted mt-1">{log.new_notes}</div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </Offcanvas.Body>
+              </>
+            );
+          })}
+      </Offcanvas>
     </div>
   );
 }
