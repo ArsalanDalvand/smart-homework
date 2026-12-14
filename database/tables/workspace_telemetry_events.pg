@@ -1,0 +1,32 @@
+columns
+    active_seconds: integer not null default 0
+    backspace_count: integer not null default 0
+    created_at: timestamp with time zone not null default CURRENT_TIMESTAMP
+    cursor_nav_count: integer not null default 0
+    event_type: text not null
+    id: bigint not null default nextval('workspace_telemetry_events_id_seq'::regclass)
+    pasted_chars: integer not null default 0
+    pasted_lines: integer not null default 0
+    pause_count_5s: integer not null default 0
+    source_area: text not null default 'editor'::text
+    typed_chars: integer not null default 0
+    undo_count: integer not null default 0
+    user_id: bigint
+    variant_id: bigint
+    workspace_id: bigint not null
+    workspace_version: integer not null default 1
+
+indexes
+    workspace_telemetry_events_pkey: PRIMARY KEY (id) USING btree (id)
+    workspace_telemetry_events_variant_created_idx: USING btree (variant_id, created_at)
+    workspace_telemetry_events_ws_created_idx: USING btree (workspace_id, created_at DESC)
+    workspace_telemetry_events_ws_paste_idx: USING btree (workspace_id, created_at DESC) WHERE event_type = ANY (ARRAY['paste'::text, 'internal_paste'::text])
+
+check constraints
+    workspace_telemetry_events_event_type_check: CHECK (event_type = ANY (ARRAY['paste'::text, 'internal_paste'::text, 'activity_batch'::text]))
+    workspace_telemetry_events_source_area_check: CHECK (source_area = ANY (ARRAY['editor'::text, 'terminal'::text, 'other'::text]))
+
+foreign-key constraints
+    workspace_telemetry_events_user_id_fkey: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    workspace_telemetry_events_variant_id_fkey: FOREIGN KEY (variant_id) REFERENCES variants(id) ON DELETE CASCADE
+    workspace_telemetry_events_workspace_id_fkey: FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE

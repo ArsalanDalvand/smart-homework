@@ -1,0 +1,26 @@
+columns
+    algo_version: smallint not null default 1
+    assessment_id: bigint not null
+    course_id: bigint not null
+    course_instance_id: bigint not null
+    fp_count: integer not null default 0
+    fp_hashes: jsonb not null default '[]'::jsonb
+    id: bigint not null default nextval('integrity_question_fingerprints_id_seq'::regclass)
+    question_id: bigint not null
+    submission_id: bigint not null
+    updated_at: timestamp with time zone not null default CURRENT_TIMESTAMP
+    user_id: bigint not null
+
+indexes
+    integrity_question_fingerprints_pkey: PRIMARY KEY (id) USING btree (id)
+    integrity_question_fingerprin_course_instance_id_assessment_key: UNIQUE (course_instance_id, assessment_id, question_id, user_id) USING btree (course_instance_id, assessment_id, question_id, user_id)
+    integrity_question_fingerprints_course_q_idx: USING btree (course_id, question_id)
+    integrity_question_fingerprints_lookup_idx: USING btree (course_id, question_id, algo_version, updated_at DESC)
+
+foreign-key constraints
+    integrity_question_fingerprints_assessment_id_fkey: FOREIGN KEY (assessment_id) REFERENCES assessments(id) ON DELETE CASCADE
+    integrity_question_fingerprints_course_id_fkey: FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE
+    integrity_question_fingerprints_course_instance_id_fkey: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON DELETE CASCADE
+    integrity_question_fingerprints_question_id_fkey: FOREIGN KEY (question_id) REFERENCES questions(id) ON DELETE CASCADE
+    integrity_question_fingerprints_submission_id_fkey: FOREIGN KEY (submission_id) REFERENCES submissions(id) ON DELETE CASCADE
+    integrity_question_fingerprints_user_id_fkey: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE

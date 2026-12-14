@@ -1,0 +1,22 @@
+columns
+    code_text: text not null
+    course_id: bigint not null
+    created_at: timestamp with time zone not null default CURRENT_TIMESTAMP
+    created_by_user_id: bigint
+    id: bigint not null default nextval('integrity_question_references_id_seq'::regclass)
+    kind: text not null
+    label: text not null
+    question_id: bigint not null
+    updated_at: timestamp with time zone not null default CURRENT_TIMESTAMP
+
+indexes
+    integrity_question_references_pkey: PRIMARY KEY (id) USING btree (id)
+    integrity_question_references_course_q_idx: USING btree (course_id, question_id)
+
+check constraints
+    integrity_question_references_kind_check: CHECK (kind = ANY (ARRAY['solution'::text, 'ai_canary'::text]))
+
+foreign-key constraints
+    integrity_question_references_course_id_fkey: FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE
+    integrity_question_references_created_by_user_id_fkey: FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+    integrity_question_references_question_id_fkey: FOREIGN KEY (question_id) REFERENCES questions(id) ON DELETE CASCADE

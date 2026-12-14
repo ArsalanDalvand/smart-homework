@@ -31,5 +31,8 @@ foreign-key constraints
     workspaces_workspace_host_id_fkey: FOREIGN KEY (workspace_host_id) REFERENCES workspace_hosts(id) ON UPDATE CASCADE ON DELETE CASCADE
 
 referenced by
+    integrity_student_signals: FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE SET NULL
     variants: FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON UPDATE CASCADE ON DELETE CASCADE
+    workspace_code_snapshots: FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
     workspace_logs: FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON UPDATE CASCADE ON DELETE CASCADE
+    workspace_telemetry_events: FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE

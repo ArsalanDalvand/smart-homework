@@ -31,6 +31,8 @@ referenced by
     assessment_instance_crossed_lockpoints: FOREIGN KEY (authn_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
     assessment_instances: FOREIGN KEY (auth_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
     assessment_instances: FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
+    assessment_integrity_runs: FOREIGN KEY (authn_user_id) REFERENCES users(id) ON DELETE SET NULL
+    assessment_integrity_settings: FOREIGN KEY (updated_by_user_id) REFERENCES users(id) ON DELETE SET NULL
     assessment_score_logs: FOREIGN KEY (auth_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
     assessment_state_logs: FOREIGN KEY (auth_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
     audit_events: FOREIGN KEY (agent_authn_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
@@ -63,9 +65,21 @@ referenced by
     instance_questions: FOREIGN KEY (authn_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
     instance_questions: FOREIGN KEY (last_grader) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
     institution_administrators: FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
+    integrity_question_fingerprints: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    integrity_question_references: FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE SET NULL
     integrity_review_audit_logs: FOREIGN KEY (changed_by_user_id) REFERENCES users(id) ON DELETE SET NULL
     integrity_review_audit_logs: FOREIGN KEY (user_id_a) REFERENCES users(id) ON DELETE CASCADE
     integrity_review_audit_logs: FOREIGN KEY (user_id_b) REFERENCES users(id) ON DELETE CASCADE
+    integrity_similarity_pairs: FOREIGN KEY (reviewed_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+    integrity_similarity_pairs: FOREIGN KEY (user_id_a) REFERENCES users(id) ON DELETE CASCADE
+    integrity_similarity_pairs: FOREIGN KEY (user_id_b) REFERENCES users(id) ON DELETE CASCADE
+    integrity_student_experience_flags: FOREIGN KEY (updated_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+    integrity_student_experience_flags: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    integrity_student_signals: FOREIGN KEY (reviewed_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+    integrity_student_signals: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    integrity_whitelisted_pairs: FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+    integrity_whitelisted_pairs: FOREIGN KEY (user_id_a) REFERENCES users(id) ON DELETE CASCADE
+    integrity_whitelisted_pairs: FOREIGN KEY (user_id_b) REFERENCES users(id) ON DELETE CASCADE
     issues: FOREIGN KEY (authn_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
     issues: FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
     job_sequences: FOREIGN KEY (authn_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
@@ -98,3 +112,5 @@ referenced by
     variants: FOREIGN KEY (authn_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
     variants: FOREIGN KEY (broken_by) REFERENCES users(id)
     variants: FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
+    workspace_code_snapshots: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    workspace_telemetry_events: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE

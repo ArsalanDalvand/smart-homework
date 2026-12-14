@@ -1,0 +1,42 @@
+columns
+    assessment_id: bigint not null
+    ast_similarity: double precision not null
+    cluster_id: integer
+    containment: double precision not null
+    created_at: timestamp with time zone not null default CURRENT_TIMESTAMP
+    id: bigint not null default nextval('integrity_similarity_pairs_id_seq'::regclass)
+    is_suppressed: boolean not null default false
+    matched_lines_json: jsonb not null default '{}'::jsonb
+    question_id: bigint not null
+    review_stale: boolean not null default false
+    review_status: text not null default 'unreviewed'::text
+    reviewed_at: timestamp with time zone
+    reviewed_by_user_id: bigint
+    reviewer_notes: text
+    run_id: bigint not null
+    shared_bug_signal: boolean not null default false
+    shared_fp_count: integer not null default 0
+    submission_id_a: bigint not null
+    submission_id_b: bigint not null
+    time_gap_seconds: integer
+    user_id_a: bigint not null
+    user_id_b: bigint not null
+
+indexes
+    integrity_similarity_pairs_pkey: PRIMARY KEY (id) USING btree (id)
+    integrity_similarity_pairs_assessment_idx: USING btree (assessment_id, question_id)
+    integrity_similarity_pairs_review_lookup_idx: USING btree (assessment_id, question_id, LEAST(user_id_a, user_id_b), GREATEST(user_id_a, user_id_b), reviewed_at DESC)
+    integrity_similarity_pairs_run_idx: USING btree (run_id, ast_similarity DESC)
+
+check constraints
+    integrity_similarity_pairs_review_status_check: CHECK (review_status = ANY (ARRAY['unreviewed'::text, 'suspicious'::text, 'confirmed'::text, 'cleared'::text]))
+
+foreign-key constraints
+    integrity_similarity_pairs_assessment_id_fkey: FOREIGN KEY (assessment_id) REFERENCES assessments(id) ON DELETE CASCADE
+    integrity_similarity_pairs_question_id_fkey: FOREIGN KEY (question_id) REFERENCES questions(id) ON DELETE CASCADE
+    integrity_similarity_pairs_reviewed_by_user_id_fkey: FOREIGN KEY (reviewed_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+    integrity_similarity_pairs_run_id_fkey: FOREIGN KEY (run_id) REFERENCES assessment_integrity_runs(id) ON DELETE CASCADE
+    integrity_similarity_pairs_submission_id_a_fkey: FOREIGN KEY (submission_id_a) REFERENCES submissions(id) ON DELETE CASCADE
+    integrity_similarity_pairs_submission_id_b_fkey: FOREIGN KEY (submission_id_b) REFERENCES submissions(id) ON DELETE CASCADE
+    integrity_similarity_pairs_user_id_a_fkey: FOREIGN KEY (user_id_a) REFERENCES users(id) ON DELETE CASCADE
+    integrity_similarity_pairs_user_id_b_fkey: FOREIGN KEY (user_id_b) REFERENCES users(id) ON DELETE CASCADE

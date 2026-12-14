@@ -40,5 +40,9 @@ foreign-key constraints
 
 referenced by
     grading_jobs: FOREIGN KEY (submission_id) REFERENCES submissions(id) ON UPDATE CASCADE ON DELETE CASCADE
+    integrity_question_fingerprints: FOREIGN KEY (submission_id) REFERENCES submissions(id) ON DELETE CASCADE
+    integrity_similarity_pairs: FOREIGN KEY (submission_id_a) REFERENCES submissions(id) ON DELETE CASCADE
+    integrity_similarity_pairs: FOREIGN KEY (submission_id_b) REFERENCES submissions(id) ON DELETE CASCADE
+    integrity_student_signals: FOREIGN KEY (submission_id) REFERENCES submissions(id) ON DELETE SET NULL
     student_submission_kudos: FOREIGN KEY (submission_id) REFERENCES submissions(id) ON DELETE CASCADE
     submission_efficiency_metrics: FOREIGN KEY (submission_id) REFERENCES submissions(id) ON DELETE CASCADE

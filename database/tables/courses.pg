@@ -57,6 +57,8 @@ referenced by
     file_edits: FOREIGN KEY (course_id) REFERENCES courses(id) ON UPDATE CASCADE ON DELETE CASCADE
     file_transfers: FOREIGN KEY (from_course_id) REFERENCES courses(id) ON UPDATE CASCADE ON DELETE CASCADE
     file_transfers: FOREIGN KEY (to_course_id) REFERENCES courses(id) ON UPDATE CASCADE ON DELETE CASCADE
+    integrity_question_fingerprints: FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE
+    integrity_question_references: FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE
     issues: FOREIGN KEY (course_id) REFERENCES courses(id) ON UPDATE CASCADE ON DELETE SET NULL
     job_sequences: FOREIGN KEY (course_id) REFERENCES courses(id) ON UPDATE CASCADE ON DELETE CASCADE
     jobs: FOREIGN KEY (course_id) REFERENCES courses(id) ON UPDATE CASCADE ON DELETE CASCADE

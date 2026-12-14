@@ -1,0 +1,25 @@
+columns
+    assessment_id: bigint
+    course_instance_id: bigint not null
+    created_at: timestamp with time zone not null default CURRENT_TIMESTAMP
+    created_by_user_id: bigint
+    id: bigint not null default nextval('integrity_whitelisted_pairs_id_seq'::regclass)
+    reason: text
+    user_id_a: bigint not null
+    user_id_b: bigint not null
+
+indexes
+    integrity_whitelisted_pairs_pkey: PRIMARY KEY (id) USING btree (id)
+    integrity_whitelisted_pairs_assessment_uniq: UNIQUE USING btree (course_instance_id, assessment_id, user_id_a, user_id_b) WHERE assessment_id IS NOT NULL
+    integrity_whitelisted_pairs_ci_global_uniq: UNIQUE USING btree (course_instance_id, user_id_a, user_id_b) WHERE assessment_id IS NULL
+    integrity_whitelisted_pairs_ci_idx: USING btree (course_instance_id)
+
+check constraints
+    integrity_whitelisted_pairs_check: CHECK (user_id_a < user_id_b)
+
+foreign-key constraints
+    integrity_whitelisted_pairs_assessment_id_fkey: FOREIGN KEY (assessment_id) REFERENCES assessments(id) ON DELETE CASCADE
+    integrity_whitelisted_pairs_course_instance_id_fkey: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON DELETE CASCADE
+    integrity_whitelisted_pairs_created_by_user_id_fkey: FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+    integrity_whitelisted_pairs_user_id_a_fkey: FOREIGN KEY (user_id_a) REFERENCES users(id) ON DELETE CASCADE
+    integrity_whitelisted_pairs_user_id_b_fkey: FOREIGN KEY (user_id_b) REFERENCES users(id) ON DELETE CASCADE

@@ -1,0 +1,15 @@
+columns
+    course_instance_id: bigint not null
+    note: text
+    prior_python_experience: boolean not null default true
+    updated_at: timestamp with time zone not null default CURRENT_TIMESTAMP
+    updated_by_user_id: bigint
+    user_id: bigint not null
+
+indexes
+    integrity_student_experience_flags_pkey: PRIMARY KEY (course_instance_id, user_id) USING btree (course_instance_id, user_id)
+
+foreign-key constraints
+    integrity_student_experience_flags_course_instance_id_fkey: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON DELETE CASCADE
+    integrity_student_experience_flags_updated_by_user_id_fkey: FOREIGN KEY (updated_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+    integrity_student_experience_flags_user_id_fkey: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE

@@ -1,0 +1,60 @@
+columns
+    active_solve_seconds: integer
+    ai_canary_similarity: double precision not null default 0
+    ai_signals_json: jsonb not null default '[]'::jsonb
+    assessment_id: bigint not null
+    created_at: timestamp with time zone not null default CURRENT_TIMESTAMP
+    cross_term_match_json: jsonb
+    cross_term_similarity: double precision not null default 0
+    data_coverage: text not null default 'code_only'::text
+    drift_score: integer not null default 0
+    foreign_watermark_uids: jsonb not null default '[]'::jsonb
+    id: bigint not null default nextval('integrity_student_signals_id_seq'::regclass)
+    max_similarity: double precision not null default 0
+    max_single_paste_chars: integer not null default 0
+    process_metrics_json: jsonb not null default '{}'::jsonb
+    question_id: bigint not null
+    raw_risk_score: integer not null default 0
+    reasons_json: jsonb not null default '[]'::jsonb
+    review_stale: boolean not null default false
+    review_status: text not null default 'unreviewed'::text
+    reviewed_at: timestamp with time zone
+    reviewed_by_user_id: bigint
+    reviewer_notes: text
+    risk_score: integer not null default 0
+    run_id: bigint not null
+    snapshot_count: integer not null default 0
+    solution_similarity: double precision not null default 0
+    solve_seconds: integer
+    stylometry_json: jsonb not null default '{}'::jsonb
+    submission_id: bigint
+    submission_score: double precision
+    terminal_runs: integer not null default 0
+    terminal_suspicious_cmds: integer not null default 0
+    total_pasted_chars: integer not null default 0
+    total_typed_chars: integer not null default 0
+    unexplained_chars: integer not null default 0
+    user_id: bigint not null
+    variant_id: bigint
+    workspace_id: bigint
+
+indexes
+    integrity_student_signals_pkey: PRIMARY KEY (id) USING btree (id)
+    integrity_student_signals_review_lookup_idx: USING btree (assessment_id, question_id, user_id, reviewed_at DESC)
+    integrity_student_signals_run_risk_idx: USING btree (run_id, risk_score DESC)
+
+check constraints
+    integrity_student_signals_data_coverage_check: CHECK (data_coverage = ANY (ARRAY['full'::text, 'partial'::text, 'code_only'::text]))
+    integrity_student_signals_drift_score_check: CHECK (drift_score >= 0 AND drift_score <= 100)
+    integrity_student_signals_review_status_check: CHECK (review_status = ANY (ARRAY['unreviewed'::text, 'oral_invited'::text, 'suspicious'::text, 'confirmed'::text, 'cleared'::text]))
+    integrity_student_signals_risk_score_check: CHECK (risk_score >= 0 AND risk_score <= 100)
+
+foreign-key constraints
+    integrity_student_signals_assessment_id_fkey: FOREIGN KEY (assessment_id) REFERENCES assessments(id) ON DELETE CASCADE
+    integrity_student_signals_question_id_fkey: FOREIGN KEY (question_id) REFERENCES questions(id) ON DELETE CASCADE
+    integrity_student_signals_reviewed_by_user_id_fkey: FOREIGN KEY (reviewed_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+    integrity_student_signals_run_id_fkey: FOREIGN KEY (run_id) REFERENCES assessment_integrity_runs(id) ON DELETE CASCADE
+    integrity_student_signals_submission_id_fkey: FOREIGN KEY (submission_id) REFERENCES submissions(id) ON DELETE SET NULL
+    integrity_student_signals_user_id_fkey: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    integrity_student_signals_variant_id_fkey: FOREIGN KEY (variant_id) REFERENCES variants(id) ON DELETE SET NULL
+    integrity_student_signals_workspace_id_fkey: FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE SET NULL
