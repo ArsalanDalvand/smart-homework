@@ -2480,9 +2480,9 @@ export function InstructorAssessmentIntegrity({
     <div dir="rtl">
       {actionToast && (
         <Alert
-          dismissible
           className="py-2 small mb-3"
           variant={actionToast.variant}
+          dismissible
           onClose={() => setActionToast(null)}
         >
           {actionToast.text}

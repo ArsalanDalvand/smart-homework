@@ -8,7 +8,6 @@ import { features } from '../../lib/features/index.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { getStudentLeaderboardData } from '../../lib/student-engagement.js';
 import {
-  type ClassIntegrityPulse,
   getClassIntegrityPulse,
   getCohortGamificationBundle,
   getStudentCodingPassport,

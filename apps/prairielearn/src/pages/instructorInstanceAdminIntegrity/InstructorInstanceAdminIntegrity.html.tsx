@@ -1007,7 +1007,7 @@ export function InstructorInstanceAdminIntegrity({
                 </form>
               )}
 
-              <Modal centered dir="rtl" show={showPruneModal} onHide={() => setShowPruneModal(false)}>
+              <Modal dir="rtl" show={showPruneModal} centered onHide={() => setShowPruneModal(false)}>
                 <Modal.Header closeButton>
                   <Modal.Title className="h6">تأیید پاک‌سازی اسنپ‌شات‌های میانی</Modal.Title>
                 </Modal.Header>
