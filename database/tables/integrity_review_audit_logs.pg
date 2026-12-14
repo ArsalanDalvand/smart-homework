@@ -1,0 +1,30 @@
+columns
+    assessment_id: bigint not null
+    changed_by_user_id: bigint
+    course_instance_id: bigint not null
+    created_at: timestamp with time zone not null default CURRENT_TIMESTAMP
+    entity_id: bigint not null
+    entity_type: text not null
+    id: bigint not null default nextval('integrity_review_audit_logs_id_seq'::regclass)
+    new_notes: text
+    new_status: text not null
+    previous_notes: text
+    previous_status: text
+    question_id: bigint not null
+    user_id_a: bigint not null
+    user_id_b: bigint
+
+indexes
+    integrity_review_audit_logs_pkey: PRIMARY KEY (id) USING btree (id)
+    integrity_review_audit_logs_lookup_idx: USING btree (assessment_id, entity_type, question_id, user_id_a, created_at DESC)
+
+check constraints
+    integrity_review_audit_logs_entity_type_check: CHECK (entity_type = ANY (ARRAY['pair'::text, 'signal'::text]))
+
+foreign-key constraints
+    integrity_review_audit_logs_assessment_id_fkey: FOREIGN KEY (assessment_id) REFERENCES assessments(id) ON DELETE CASCADE
+    integrity_review_audit_logs_changed_by_user_id_fkey: FOREIGN KEY (changed_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+    integrity_review_audit_logs_course_instance_id_fkey: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON DELETE CASCADE
+    integrity_review_audit_logs_question_id_fkey: FOREIGN KEY (question_id) REFERENCES questions(id) ON DELETE CASCADE
+    integrity_review_audit_logs_user_id_a_fkey: FOREIGN KEY (user_id_a) REFERENCES users(id) ON DELETE CASCADE
+    integrity_review_audit_logs_user_id_b_fkey: FOREIGN KEY (user_id_b) REFERENCES users(id) ON DELETE CASCADE

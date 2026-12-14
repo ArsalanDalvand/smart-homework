@@ -55,6 +55,7 @@ referenced by
     current_pages: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
     enrollments: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
     feature_grants: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
+    integrity_review_audit_logs: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON DELETE CASCADE
     issues: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON UPDATE CASCADE ON DELETE SET NULL
     job_sequences: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
     jobs: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
@@ -67,6 +68,7 @@ referenced by
     student_labels: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
     student_submission_kudos: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON DELETE CASCADE
     student_weekly_goals: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON DELETE CASCADE
+    submission_efficiency_metrics: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON DELETE CASCADE
     team_configs: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
     teams: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON UPDATE CASCADE ON DELETE CASCADE
     users: FOREIGN KEY (lti_course_instance_id) REFERENCES course_instances(id) ON UPDATE CASCADE ON DELETE SET NULL

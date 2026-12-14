@@ -63,6 +63,9 @@ referenced by
     instance_questions: FOREIGN KEY (authn_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
     instance_questions: FOREIGN KEY (last_grader) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
     institution_administrators: FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
+    integrity_review_audit_logs: FOREIGN KEY (changed_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+    integrity_review_audit_logs: FOREIGN KEY (user_id_a) REFERENCES users(id) ON DELETE CASCADE
+    integrity_review_audit_logs: FOREIGN KEY (user_id_b) REFERENCES users(id) ON DELETE CASCADE
     issues: FOREIGN KEY (authn_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
     issues: FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE SET NULL
     job_sequences: FOREIGN KEY (authn_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
@@ -85,6 +88,7 @@ referenced by
     student_submission_kudos: FOREIGN KEY (awarded_by_user_id) REFERENCES users(id) ON DELETE CASCADE
     student_submission_kudos: FOREIGN KEY (student_user_id) REFERENCES users(id) ON DELETE CASCADE
     student_weekly_goals: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    submission_efficiency_metrics: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     submissions: FOREIGN KEY (auth_user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
     team_user_roles: FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE
     team_users: FOREIGN KEY (user_id) REFERENCES users(id) ON UPDATE CASCADE ON DELETE CASCADE

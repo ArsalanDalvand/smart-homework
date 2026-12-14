@@ -1,0 +1,26 @@
+columns
+    assessment_question_id: bigint not null
+    ast_node_count: integer
+    course_instance_id: bigint not null
+    cpu_ms: double precision
+    created_at: timestamp with time zone not null default CURRENT_TIMESTAMP
+    cyclomatic_complexity: integer
+    function_count: integer
+    is_accepted: boolean not null default false
+    max_nesting_depth: integer
+    peak_memory_kb: integer
+    runtime_ms: double precision
+    sloc: integer
+    submission_id: bigint not null
+    user_id: bigint not null
+
+indexes
+    submission_efficiency_metrics_pkey: PRIMARY KEY (submission_id) USING btree (submission_id)
+    submission_efficiency_metrics_aq_accepted_idx: USING btree (assessment_question_id, runtime_ms, peak_memory_kb) WHERE is_accepted IS TRUE
+    submission_efficiency_metrics_ci_user_idx: USING btree (course_instance_id, user_id)
+
+foreign-key constraints
+    submission_efficiency_metrics_assessment_question_id_fkey: FOREIGN KEY (assessment_question_id) REFERENCES assessment_questions(id) ON DELETE CASCADE
+    submission_efficiency_metrics_course_instance_id_fkey: FOREIGN KEY (course_instance_id) REFERENCES course_instances(id) ON DELETE CASCADE
+    submission_efficiency_metrics_submission_id_fkey: FOREIGN KEY (submission_id) REFERENCES submissions(id) ON DELETE CASCADE
+    submission_efficiency_metrics_user_id_fkey: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE

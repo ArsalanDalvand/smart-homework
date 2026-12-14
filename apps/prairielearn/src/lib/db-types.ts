@@ -1221,6 +1221,24 @@ export const InstitutionAdministratorSchema = z.object({
 });
 export type InstitutionAdministrator = z.infer<typeof InstitutionAdministratorSchema>;
 
+export const IntegrityReviewAuditLogSchema = z.object({
+  assessment_id: IdSchema,
+  changed_by_user_id: IdSchema.nullable(),
+  course_instance_id: IdSchema,
+  created_at: DateFromISOString,
+  entity_id: IdSchema,
+  entity_type: z.enum(['pair', 'signal']),
+  id: IdSchema,
+  new_notes: z.string().nullable(),
+  new_status: z.string(),
+  previous_notes: z.string().nullable(),
+  previous_status: z.string().nullable(),
+  question_id: IdSchema,
+  user_id_a: IdSchema,
+  user_id_b: IdSchema.nullable(),
+});
+export type IntegrityReviewAuditLog = z.infer<typeof IntegrityReviewAuditLogSchema>;
+
 export const IssueSchema = z.object({
   assessment_id: IdSchema.nullable(),
   authn_user_id: IdSchema.nullable(),
@@ -1731,6 +1749,24 @@ export const SubmissionSchema = z.object({
 });
 export type Submission = z.infer<typeof SubmissionSchema>;
 
+export const SubmissionEfficiencyMetricSchema = z.object({
+  assessment_question_id: IdSchema,
+  ast_node_count: z.number().nullable(),
+  course_instance_id: IdSchema,
+  cpu_ms: z.number().nullable(),
+  created_at: DateFromISOString,
+  cyclomatic_complexity: z.number().nullable(),
+  function_count: z.number().nullable(),
+  is_accepted: z.boolean(),
+  max_nesting_depth: z.number().nullable(),
+  peak_memory_kb: z.number().nullable(),
+  runtime_ms: z.number().nullable(),
+  sloc: z.number().nullable(),
+  submission_id: IdSchema,
+  user_id: IdSchema,
+});
+export type SubmissionEfficiencyMetric = z.infer<typeof SubmissionEfficiencyMetricSchema>;
+
 export const TagSchema = z.object({
   color: z.string(),
   course_id: IdSchema,
@@ -1971,6 +2007,7 @@ export const TableNames = [
   'institution_authn_providers',
   'institution_settings',
   'institutions',
+  'integrity_review_audit_logs',
   'issues',
   'job_sequences',
   'jobs',
@@ -2011,6 +2048,7 @@ export const TableNames = [
   'student_public_profiles',
   'student_submission_kudos',
   'student_weekly_goals',
+  'submission_efficiency_metrics',
   'submissions',
   'tags',
   'time_series',
