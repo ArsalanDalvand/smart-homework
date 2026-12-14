@@ -586,7 +586,7 @@ onDocumentReady(function () {
             const rows = iframeDoc.querySelectorAll('.monaco-list-row');
             for (const row of rows) {
               const aria = row.getAttribute('aria-label') ?? '';
-              const labelText = row.querySelector('.label-name')?.textContent?.trim() ?? '';
+              const labelText = (row.querySelector('.label-name')?.textContent ?? '').trim();
               if (labelText === targetName || aria === targetName || aria.startsWith(`${targetName},`)) {
                 if (row instanceof HTMLElement) row.click();
                 window.clearInterval(autoOpenTimer);
