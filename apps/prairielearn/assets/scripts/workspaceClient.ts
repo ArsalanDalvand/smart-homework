@@ -14,7 +14,7 @@ function getNumericalAttribute(element: HTMLElement, name: string, defaultValue:
   return parsedValue;
 }
 
-const STATE_LABELS: Record<string, { label: string; cls: string }> = {
+const STATE_LABELS: Record<string, { label: string; cls: string } | undefined> = {
   running: { label: 'در حال اجرا', cls: 'ws-state-running' },
   launching: { label: 'در حال راه‌اندازی...', cls: 'ws-state-launching' },
   stopped: { label: 'متوقف‌شده', cls: 'ws-state-stopped' },
@@ -102,15 +102,15 @@ onDocumentReady(function () {
     };
     fsBtn.addEventListener('click', () => {
       if (!getFullscreenElement()) {
-        if (docEl.requestFullscreen) {
+        if (typeof docEl.requestFullscreen === 'function') {
           void docEl.requestFullscreen().catch(() => {});
-        } else if (docEl.webkitRequestFullscreen) {
-          docEl.webkitRequestFullscreen();
+        } else if (typeof docEl.webkitRequestFullscreen === 'function') {
+          void Promise.resolve(docEl.webkitRequestFullscreen()).catch(() => {});
         }
-      } else if (doc.exitFullscreen) {
+      } else if (typeof doc.exitFullscreen === 'function') {
         void doc.exitFullscreen().catch(() => {});
-      } else if (doc.webkitExitFullscreen) {
-        doc.webkitExitFullscreen();
+      } else if (typeof doc.webkitExitFullscreen === 'function') {
+        void Promise.resolve(doc.webkitExitFullscreen()).catch(() => {});
       }
     });
     document.addEventListener('fullscreenchange', updateFsIcon);
@@ -137,7 +137,7 @@ onDocumentReady(function () {
     },
   });
 
-  const statusPill = document.getElementById('ws-status-pill') as HTMLSpanElement | null;
+  const statusPill = document.getElementById('ws-status-pill');
   const stateBadge = document.getElementById('state') as HTMLSpanElement;
   const messageBadge = document.getElementById('message') as HTMLSpanElement;
   const failedMessage = document.getElementById('failed-message')!;
@@ -545,7 +545,7 @@ onDocumentReady(function () {
       if (!iframeDoc || workspaceFrame.src === 'about:blank') return;
 
       // Auto-recover transient 502/504 / "Error proxying workspace request" proxy glitches.
-      const bodyText = (iframeDoc.body?.innerText ?? '').trim();
+      const bodyText = iframeDoc.body.innerText.trim();
       const looksLikeProxyError =
         bodyText.includes('Error proxying workspace request') ||
         (bodyText.length < 300 && /\b(502 Bad Gateway|504 Gateway Time-out)\b/i.test(bodyText));

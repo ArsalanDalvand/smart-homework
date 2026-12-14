@@ -360,7 +360,7 @@ router.get(
               </div>
               ${filesA.map((f, idx) => {
                 const matched =
-                  data.matched_lines.by_file?.a?.[f.name] ??
+                  data.matched_lines.by_file?.a[f.name] ??
                   (idx === 0 ? data.matched_lines.a : []);
                 return html`
                   <div class="file-title" dir="ltr">${f.name}</div>
@@ -375,7 +375,7 @@ router.get(
               </div>
               ${filesB.map((f, idx) => {
                 const matched =
-                  data.matched_lines.by_file?.b?.[f.name] ??
+                  data.matched_lines.by_file?.b[f.name] ??
                   (idx === 0 ? data.matched_lines.b : []);
                 return html`
                   <div class="file-title" dir="ltr">${f.name}</div>
@@ -471,7 +471,7 @@ router.get(
     );
     const patientZero =
       sortedBySubmit.find((m) => m.snapshots.length >= 2 && m.paste_events.length === 0) ??
-      sortedBySubmit[0] ??
+      sortedBySubmit.at(0) ??
       null;
 
     const times = data.members.map((m) => new Date(m.submitted_at).getTime());
@@ -561,7 +561,7 @@ router.get(
               const t = new Date(m.submitted_at).getTime();
               const x = 150 + ((t - minT) / (maxT - minT)) * (svgW - 180);
               const y = 20 + idx * rowH;
-              const isPz = patientZero?.user_id === m.user_id;
+              const isPz = patientZero ? patientZero.user_id === m.user_id : false;
               return html`
                 <g>
                   <text x="140" y="${y + 4}" text-anchor="end" font-size="11" fill="#495057">
@@ -574,16 +574,16 @@ router.get(
                     y2="${y}"
                     stroke="#e9ecef"
                     stroke-width="1"
-                  />
+                  ></line>
                   ${m.paste_events.map((pe) => {
                     const pt = new Date(pe.created_at).getTime();
                     const px = Math.max(
                       150,
                       Math.min(svgW - 20, 150 + ((pt - minT) / (maxT - minT)) * (svgW - 180)),
                     );
-                    return html`<circle cx="${px}" cy="${y}" r="3.5" fill="#dc3545" />`;
+                    return html`<circle cx="${px}" cy="${y}" r="3.5" fill="#dc3545"></circle>`;
                   })}
-                  <circle cx="${x}" cy="${y}" r="5.5" fill="${isPz ? '#0d6efd' : '#198754'}" />
+                  <circle cx="${x}" cy="${y}" r="5.5" fill="${isPz ? '#0d6efd' : '#198754'}"></circle>
                 </g>
               `;
             })}

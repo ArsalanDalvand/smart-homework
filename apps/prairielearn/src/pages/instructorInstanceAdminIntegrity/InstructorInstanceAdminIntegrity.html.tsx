@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Alert, Badge, Button, ButtonGroup, Form, Modal, Spinner, Tab, Tabs } from 'react-bootstrap';
 
 import type { RepeatPairRow } from '../../lib/assessment-integrity.js';
@@ -198,29 +198,29 @@ export function InstructorInstanceAdminIntegrity({
   const [blindMode, setBlindMode] = useState(false);
   const [riskFilter, setRiskFilter] = useState<'all' | 'confirmed' | 'unreviewed' | 'repeat'>('all');
 
-  // Fetch dry-run reclaimable byte estimates whenever retention window changes
-  useEffect(() => {
-    let active = true;
+  const previewAbortRef = useRef<AbortController | null>(null);
+
+  const handleRetentionDaysChange = (nextDays: number) => {
+    setRetentionDays(nextDays);
+    previewAbortRef.current?.abort();
     const controller = new AbortController();
+    previewAbortRef.current = controller;
     setPreviewLoading(true);
-    fetch(`${urlPrefix}/instance_admin/integrity/prune_preview.json?retention_days=${retentionDays}`, {
-      signal: controller.signal,
-    })
+    void fetch(
+      `${urlPrefix}/instance_admin/integrity/prune_preview.json?retention_days=${nextDays}`,
+      { signal: controller.signal },
+    )
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (active && data && typeof data.prunable_candidates === 'number') {
+        if (!controller.signal.aborted && data && typeof data.prunable_candidates === 'number') {
           setPreviewStats(data as SnapshotStorageStats);
         }
       })
       .catch(() => {})
       .finally(() => {
-        if (active) setPreviewLoading(false);
+        if (!controller.signal.aborted) setPreviewLoading(false);
       });
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [retentionDays, urlPrefix]);
+  };
 
   const allUserIds = [
     ...termRiskRanking.map((r) => r.user_id),
@@ -259,12 +259,12 @@ export function InstructorInstanceAdminIntegrity({
         </div>
         <div className="d-flex flex-wrap align-items-center gap-2">
           <Form.Check
-            type="switch"
+            checked={blindMode}
+            className="small fw-semibold mb-0"
             id="term-blind-mode-switch"
             label="حالت بررسی کور (Blind Mode)"
-            checked={blindMode}
+            type="switch"
             onChange={(e) => setBlindMode(e.target.checked)}
-            className="small fw-semibold mb-0"
           />
           <Badge bg="light" text="dark" className="border p-2 fw-normal">
             <i className="bi bi-geo-alt text-success me-1" aria-hidden="true" />
@@ -578,7 +578,7 @@ export function InstructorInstanceAdminIntegrity({
                                   href={`${urlPrefix}/assessment/${aid}/integrity`}
                                   className="badge bg-body-tertiary text-body border text-decoration-none"
                                 >
-                                  {label ?? aid}
+                                  {label || aid}
                                 </a>
                               );
                             })}
@@ -987,7 +987,7 @@ export function InstructorInstanceAdminIntegrity({
                     size="sm"
                     style={{ width: 'auto' }}
                     value={retentionDays}
-                    onChange={(e) => setRetentionDays(Number(e.target.value))}
+                    onChange={(e) => handleRetentionDaysChange(Number(e.target.value))}
                   >
                     <option value={14}>۱۴ روز</option>
                     <option value={30}>۳۰ روز (پیشنهادی)</option>
@@ -995,19 +995,19 @@ export function InstructorInstanceAdminIntegrity({
                     <option value={90}>۹۰ روز</option>
                   </Form.Select>
                   <Button
-                    type="button"
-                    size="sm"
-                    variant="outline-danger"
                     disabled={previewLoading || previewStats.prunable_candidates === 0}
+                    size="sm"
+                    type="button"
+                    variant="outline-danger"
                     onClick={() => setShowPruneModal(true)}
                   >
-                    <i className="bi bi-trash me-1" aria-hidden="true" />
+                    <i aria-hidden="true" className="bi bi-trash me-1" />
                     پیش‌نمایش و اجرای پاک‌سازی ایمن
                   </Button>
                 </form>
               )}
 
-              <Modal show={showPruneModal} onHide={() => setShowPruneModal(false)} centered dir="rtl">
+              <Modal centered dir="rtl" show={showPruneModal} onHide={() => setShowPruneModal(false)}>
                 <Modal.Header closeButton>
                   <Modal.Title className="h6">تأیید پاک‌سازی اسنپ‌شات‌های میانی</Modal.Title>
                 </Modal.Header>

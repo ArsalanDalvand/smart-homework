@@ -230,7 +230,7 @@ export async function recordSubmissionEfficiencyMetrics({
       { grading_job_id: gradingJobId },
       GradingContextRowSchema,
     );
-    if (!ctx || ctx.grading_method !== 'External') return;
+    if (ctx?.grading_method !== 'External') return;
 
     const results =
       feedback && typeof feedback.results === 'object' && feedback.results !== null
@@ -603,7 +603,7 @@ export async function getCourseEfficiencyBundle(
   );
   const bundle = computeCourseEfficiencyBundleFromRows(rows);
   try {
-    await cache.set(key, bundle, EFFICIENCY_CACHE_MS);
+    cache.set(key, bundle, EFFICIENCY_CACHE_MS);
   } catch {
     // Ignore cache write error
   }

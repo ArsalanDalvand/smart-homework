@@ -591,7 +591,7 @@ function setupFileEditorIntegrityNotice(container: HTMLElement): void {
     'paste',
     (event: Event) => {
       const clipEvent = event as ClipboardEvent;
-      const chars = clipEvent.clipboardData?.getData('text')?.length ?? 0;
+      const chars = clipEvent.clipboardData?.getData('text').length ?? 0;
       if (chars < 200) return;
       const now = Date.now();
       if (now - lastNudgeAt < 120_000) return;

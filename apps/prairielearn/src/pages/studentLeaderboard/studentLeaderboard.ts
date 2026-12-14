@@ -116,7 +116,7 @@ router.get(
         data,
         cohortBundle,
         efficiencyEntries: efficiencyBundle?.leaderboard ?? [],
-        integrityPulse: integrityPulse as ClassIntegrityPulse | null,
+        integrityPulse,
         view,
         showXpLevels: xpLevelsEnabled,
         showAchievements: achievementsEnabled,

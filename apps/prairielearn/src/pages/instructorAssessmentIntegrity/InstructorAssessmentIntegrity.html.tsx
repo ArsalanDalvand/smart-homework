@@ -6,13 +6,12 @@ import {
   Form,
   Modal,
   Offcanvas,
-  OverlayTrigger,
-  Popover,
   Tab,
   Tabs,
 } from 'react-bootstrap';
 
 import { run } from '@prairielearn/run';
+import { OverlayTrigger } from '@prairielearn/ui';
 
 import type {
   AssessmentCleanCodeKudosRow,
@@ -282,10 +281,10 @@ function CodeLinesView({
     return (
       <pre
         ref={scrollRef}
-        onScroll={onScroll}
-        dir="ltr"
         className="border rounded p-2 mb-0 bg-body-tertiary font-monospace small overflow-auto"
+        dir="ltr"
         style={{ maxHeight: '420px', textAlign: 'left' }}
+        onScroll={onScroll}
       >
         {diffLines.map((d) => {
           const bgColor =
@@ -345,10 +344,10 @@ function CodeLinesView({
   return (
     <pre
       ref={scrollRef}
-      onScroll={onScroll}
-      dir="ltr"
       className="border rounded p-2 mb-0 bg-body-tertiary font-monospace small overflow-auto"
+      dir="ltr"
       style={{ maxHeight: '420px', textAlign: 'left' }}
+      onScroll={onScroll}
     >
       {lines.map((line, idx) => {
         const lineNo = idx + 1;
@@ -1487,7 +1486,9 @@ export function InstructorAssessmentIntegrity({
   const [whitelistedPairs, setWhitelistedPairs] = useState<WhitelistedPairRow[]>(
     initialWhitelistedPairs,
   );
-  const whitelistedKeys = whitelistedPairs.map((w) => canonicalPairKey(w.user_id_a, w.user_id_b));
+  const whitelistedKeys = new Set(
+    whitelistedPairs.map((w) => canonicalPairKey(w.user_id_a, w.user_id_b)),
+  );
   const [whitelistSaving, setWhitelistSaving] = useState(false);
   const [whitelistReason, setWhitelistReason] = useState('');
   const [whitelistScope, setWhitelistScope] = useState<'assessment' | 'course_instance'>(
@@ -1554,8 +1555,8 @@ export function InstructorAssessmentIntegrity({
   const [diffFileIdxA, setDiffFileIdxA] = useState(0);
   const [diffFileIdxB, setDiffFileIdxB] = useState(0);
   const [syncScroll, setSyncScroll] = useState(true);
-  const diffScrollRefA = useRef<HTMLPreElement | null>(null);
-  const diffScrollRefB = useRef<HTMLPreElement | null>(null);
+  const diffScrollARef = useRef<HTMLPreElement | null>(null);
+  const diffScrollBRef = useRef<HTMLPreElement | null>(null);
   const scrollingPaneRef = useRef<'a' | 'b' | null>(null);
 
   // Reference Diff multi-file student selector
@@ -2175,8 +2176,8 @@ export function InstructorAssessmentIntegrity({
   const handleSyncedDiffScroll = (source: 'a' | 'b') => {
     if (!syncScroll) return;
     if (scrollingPaneRef.current && scrollingPaneRef.current !== source) return;
-    const srcEl = source === 'a' ? diffScrollRefA.current : diffScrollRefB.current;
-    const dstEl = source === 'a' ? diffScrollRefB.current : diffScrollRefA.current;
+    const srcEl = source === 'a' ? diffScrollARef.current : diffScrollBRef.current;
+    const dstEl = source === 'a' ? diffScrollBRef.current : diffScrollARef.current;
     if (!srcEl || !dstEl) return;
     scrollingPaneRef.current = source;
     const srcMax = Math.max(1, srcEl.scrollHeight - srcEl.clientHeight);
@@ -2194,7 +2195,7 @@ export function InstructorAssessmentIntegrity({
     explicitScope?: 'assessment' | 'course_instance',
   ) => {
     const key = canonicalPairKey(userIdA, userIdB);
-    const isCurrentlyWhitelisted = whitelistedKeys.includes(key);
+    const isCurrentlyWhitelisted = whitelistedKeys.has(key);
     const reasonText = (explicitReason ?? whitelistReason).trim() || 'همکاری مجاز (تأیید استاد)';
     const scope = explicitScope ?? whitelistScope;
     setWhitelistSaving(true);
@@ -2479,10 +2480,10 @@ export function InstructorAssessmentIntegrity({
     <div dir="rtl">
       {actionToast && (
         <Alert
-          variant={actionToast.variant}
           dismissible
-          onClose={() => setActionToast(null)}
           className="py-2 small mb-3"
+          variant={actionToast.variant}
+          onClose={() => setActionToast(null)}
         >
           {actionToast.text}
         </Alert>
@@ -3300,21 +3301,22 @@ export function InstructorAssessmentIntegrity({
                                         <span className="d-inline-flex align-items-center gap-1">
                                           <OverlayTrigger
                                             placement="top"
-                                            overlay={
-                                              <Popover id={`kudos-note-${sig.submission_id}`}>
-                                                <Popover.Header as="h3" className="h6">
-                                                  تشویق کد اصیل
-                                                </Popover.Header>
-                                                <Popover.Body className="small">
-                                                  <div>{kudosEntry.note || 'کدنویسی اصیل و تمیز'}</div>
+                                            popover={{
+                                              header: 'تشویق کد اصیل',
+                                              body: (
+                                                <div className="small">
+                                                  <div>
+                                                    {kudosEntry.note || 'کدنویسی اصیل و تمیز'}
+                                                  </div>
                                                   {kudosEntry.awarded_by_name && (
                                                     <div className="text-muted mt-1">
                                                       ثبت‌کننده: {kudosEntry.awarded_by_name}
                                                     </div>
                                                   )}
-                                                </Popover.Body>
-                                              </Popover>
-                                            }
+                                                </div>
+                                              ),
+                                            }}
+                                            trigger={['hover', 'focus']}
                                           >
                                             <Badge
                                               bg="success"
@@ -3486,7 +3488,7 @@ export function InstructorAssessmentIntegrity({
                         p.cluster_id != null
                           ? patientZeroByCluster[`${p.question_id}:${p.cluster_id}`]
                           : undefined;
-                      const isWhitelisted = whitelistedKeys.includes(
+                      const isWhitelisted = whitelistedKeys.has(
                         canonicalPairKey(p.user_id_a, p.user_id_b),
                       );
                       return (
@@ -4108,7 +4110,7 @@ export function InstructorAssessmentIntegrity({
                           code={fileA.code}
                           highlightedLines={linesA}
                           otherCode={fileB.code}
-                          scrollRef={diffScrollRefA}
+                          scrollRef={diffScrollARef}
                           onScroll={() => handleSyncedDiffScroll('a')}
                         />
                       </div>
@@ -4142,7 +4144,7 @@ export function InstructorAssessmentIntegrity({
                           code={fileB.code}
                           highlightedLines={linesB}
                           otherCode={fileA.code}
-                          scrollRef={diffScrollRefB}
+                          scrollRef={diffScrollBRef}
                           onScroll={() => handleSyncedDiffScroll('b')}
                         />
                       </div>
@@ -4217,7 +4219,7 @@ export function InstructorAssessmentIntegrity({
                     </div>
                     <div className="col-md-3">
                       {run(() => {
-                        const isWl = whitelistedKeys.includes(
+                        const isWl = whitelistedKeys.has(
                           canonicalPairKey(diffData.user_id_a, diffData.user_id_b),
                         );
                         return (
@@ -5133,16 +5135,16 @@ export function InstructorAssessmentIntegrity({
 
       {/* Student Case Drawer */}
       <Offcanvas
-        show={drawerUserId !== null}
-        onHide={() => setDrawerUserId(null)}
-        placement="end"
         dir="rtl"
+        placement="end"
+        show={drawerUserId !== null}
         style={{ width: '480px', maxWidth: '95vw' }}
+        onHide={() => setDrawerUserId(null)}
       >
         {drawerUserId &&
           run(() => {
             const userSignals = signals.filter((s) => s.user_id === drawerUserId);
-            const firstSig = userSignals[0];
+            const firstSig = userSignals.at(0);
             const userAuditLogs = auditLogs.filter(
               (l) => l.user_id_a === drawerUserId || l.user_id_b === drawerUserId,
             );

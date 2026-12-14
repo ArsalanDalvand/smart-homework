@@ -583,7 +583,7 @@ router.get(
       !res.locals.authz_result.active ||
       Boolean(res.locals.authz_data.has_course_instance_permission_view);
 
-    const hasInlineFileEditor = Boolean(renderState?.questionHtml?.includes('file-editor-'));
+    const hasInlineFileEditor = Boolean(renderState.questionHtml.includes('file-editor-'));
     const showFileEditorIntegrityNotice =
       isHomework &&
       hasInlineFileEditor &&
