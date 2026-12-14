@@ -35,8 +35,8 @@ import type {
 import type {
   CommunitySpotlightSolution,
   SubmissionKudosItem,
-  SubmissionSpeedComparison,
 } from '../../lib/student-phase3.js';
+import type { QuestionEfficiencyComparison } from '../../lib/submission-efficiency.js';
 import { CalculatorSettingsSchema } from '../../schemas/infoAssessment.js';
 
 export interface StepperQuestionItem {
@@ -85,7 +85,8 @@ export function StudentInstanceQuestion({
   firstBloodOwner = null,
   showFirstBloodBadge = false,
   nextUnlock = null,
-  speedComparison = null,
+  efficiencyComparison = null,
+  isVerifiedCraft = false,
   instanceKudos = [],
   spotlightSolutions = [],
   canAwardKudos = false,
@@ -107,7 +108,8 @@ export function StudentInstanceQuestion({
   firstBloodOwner?: FirstBloodOwner | null;
   showFirstBloodBadge?: boolean;
   nextUnlock?: NextUnlockHint | null;
-  speedComparison?: SubmissionSpeedComparison | null;
+  efficiencyComparison?: QuestionEfficiencyComparison | null;
+  isVerifiedCraft?: boolean;
   instanceKudos?: SubmissionKudosItem[];
   spotlightSolutions?: CommunitySpotlightSolution[];
   canAwardKudos?: boolean;
@@ -320,27 +322,116 @@ export function StudentInstanceQuestion({
                 : ''
           }
           ${
-            speedComparison
+            efficiencyComparison || isVerifiedCraft
               ? html`
-                  <div class="sh-speed-banner mb-3">
+                  <div class="sh-code-craft-card mb-3">
                     <div
-                      class="d-flex flex-wrap align-items-center justify-content-between gap-2 small"
+                      class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2"
                     >
-                      <span>
-                        <i class="bi bi-speedometer2 me-1 text-success" aria-hidden="true"></i>
-                        <strong>عملکرد سرعت کد:</strong>
-                        کد شما سریع‌تر از
-                        <strong class="sh-tabular text-success">
-                          ${toPersianDigits(speedComparison.beatsPerc)}٪
-                        </strong>
-                        از ${toPersianDigits(speedComparison.cohortCount)} پاسخ پذیرفته‌شده کلاس اجرا
-                        شد!
+                      <span class="fw-bold small d-flex align-items-center gap-2 text-body">
+                        <i class="bi bi-speedometer2 text-success" aria-hidden="true"></i>
+                        <span>عملکرد و کیفیت ساختار کد (<span class="sh-en-term">Code Craft</span>)</span>
                       </span>
-                      <span class="badge bg-body-tertiary text-body border sh-en-term sh-tabular">
-                        ${toPersianDigits(speedComparison.myRuntimeMs)} ms
-                        ${speedComparison.isApproximateWallTime ? ' (Judge Wall-Time)' : ''}
-                      </span>
+                      ${
+                        isVerifiedCraft
+                          ? html`<span
+                              class="sh-verified-craft-chip"
+                              title="فرآیند نگارش این سوال در محیط کار ابری به‌عنوان کار اصیل تأیید شد"
+                            >
+                              <i class="bi bi-patch-check-fill" aria-hidden="true"></i>
+                              <span>فرآیند نگارش اصیل ثبت شد (+۲۵ XP)</span>
+                            </span>`
+                          : ''
+                      }
                     </div>
+                    ${
+                      efficiencyComparison
+                        ? html`
+                            <div class="row g-2 small">
+                              <div class="col-md-4">
+                                <div class="sh-craft-metric">
+                                  <div class="text-body-secondary mb-1">
+                                    ⚡ سرعت اجرا
+                                  </div>
+                                  <div class="fw-bold sh-tabular" dir="ltr">
+                                    ${
+                                      efficiencyComparison.runtimeMs !== null
+                                        ? `${toPersianDigits(efficiencyComparison.runtimeMs < 10 ? Number(efficiencyComparison.runtimeMs.toFixed(2)) : Math.round(efficiencyComparison.runtimeMs))} ms`
+                                        : 'در انتظار گریدر'
+                                    }
+                                  </div>
+                                  ${
+                                    efficiencyComparison.speedBeatsPerc !== null
+                                      ? html`<div class="text-success mt-1" style="font-size: 0.74rem;">
+                                          سریع‌تر از ${toPersianDigits(efficiencyComparison.speedBeatsPerc)}٪ از ${toPersianDigits(efficiencyComparison.speedCohortCount)} حل‌کننده
+                                        </div>`
+                                      : ''
+                                  }
+                                </div>
+                              </div>
+                              <div class="col-md-4">
+                                <div class="sh-craft-metric">
+                                  <div class="text-body-secondary mb-1">
+                                    🧠 اوج حافظه
+                                  </div>
+                                  <div class="fw-bold sh-tabular" dir="ltr">
+                                    ${
+                                      efficiencyComparison.peakMemoryKb !== null
+                                        ? `${toPersianDigits(Number((efficiencyComparison.peakMemoryKb / 1024).toFixed(1)))} MB`
+                                        : '—'
+                                    }
+                                  </div>
+                                  ${
+                                    efficiencyComparison.memoryBeatsPerc !== null
+                                      ? html`<div class="text-info mt-1" style="font-size: 0.74rem;">
+                                          بهینه‌تر از ${toPersianDigits(efficiencyComparison.memoryBeatsPerc)}٪ کلاس
+                                        </div>`
+                                      : ''
+                                  }
+                                </div>
+                              </div>
+                              <div class="col-md-4">
+                                <div class="sh-craft-metric">
+                                  <div class="d-flex align-items-center justify-content-between mb-1">
+                                    <span class="text-body-secondary">💎 ساختار AST</span>
+                                    <span
+                                      class="badge ${
+                                        efficiencyComparison.craftQuality === 'excellent'
+                                          ? 'bg-success-subtle text-success-emphasis'
+                                          : efficiencyComparison.craftQuality === 'refactor'
+                                            ? 'bg-warning-subtle text-warning-emphasis'
+                                            : 'bg-info-subtle text-info-emphasis'
+                                      }"
+                                    >
+                                      ${efficiencyComparison.craftLabelFa}
+                                    </span>
+                                  </div>
+                                  <div class="fw-semibold sh-tabular" dir="ltr">
+                                    ${
+                                      efficiencyComparison.sloc !== null
+                                        ? `${toPersianDigits(efficiencyComparison.sloc)} SLOC`
+                                        : ''
+                                    }
+                                    ${
+                                      efficiencyComparison.cyclomaticComplexity !== null
+                                        ? ` · CC ${toPersianDigits(efficiencyComparison.cyclomaticComplexity)}`
+                                        : ''
+                                    }
+                                    ${
+                                      efficiencyComparison.maxNestingDepth !== null
+                                        ? ` · عمق ${toPersianDigits(efficiencyComparison.maxNestingDepth)}`
+                                        : ''
+                                    }
+                                  </div>
+                                  <div class="text-body-secondary mt-1" style="font-size: 0.72rem;">
+                                    ${efficiencyComparison.craftHintFa}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          `
+                        : ''
+                    }
                   </div>
                 `
               : ''

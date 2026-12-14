@@ -29,10 +29,13 @@ import {
   awardTaKudos,
   getCommunitySpotlightSolutions,
   getInstanceQuestionKudos,
-  getSubmissionSpeedComparison,
   revokeTaKudos,
   setSpotlightOptIn,
 } from '../../lib/student-phase3.js';
+import {
+  getQuestionEfficiencyComparison,
+  isUserQuestionVerifiedCraft,
+} from '../../lib/submission-efficiency.js';
 import { getCanonicalHost } from '../../lib/url.js';
 import { getAssessmentIntegrityPreset } from '../../lib/workspace-integrity.js';
 import clientFingerprint from '../../middlewares/clientFingerprint.js';
@@ -585,10 +588,13 @@ router.get(
       hasInlineFileEditor &&
       !res.locals.authz_data.authn_has_course_instance_permission_view;
 
+    const isExternalCodingQuestion = res.locals.question.grading_method === 'External';
+
     const [
       questionStatsMap,
       gamificationProfile,
-      speedComparison,
+      efficiencyComparison,
+      isVerifiedCraft,
       instanceKudos,
       spotlightSolutions,
       integrityPreset,
@@ -606,13 +612,21 @@ router.get(
             timezone: res.locals.course_instance.display_timezone,
           }).catch(() => null)
         : Promise.resolve(null),
-      codeSpeedEnabled && isCurrentQuestionSolved
-        ? getSubmissionSpeedComparison({
+      codeSpeedEnabled && isExternalCodingQuestion && isCurrentQuestionSolved
+        ? getQuestionEfficiencyComparison({
             courseInstanceId: res.locals.course_instance.id,
             assessmentQuestionId: res.locals.assessment_question.id,
             userId: res.locals.user.id,
           }).catch(() => null)
         : Promise.resolve(null),
+      isHomework && isExternalCodingQuestion && isCurrentQuestionSolved
+        ? isUserQuestionVerifiedCraft({
+            assessmentId: res.locals.assessment.id,
+            assessmentQuestionId: res.locals.assessment_question.id,
+            questionId: res.locals.question.id,
+            userId: res.locals.user.id,
+          }).catch(() => false)
+        : Promise.resolve(false),
       taKudosEnabled
         ? getInstanceQuestionKudos({
             courseInstanceId: res.locals.course_instance.id,
@@ -677,7 +691,7 @@ router.get(
         assessmentId: res.locals.assessment.id,
         assessmentLabel: `${res.locals.assessment_set.abbreviation}${res.locals.assessment.number}`,
         assessmentCompleted: isAssessmentCompleted,
-        beatsClassPerc: speedComparison?.beatsPerc ?? null,
+        beatsClassPerc: efficiencyComparison?.speedBeatsPerc ?? null,
         unlockedAchievements:
           achievementsEnabled && gamificationProfile
             ? gamificationProfile.achievements
@@ -713,7 +727,8 @@ router.get(
           isHomework && achievementsEnabled && gamificationProfile
             ? gamificationProfile.nextUnlock
             : null,
-        speedComparison,
+        efficiencyComparison,
+        isVerifiedCraft,
         instanceKudos,
         spotlightSolutions,
         canAwardKudos:

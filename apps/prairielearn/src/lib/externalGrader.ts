@@ -28,6 +28,7 @@ import { ExternalGraderLocal } from './externalGraderLocal.js';
 import { ExternalGraderSqs } from './externalGraderSqs.js';
 import * as externalGradingSocket from './externalGradingSocket.js';
 import * as ltiOutcomes from './ltiOutcomes.js';
+import { recordSubmissionEfficiencyMetrics } from './submission-efficiency.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
@@ -219,6 +220,13 @@ export async function processGradingResult(content: any): Promise<void> {
       partial_scores: {},
       score: content.grading.score,
       overridePartialCreditScore: true,
+    });
+
+    void recordSubmissionEfficiencyMetrics({
+      gradingJobId: content.gradingId,
+      feedback: content.grading.feedback,
+      score: content.grading.score,
+      gradable,
     });
 
     if (updateUsages) {
