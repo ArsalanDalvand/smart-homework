@@ -27,6 +27,7 @@ import { idsEqual } from '../../lib/id.js';
 import { type ResLocalsForPage, typedAsyncHandler } from '../../lib/res-locals.js';
 import { getAssessmentQuestionStats } from '../../lib/student-engagement.js';
 import { getStudentGamificationProfile } from '../../lib/student-gamification.js';
+import { getCourseEfficiencyBundle } from '../../lib/submission-efficiency.js';
 import clientFingerprint from '../../middlewares/clientFingerprint.js';
 import logPageView from '../../middlewares/logPageView.js';
 import selectAndAuthzAssessmentInstance from '../../middlewares/selectAndAuthzAssessmentInstance.js';
@@ -282,7 +283,7 @@ router.get(
         ? features.enabledFromLocals('student-achievements', res.locals)
         : Promise.resolve(false),
     ]);
-    const [questionStatsMap, gamificationProfile] = await Promise.all([
+    const [questionStatsMap, gamificationProfile, efficiencyBundle] = await Promise.all([
       questionStatsEnabled
         ? getAssessmentQuestionStats({
             assessmentId: res.locals.assessment.id,
@@ -296,10 +297,14 @@ router.get(
             timezone: res.locals.course_instance.display_timezone,
           }).catch(() => null)
         : Promise.resolve(null),
+      isHomework && !res.locals.lockdown_browser
+        ? getCourseEfficiencyBundle(res.locals.course_instance.id).catch(() => null)
+        : Promise.resolve(null),
     ]);
     const oneshotAqIds = gamificationProfile ? gamificationProfile.oneshotAqIds : [];
     const firstBloodAqIds = gamificationProfile ? gamificationProfile.firstBloodAqIds : [];
     const firstBloodByAqId = gamificationProfile ? gamificationProfile.firstBloodByAqId : null;
+    const crownsByAqId = efficiencyBundle ? efficiencyBundle.crownsByAqId : null;
     const nextUnlock = gamificationProfile ? gamificationProfile.nextUnlock : null;
     const showFirstBloodHunt =
       isHomework &&
@@ -318,6 +323,7 @@ router.get(
           oneshotAqIds,
           firstBloodAqIds,
           firstBloodByAqId,
+          crownsByAqId,
           nextUnlock,
           showFirstBloodHunt,
           resLocals: res.locals,
@@ -361,6 +367,7 @@ router.get(
         oneshotAqIds,
         firstBloodAqIds,
         firstBloodByAqId,
+        crownsByAqId,
         nextUnlock,
         showFirstBloodHunt,
         resLocals: res.locals,

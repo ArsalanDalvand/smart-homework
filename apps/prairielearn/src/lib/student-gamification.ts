@@ -6,6 +6,10 @@ import * as sqldb from '@prairielearn/postgres';
 
 import { getTodayJalali, gregorianToJalali, jalaliToGregorian, toPersianDigits } from './jalali.js';
 import { computeStreakWithFreezes, getStudentActivityAndBadges } from './student-engagement.js';
+import {
+  getCourseEfficiencyBundle,
+  invalidateCourseEfficiencyCache,
+} from './submission-efficiency.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
@@ -228,7 +232,20 @@ export interface CohortGamificationBundle {
     accuracyKings: HallOfFameEntry[];
     streakLegends: HallOfFameEntry[];
     firstBloodHunters: HallOfFameEntry[];
+    efficiencyMasters: HallOfFameEntry[];
+    verifiedCrafters: HallOfFameEntry[];
   };
+  craftLeaderboard: {
+    rank: number;
+    userId: string;
+    displayName: string;
+    avatarPreset: string;
+    avatarColor: string;
+    avatarVersion: string | null;
+    verifiedCraftCount: number;
+    taKudosCount: number;
+    craftScore: number;
+  }[];
   firstBloodByAqId: Record<string, FirstBloodOwner>;
   weeklyLeagues: WeeklyLeaguesBundle;
 }
@@ -289,6 +306,7 @@ const CanonicalSqlSignalsSchema = z.object({
   oneshot_count: z.coerce.number(),
   edge_hunter_count: z.coerce.number(),
   comeback_count: z.coerce.number(),
+  verified_craft_count: z.coerce.number().catch(0),
   perfect_hw_count: z.coerce.number(),
   early_bird_count: z.coerce.number(),
   bonus_hunter_count: z.coerce.number(),
@@ -400,6 +418,8 @@ export async function invalidateStudentGamificationCache(
     await Promise.all([
       cache.del(`sh-gamif-profile:${courseInstanceId}:${userId}`),
       cache.del(`sh-gamif-cohort:${courseInstanceId}`),
+      cache.del(`sh-integrity-pulse:${courseInstanceId}`),
+      invalidateCourseEfficiencyCache(courseInstanceId),
     ]);
   } catch {
     // Cache deletion failure must never break request handlers
@@ -613,6 +633,8 @@ export function buildAchievements(params: {
   weekendWarriorWeeks: number;
   taKudosCount: number;
   coopCompletedCount: number;
+  verifiedCraftCount?: number;
+  efficiencyCrownsCount?: number;
 }): StudentAchievement[] {
   const oneShotTier = evaluateTier(params.oneshotCount, [1, 5, 12, 25], TIER_REWARDS);
   const streakTier = evaluateTier(params.longestStreakDays, [3, 7, 14, 30], TIER_REWARDS);
@@ -622,6 +644,10 @@ export function buildAchievements(params: {
   const topicTier = evaluateTier(params.masteredTopicsCount, [1, 3, 5, 8], TIER_REWARDS);
   const syntaxTier = evaluateTier(params.syntaxCleanMaxRun, [5, 12, 25, 50], TIER_REWARDS);
   const bonusTier = evaluateTier(params.bonusHunterCount, [1, 2, 4, 6], TIER_REWARDS);
+  const craftVal = params.verifiedCraftCount ?? 0;
+  const craftTier = evaluateTier(craftVal, [3, 8, 16, 30], TIER_REWARDS);
+  const optimizerVal = params.efficiencyCrownsCount ?? 0;
+  const optimizerTier = evaluateTier(optimizerVal, [1, 3, 6, 12], TIER_REWARDS);
 
   // Surgical Accuracy requires at least 15 gradable submissions so 1/1 doesn't trivialize it
   const accuracyEligible = params.totalSubmissions >= 15;
@@ -774,6 +800,38 @@ export function buildAchievements(params: {
         : `${toPersianDigits(params.totalSubmissions)} از ۱۵ ارسال لازم برای سنجش دقت`,
       rarityWeight: 68,
     },
+    {
+      id: 'verified-crafter',
+      title: 'Verified Crafter',
+      description: 'حل سوالات کدنویسی با فرآیند نگارش اصیل در محیط کاری ابری',
+      secretHint: null,
+      category: 'tiered',
+      iconClass: 'bi bi-patch-check-fill',
+      ...craftTier,
+      currentValue: craftVal,
+      tierTargets: [3, 8, 16, 30],
+      progressText:
+        craftTier.nextTarget !== null
+          ? `${toPersianDigits(craftVal)} از ${toPersianDigits(craftTier.nextTarget)} سوال اصیل`
+          : `${toPersianDigits(craftVal)} سوال اصیل`,
+      rarityWeight: craftTier.tier === 'diamond' ? 96 : craftTier.tier === 'gold' ? 84 : 66,
+    },
+    {
+      id: 'optimizer',
+      title: 'Optimizer',
+      description: 'کسب تاج سرعت اجرا، کمترین حافظه یا تمیزترین ساختار AST در کلاس',
+      secretHint: null,
+      category: 'tiered',
+      iconClass: 'bi bi-speedometer2',
+      ...optimizerTier,
+      currentValue: optimizerVal,
+      tierTargets: [1, 3, 6, 12],
+      progressText:
+        optimizerTier.nextTarget !== null
+          ? `${toPersianDigits(optimizerVal)} از ${toPersianDigits(optimizerTier.nextTarget)} تاج بهینگی`
+          : `${toPersianDigits(optimizerVal)} تاج بهینگی`,
+      rarityWeight: optimizerTier.tier === 'diamond' ? 97 : optimizerTier.tier === 'gold' ? 86 : 69,
+    },
   ];
 
   const makeSecret = (opts: {
@@ -923,6 +981,8 @@ const NEXT_UNLOCK_UNITS: Record<string, string> = {
   'syntax-clean': 'ارسال پیاپی بدون خطای نحوی',
   'bonus-hunter': 'سری بونوس‌دار',
   'topic-master': 'مبحث تکمیل‌شده',
+  'verified-crafter': 'سوال با نگارش اصیل',
+  optimizer: 'تاج بهینگی کد',
 };
 
 export function computeNextUnlockHint(
@@ -1198,6 +1258,8 @@ export interface CanonicalGamificationSignals {
   comebackWeek: number;
   dailyPulseCorrectWeek: number;
   taKudosWeek: number;
+  verifiedCraftCount?: number;
+  efficiencyCrownsCount?: number;
 }
 
 export function computeCanonicalGamificationState({
@@ -1289,6 +1351,8 @@ export function computeCanonicalGamificationState({
     weekendWarriorWeeks: signals.weekendWarriorWeeks,
     taKudosCount: signals.taKudosCount,
     coopCompletedCount: signals.coopCompletedCount,
+    verifiedCraftCount: signals.verifiedCraftCount ?? 0,
+    efficiencyCrownsCount: signals.efficiencyCrownsCount ?? 0,
   });
 
   const achievementXp = achievements.reduce((sum, a) => sum + a.xpReward, 0);
@@ -1300,6 +1364,9 @@ export function computeCanonicalGamificationState({
 
   const bonusXp =
     signals.oneshotCount * 35 +
+    signals.comebackCount * 20 +
+    (signals.verifiedCraftCount ?? 0) * 25 +
+    (signals.efficiencyCrownsCount ?? 0) * 30 +
     signals.perfectHwCount * 150 +
     signals.earlyBirdCount * 50 +
     signals.activeDaysTotal * 15 +
@@ -1700,7 +1767,7 @@ export async function getStudentGamificationProfile({
 
   return withCache(cacheKey, GAMIFICATION_PROFILE_CACHE_MS, async () => {
     const bounds = getCurrentJalaliWeekBounds(tz);
-    const [courseAqRows, signals, activity] = await Promise.all([
+    const [courseAqRows, signals, activity, efficiencyBundle] = await Promise.all([
       sqldb.queryRows(
         sql.select_course_question_difficulty_and_first_blood,
         { course_instance_id: courseInstanceId },
@@ -1718,6 +1785,7 @@ export async function getStudentGamificationProfile({
         CanonicalSqlSignalsSchema,
       ),
       getStudentActivityAndBadges({ courseInstanceId, userId, timezone: tz }),
+      getCourseEfficiencyBundle(courseInstanceId).catch(() => null),
     ]);
 
     const { aqMeta, firstBloodByAqId } = buildAqMetaMap(courseAqRows);
@@ -1725,6 +1793,9 @@ export async function getStudentGamificationProfile({
     for (const [aqId, owner] of Object.entries(firstBloodByAqId)) {
       if (owner.userId === userId) firstBloodAqIds.push(aqId);
     }
+
+    const myEffEntry = efficiencyBundle?.leaderboard.find((e) => e.userId === userId);
+    const efficiencyCrownsCount = myEffEntry?.totalCrowns ?? 0;
 
     const state = computeCanonicalGamificationState({
       signals: {
@@ -1760,6 +1831,8 @@ export async function getStudentGamificationProfile({
         comebackWeek: signals.comeback_week,
         dailyPulseCorrectWeek: signals.daily_pulse_correct_week,
         taKudosWeek: signals.ta_kudos_week,
+        verifiedCraftCount: signals.verified_craft_count,
+        efficiencyCrownsCount,
       },
       aqMeta,
       bounds,
@@ -1829,7 +1902,7 @@ export async function getCohortGamificationBundle({
 
   return withCache(cacheKey, GAMIFICATION_COHORT_CACHE_MS, async () => {
     const bounds = getCurrentJalaliWeekBounds(tz);
-    const [courseAqRows, cohortRows] = await Promise.all([
+    const [courseAqRows, cohortRows, efficiencyBundle] = await Promise.all([
       sqldb.queryRows(
         sql.select_course_question_difficulty_and_first_blood,
         { course_instance_id: courseInstanceId },
@@ -1845,7 +1918,13 @@ export async function getCohortGamificationBundle({
         },
         CohortGamificationRowSchema,
       ),
+      getCourseEfficiencyBundle(courseInstanceId).catch(() => null),
     ]);
+
+    const crownsCountByUser = new Map<string, number>();
+    for (const entry of efficiencyBundle?.leaderboard ?? []) {
+      crownsCountByUser.set(entry.userId, entry.totalCrowns);
+    }
 
     const { aqMeta, firstBloodByAqId } = buildAqMetaMap(courseAqRows);
     const firstBloodAqIdsByUser = new Map<string, string[]>();
@@ -1874,10 +1953,23 @@ export async function getCohortGamificationBundle({
     const accuracyCandidates: HallOfFameEntry[] = [];
     const streakCandidates: HallOfFameEntry[] = [];
     const firstBloodCandidates: HallOfFameEntry[] = [];
+    const efficiencyCandidates: HallOfFameEntry[] = [];
+    const craftCandidates: HallOfFameEntry[] = [];
+    const craftLeaderboardRaw: {
+      userId: string;
+      displayName: string;
+      avatarPreset: string;
+      avatarColor: string;
+      avatarVersion: string | null;
+      verifiedCraftCount: number;
+      taKudosCount: number;
+      craftScore: number;
+    }[] = [];
 
     for (const row of cohortRows) {
       const firstBloodAqIds = firstBloodAqIdsByUser.get(row.user_id) ?? [];
       const fbCount = firstBloodAqIds.length;
+      const efficiencyCrownsCount = crownsCountByUser.get(row.user_id) ?? 0;
 
       const state = computeCanonicalGamificationState({
         signals: {
@@ -1913,6 +2005,8 @@ export async function getCohortGamificationBundle({
           comebackWeek: row.comeback_week,
           dailyPulseCorrectWeek: row.daily_pulse_correct_week,
           taKudosWeek: row.ta_kudos_week,
+          verifiedCraftCount: row.verified_craft_count,
+          efficiencyCrownsCount,
         },
         aqMeta,
         bounds,
@@ -1981,12 +2075,50 @@ export async function getCohortGamificationBundle({
           metricValue: fbCount,
         });
       }
+
+      if (efficiencyCrownsCount > 0) {
+        efficiencyCandidates.push({
+          userId: row.user_id,
+          displayName: row.display_name,
+          metricLabel: `${toPersianDigits(efficiencyCrownsCount)} تاج بهینگی`,
+          metricValue: efficiencyCrownsCount,
+        });
+      }
+
+      const craftScore = row.verified_craft_count * 2 + row.ta_kudos_count * 5;
+      if (craftScore > 0) {
+        craftCandidates.push({
+          userId: row.user_id,
+          displayName: row.display_name,
+          metricLabel: `${toPersianDigits(row.verified_craft_count)} نگارش اصیل · ${toPersianDigits(row.ta_kudos_count)} تحسین`,
+          metricValue: craftScore,
+        });
+        craftLeaderboardRaw.push({
+          userId: row.user_id,
+          displayName: row.display_name,
+          avatarPreset: row.avatar_preset,
+          avatarColor: row.avatar_color,
+          avatarVersion: row.avatar_version,
+          verifiedCraftCount: row.verified_craft_count,
+          taKudosCount: row.ta_kudos_count,
+          craftScore,
+        });
+      }
     }
 
     const top3 = (arr: HallOfFameEntry[]) =>
       arr.sort((a, b) => b.metricValue - a.metricValue).slice(0, 3);
 
     const weeklyLeagues = computeWeeklyLeagues(leagueCandidates, bounds);
+    craftLeaderboardRaw.sort((a, b) => {
+      if (b.craftScore !== a.craftScore) return b.craftScore - a.craftScore;
+      if (b.taKudosCount !== a.taKudosCount) return b.taKudosCount - a.taKudosCount;
+      return b.verifiedCraftCount - a.verifiedCraftCount;
+    });
+    const craftLeaderboard = craftLeaderboardRaw.map((item, idx) => ({
+      rank: idx + 1,
+      ...item,
+    }));
 
     return {
       byUserId,
@@ -1995,9 +2127,40 @@ export async function getCohortGamificationBundle({
         accuracyKings: top3(accuracyCandidates),
         streakLegends: top3(streakCandidates),
         firstBloodHunters: top3(firstBloodCandidates),
+        efficiencyMasters: top3(efficiencyCandidates),
+        verifiedCrafters: top3(craftCandidates),
       },
+      craftLeaderboard,
       firstBloodByAqId,
       weeklyLeagues,
+    };
+  });
+}
+
+export interface ClassIntegrityPulse {
+  totalAnalyzed: number;
+  cleanAnalyzed: number;
+  cleanPerc: number;
+}
+
+export async function getClassIntegrityPulse(
+  courseInstanceId: string,
+): Promise<ClassIntegrityPulse | null> {
+  const key = `sh-integrity-pulse:${courseInstanceId}`;
+  return withCache(key, GAMIFICATION_COHORT_CACHE_MS, async () => {
+    const row = await sqldb.queryOptionalRow(
+      sql.select_class_integrity_pulse,
+      { course_instance_id: courseInstanceId },
+      z.object({
+        total_analyzed: z.coerce.number().int(),
+        clean_analyzed: z.coerce.number().int(),
+      }),
+    );
+    if (!row || row.total_analyzed < 10) return null;
+    return {
+      totalAnalyzed: row.total_analyzed,
+      cleanAnalyzed: row.clean_analyzed,
+      cleanPerc: Math.min(100, Math.round((row.clean_analyzed / row.total_analyzed) * 100)),
     };
   });
 }

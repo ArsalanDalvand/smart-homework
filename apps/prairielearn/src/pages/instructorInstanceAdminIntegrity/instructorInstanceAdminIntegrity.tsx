@@ -8,6 +8,7 @@ import { Hydrate } from '@prairielearn/react/server';
 import { PageLayout } from '../../components/PageLayout.js';
 import { extractPageContext } from '../../lib/client/page-context.js';
 import {
+  buildTermRiskRankingCsv,
   loadCourseInstanceIntegrityOverview,
   pruneHealthyIntermediateSnapshots,
 } from '../../lib/course-instance-integrity.js';
@@ -57,11 +58,39 @@ router.get(
               cleanCodeLeaders={overview.cleanCodeLeaders}
               signalPrecision={overview.signalPrecision}
               storageStats={overview.storageStats}
+              termRiskRanking={overview.termRiskRanking}
             />
           </Hydrate>
         ),
       }),
     );
+  }),
+);
+
+router.get(
+  '/risk-ranking.csv',
+  asyncHandler(async (req, res) => {
+    const pageContext = extractPageContext(res.locals, {
+      pageType: 'courseInstance',
+      accessType: 'instructor',
+    });
+
+    if (!pageContext.authz_data.has_course_instance_permission_view) {
+      throw new HttpStatusError(403, 'Access denied (must be a student data viewer)');
+    }
+
+    const blindMode = req.query.blind === '1' || req.query.blind === 'true';
+    const overview = await loadCourseInstanceIntegrityOverview(pageContext.course_instance.id);
+    const csv = buildTermRiskRankingCsv({
+      rows: overview.termRiskRanking,
+      blindMode,
+    });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="term-risk-ranking-${pageContext.course_instance.id}${blindMode ? '-blind' : ''}.csv"`,
+    );
+    res.send(csv);
   }),
 );
 

@@ -451,17 +451,61 @@ WITH
         OR a.id = $assessment_id::bigint
       )
   ),
+  latest_run_per_hw AS (
+    SELECT DISTINCT
+      ON (ir.assessment_id) ir.assessment_id,
+      ir.id AS run_id
+    FROM
+      assessment_integrity_runs AS ir
+      JOIN visible_hw AS vh ON vh.id = ir.assessment_id
+    WHERE
+      ir.status = 'completed'
+    ORDER BY
+      ir.assessment_id,
+      ir.id DESC
+  ),
+  confirmed_violations AS (
+    SELECT DISTINCT
+      lr.assessment_id,
+      iss.question_id,
+      iss.user_id
+    FROM
+      latest_run_per_hw AS lr
+      JOIN integrity_student_signals AS iss ON iss.run_id = lr.run_id
+    WHERE
+      iss.review_status = 'confirmed'
+  ),
+  confirmed_points_per_ai AS (
+    SELECT
+      iq.assessment_instance_id,
+      COALESCE(SUM(COALESCE(iq.points, 0)), 0)::double precision AS deducted_points
+    FROM
+      instance_questions AS iq
+      JOIN assessment_instances AS ai ON ai.id = iq.assessment_instance_id
+      JOIN assessment_questions AS aq ON aq.id = iq.assessment_question_id
+      JOIN confirmed_violations AS cv ON cv.assessment_id = ai.assessment_id
+      AND cv.question_id = aq.question_id
+      AND cv.user_id = ai.user_id
+    GROUP BY
+      iq.assessment_instance_id
+  ),
   per_student_assessment AS (
     SELECT
       rs.user_id,
       vh.id AS assessment_id,
-      MAX(COALESCE(ai.points, 0)) AS best_points,
+      MAX(
+        GREATEST(
+          0.0,
+          COALESCE(ai.points, 0) - COALESCE(cpa.deducted_points, 0)
+        )
+      ) AS best_points,
       MAX(COALESCE(ai.max_points, 0)) AS max_points,
       MAX(ai.modified_at) AS last_activity_at
     FROM
       real_students AS rs
       JOIN assessment_instances AS ai ON ai.user_id = rs.user_id
       JOIN visible_hw AS vh ON vh.id = ai.assessment_id
+      LEFT JOIN confirmed_points_per_ai AS cpa ON cpa.assessment_instance_id = ai.id
     GROUP BY
       rs.user_id,
       vh.id
@@ -473,11 +517,24 @@ WITH
     FROM
       instance_questions AS iq
       JOIN assessment_instances AS ai ON ai.id = iq.assessment_instance_id
+      JOIN assessment_questions AS aq ON aq.id = iq.assessment_question_id
       JOIN visible_hw AS vh ON vh.id = ai.assessment_id
       JOIN real_students AS rs ON rs.user_id = ai.user_id
     WHERE
-      COALESCE(iq.highest_submission_score, 0) >= 0.9999
-      OR COALESCE(iq.score_perc, 0) >= 99.99
+      (
+        COALESCE(iq.highest_submission_score, 0) >= 0.9999
+        OR COALESCE(iq.score_perc, 0) >= 99.99
+      )
+      AND NOT EXISTS (
+        SELECT
+          1
+        FROM
+          confirmed_violations AS cv
+        WHERE
+          cv.assessment_id = ai.assessment_id
+          AND cv.question_id = aq.question_id
+          AND cv.user_id = ai.user_id
+      )
     GROUP BY
       ai.user_id
   )

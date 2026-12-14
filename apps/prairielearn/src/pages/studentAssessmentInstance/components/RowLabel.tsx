@@ -4,6 +4,7 @@ import { getInstanceQuestionUrl } from '../../../lib/client/url.js';
 import { toPersianDigits } from '../../../lib/jalali.js';
 import type { QuestionClassStat } from '../../../lib/student-engagement.js';
 import type { FirstBloodOwner } from '../../../lib/student-gamification.js';
+import type { QuestionEfficiencyCrowns } from '../../../lib/submission-efficiency.js';
 import type { InstanceQuestionRow } from '../studentAssessmentInstance.types.js';
 
 const EN_PAREN_REGEX = /\([A-Za-z][^()]*[A-Za-z0-9]\)/g;
@@ -38,6 +39,7 @@ export function RowLabel({
   firstBloodOwner = null,
   currentUserId = null,
   showFirstBloodHunt = false,
+  efficiencyCrowns = null,
 }: {
   courseInstanceId: string;
   row: InstanceQuestionRow;
@@ -50,6 +52,7 @@ export function RowLabel({
   firstBloodOwner?: FirstBloodOwner | null;
   currentUserId?: string | null;
   showFirstBloodHunt?: boolean;
+  efficiencyCrowns?: QuestionEfficiencyCrowns | null;
 }) {
   let lockMessage: string | null = null;
   let showLink = true;
@@ -215,6 +218,51 @@ export function RowLabel({
                 </span>
               `
             : ''
+    }
+    ${
+      efficiencyCrowns?.speedCrown
+        ? html`<span
+            class="sh-crown-chip sh-crown-speed"
+            dir="rtl"
+            title="سریع‌ترین کد تاییدشده: ${efficiencyCrowns.speedCrown.displayName} (${efficiencyCrowns.speedCrown.metricLabel})"
+          >
+            ⚡ ${
+              currentUserId && efficiencyCrowns.speedCrown.userId === currentUserId
+                ? 'سریع‌ترین: شما!'
+                : efficiencyCrowns.speedCrown.displayName
+            }
+          </span>`
+        : ''
+    }
+    ${
+      efficiencyCrowns?.memoryCrown
+        ? html`<span
+            class="sh-crown-chip sh-crown-memory"
+            dir="rtl"
+            title="کم‌مصرف‌ترین حافظه: ${efficiencyCrowns.memoryCrown.displayName} (${efficiencyCrowns.memoryCrown.metricLabel})"
+          >
+            🧠 ${
+              currentUserId && efficiencyCrowns.memoryCrown.userId === currentUserId
+                ? 'کم‌حافظه‌ترین: شما!'
+                : efficiencyCrowns.memoryCrown.displayName
+            }
+          </span>`
+        : ''
+    }
+    ${
+      efficiencyCrowns?.cleanCrown
+        ? html`<span
+            class="sh-crown-chip sh-crown-clean"
+            dir="rtl"
+            title="تمیزترین ساختار کد: ${efficiencyCrowns.cleanCrown.displayName} (${efficiencyCrowns.cleanCrown.metricLabel})"
+          >
+            ✨ ${
+              currentUserId && efficiencyCrowns.cleanCrown.userId === currentUserId
+                ? 'تمیزترین کد: شما!'
+                : efficiencyCrowns.cleanCrown.displayName
+            }
+          </span>`
+        : ''
     }
   `;
 }

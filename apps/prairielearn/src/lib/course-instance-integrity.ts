@@ -4,6 +4,7 @@ import * as sqldb from '@prairielearn/postgres';
 import { DateFromISOString, IdSchema } from '@prairielearn/zod';
 
 import { type RepeatPairRow, RepeatPairRowSchema } from './assessment-integrity.js';
+import { buildDeterministicBlindMap, escapeCsvCellSafe } from './integrity-blind.shared.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
@@ -83,6 +84,22 @@ export const SnapshotStorageStatsSchema = z.object({
 });
 export type SnapshotStorageStats = z.infer<typeof SnapshotStorageStatsSchema>;
 
+export const TermStudentRiskRowSchema = z.object({
+  user_id: IdSchema,
+  uid: z.string(),
+  user_name: z.string().nullable(),
+  sum_risk: z.number().int(),
+  max_risk: z.number().int(),
+  flagged_assessments: z.number().int(),
+  confirmed_count: z.number().int(),
+  suspicious_count: z.number().int(),
+  unreviewed_count: z.number().int(),
+  cleared_count: z.number().int(),
+  repeat_pair_count: z.number().int(),
+  assessment_refs: z.array(z.string()),
+});
+export type TermStudentRiskRow = z.infer<typeof TermStudentRiskRowSchema>;
+
 export async function loadCourseInstanceIntegrityOverview(
   courseInstanceId: string,
   retentionDays = 30,
@@ -94,6 +111,7 @@ export async function loadCourseInstanceIntegrityOverview(
   cleanCodeLeaders: CleanCodeLeaderRow[];
   signalPrecision: SignalPrecisionRow[];
   storageStats: SnapshotStorageStats;
+  termRiskRanking: TermStudentRiskRow[];
 }> {
   const [
     rawAssessments,
@@ -103,6 +121,7 @@ export async function loadCourseInstanceIntegrityOverview(
     cleanCodeLeaders,
     signalPrecision,
     storageStats,
+    termRiskRanking,
   ] = await Promise.all([
     sqldb.queryRows(
       sql.select_assessment_integrity_overview,
@@ -139,6 +158,11 @@ export async function loadCourseInstanceIntegrityOverview(
       { course_instance_id: courseInstanceId, retention_days: retentionDays },
       SnapshotStorageStatsSchema,
     ),
+    sqldb.queryRows(
+      sql.select_term_student_risk_ranking,
+      { course_instance_id: courseInstanceId },
+      TermStudentRiskRowSchema,
+    ),
   ]);
 
   const assessments: AssessmentOverviewRow[] = rawAssessments.map((a) => ({
@@ -154,7 +178,56 @@ export async function loadCourseInstanceIntegrityOverview(
     cleanCodeLeaders,
     signalPrecision,
     storageStats,
+    termRiskRanking,
   };
+}
+
+export function buildTermRiskRankingCsv({
+  rows,
+  blindMode = false,
+}: {
+  rows: TermStudentRiskRow[];
+  blindMode?: boolean;
+}): string {
+  const blindMap = blindMode
+    ? buildDeterministicBlindMap(rows.map((r) => r.user_id))
+    : null;
+  const header = [
+    'رتبه',
+    'نام دانشجو',
+    'شناسه (UID)',
+    'تخلف تاییدشده',
+    'مشکوک/دعوت دفاع',
+    'در انتظار بررسی',
+    'تبرئه‌شده',
+    'تکالیف پرچم‌خورده',
+    'بیشینه ریسک',
+    'مجموع ریسک',
+    'هم‌تقلبی تکراری',
+  ]
+    .map(escapeCsvCellSafe)
+    .join(',');
+
+  const lines = rows.map((r, idx) => {
+    const label = blindMap?.get(r.user_id);
+    return [
+      idx + 1,
+      label ?? r.user_name ?? r.uid,
+      label ?? r.uid,
+      r.confirmed_count,
+      r.suspicious_count,
+      r.unreviewed_count,
+      r.cleared_count,
+      r.flagged_assessments,
+      r.max_risk,
+      r.sum_risk,
+      r.repeat_pair_count,
+    ]
+      .map(escapeCsvCellSafe)
+      .join(',');
+  });
+
+  return `\uFEFF${[header, ...lines].join('\r\n')}\r\n`;
 }
 
 export async function pruneHealthyIntermediateSnapshots(

@@ -8,9 +8,12 @@ import { features } from '../../lib/features/index.js';
 import { typedAsyncHandler } from '../../lib/res-locals.js';
 import { getStudentLeaderboardData } from '../../lib/student-engagement.js';
 import {
+  type ClassIntegrityPulse,
+  getClassIntegrityPulse,
   getCohortGamificationBundle,
   getStudentCodingPassport,
 } from '../../lib/student-gamification.js';
+import { getCourseEfficiencyBundle } from '../../lib/submission-efficiency.js';
 import logPageView from '../../middlewares/logPageView.js';
 
 import { StudentLeaderboard } from './studentLeaderboard.html.js';
@@ -19,7 +22,7 @@ const router = Router();
 
 const QuerySchema = z.object({
   assessment_id: z.string().regex(/^\d+$/).optional().catch(undefined),
-  view: z.enum(['overall', 'league']).optional().catch('overall'),
+  view: z.enum(['overall', 'league', 'efficiency', 'craft']).optional().catch('overall'),
 });
 
 router.get(
@@ -79,10 +82,17 @@ router.get(
       features.enabledFromLocals('student-coding-passport', res.locals),
     ]);
 
-    const needCohortBundle =
-      xpLevelsEnabled || achievementsEnabled || hallOfFameEnabled || weeklyLeaguesEnabled;
+    const view: 'overall' | 'league' | 'efficiency' | 'craft' =
+      query.view === 'league' && !weeklyLeaguesEnabled ? 'overall' : (query.view ?? 'overall');
 
-    const [data, cohortBundle] = await Promise.all([
+    const needCohortBundle =
+      xpLevelsEnabled ||
+      achievementsEnabled ||
+      hallOfFameEnabled ||
+      weeklyLeaguesEnabled ||
+      view === 'craft';
+
+    const [data, cohortBundle, efficiencyBundle, integrityPulse] = await Promise.all([
       getStudentLeaderboardData({
         courseInstanceId: res.locals.course_instance.id,
         userId: res.locals.user.id,
@@ -94,15 +104,19 @@ router.get(
             timezone: res.locals.course_instance.display_timezone,
           }).catch(() => null)
         : Promise.resolve(null),
+      view === 'efficiency'
+        ? getCourseEfficiencyBundle(res.locals.course_instance.id).catch(() => null)
+        : Promise.resolve(null),
+      getClassIntegrityPulse(res.locals.course_instance.id).catch(() => null),
     ]);
-
-    const view = weeklyLeaguesEnabled && query.view === 'league' ? 'league' : 'overall';
 
     res.send(
       StudentLeaderboard({
         resLocals: res.locals,
         data,
         cohortBundle,
+        efficiencyEntries: efficiencyBundle?.leaderboard ?? [],
+        integrityPulse: integrityPulse as ClassIntegrityPulse | null,
         view,
         showXpLevels: xpLevelsEnabled,
         showAchievements: achievementsEnabled,

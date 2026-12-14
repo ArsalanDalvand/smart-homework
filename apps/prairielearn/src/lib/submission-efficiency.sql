@@ -96,7 +96,7 @@ WITH
     SELECT
       MAX(ir.id) AS run_id
     FROM
-      integrity_analysis_runs AS ir
+      assessment_integrity_runs AS ir
       JOIN assessment_questions AS aq ON aq.assessment_id = ir.assessment_id
     WHERE
       aq.id = $assessment_question_id
@@ -207,7 +207,7 @@ WITH
       ON (ir.assessment_id) ir.assessment_id,
       ir.id AS run_id
     FROM
-      integrity_analysis_runs AS ir
+      assessment_integrity_runs AS ir
       JOIN visible_hw AS vh ON vh.id = ir.assessment_id
     WHERE
       ir.status = 'completed'
@@ -308,7 +308,7 @@ WITH
     SELECT
       MAX(ir.id) AS run_id
     FROM
-      integrity_analysis_runs AS ir
+      assessment_integrity_runs AS ir
     WHERE
       ir.assessment_id = $assessment_id
       AND ir.status = 'completed'
@@ -317,7 +317,7 @@ WITH
     SELECT
       iss.review_status,
       iss.risk_score,
-      iss.external_paste_chars
+      iss.total_pasted_chars
     FROM
       integrity_student_signals AS iss
       JOIN latest_completed_run AS lcr ON lcr.run_id = iss.run_id

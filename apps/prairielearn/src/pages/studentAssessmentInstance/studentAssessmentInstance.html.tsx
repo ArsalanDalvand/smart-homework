@@ -29,6 +29,7 @@ import { toPersianDigits } from '../../lib/jalali.js';
 import type { ResLocalsForPage } from '../../lib/res-locals.js';
 import type { QuestionClassStat } from '../../lib/student-engagement.js';
 import type { FirstBloodOwner, NextUnlockHint } from '../../lib/student-gamification.js';
+import type { QuestionEfficiencyCrowns } from '../../lib/submission-efficiency.js';
 
 import { ExamFooterContent } from './components/ExamFooterContent.js';
 import { QuestionTableBody } from './components/QuestionTableBody.js';
@@ -46,6 +47,7 @@ export function StudentAssessmentInstance({
   oneshotAqIds = [],
   firstBloodAqIds = [],
   firstBloodByAqId = null,
+  crownsByAqId = null,
   nextUnlock = null,
   showFirstBloodHunt = false,
   resLocals,
@@ -58,6 +60,7 @@ export function StudentAssessmentInstance({
   oneshotAqIds?: string[];
   firstBloodAqIds?: string[];
   firstBloodByAqId?: Record<string, FirstBloodOwner> | null;
+  crownsByAqId?: Record<string, QuestionEfficiencyCrowns> | null;
   nextUnlock?: NextUnlockHint | null;
   showFirstBloodHunt?: boolean;
   resLocals: ResLocalsForPage<'assessment-instance'> & {
@@ -537,6 +540,7 @@ export function StudentAssessmentInstance({
               oneshotAqIds: oneshotAqSet,
               firstBloodAqIds: firstBloodAqSet,
               firstBloodByAqId,
+              crownsByAqId,
               currentUserId: resLocals.user.id,
               showFirstBloodHunt,
             })}

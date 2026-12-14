@@ -36,7 +36,10 @@ import type {
   CommunitySpotlightSolution,
   SubmissionKudosItem,
 } from '../../lib/student-phase3.js';
-import type { QuestionEfficiencyComparison } from '../../lib/submission-efficiency.js';
+import type {
+  QuestionEfficiencyComparison,
+  QuestionEfficiencyCrowns,
+} from '../../lib/submission-efficiency.js';
 import { CalculatorSettingsSchema } from '../../schemas/infoAssessment.js';
 
 export interface StepperQuestionItem {
@@ -87,6 +90,7 @@ export function StudentInstanceQuestion({
   nextUnlock = null,
   efficiencyComparison = null,
   isVerifiedCraft = false,
+  efficiencyCrowns = null,
   instanceKudos = [],
   spotlightSolutions = [],
   canAwardKudos = false,
@@ -110,6 +114,7 @@ export function StudentInstanceQuestion({
   nextUnlock?: NextUnlockHint | null;
   efficiencyComparison?: QuestionEfficiencyComparison | null;
   isVerifiedCraft?: boolean;
+  efficiencyCrowns?: QuestionEfficiencyCrowns | null;
   instanceKudos?: SubmissionKudosItem[];
   spotlightSolutions?: CommunitySpotlightSolution[];
   canAwardKudos?: boolean;
@@ -117,6 +122,44 @@ export function StudentInstanceQuestion({
   showFileEditorIntegrityNotice?: boolean;
   integrityPreset?: string;
 }) {
+  const crownsHtml = efficiencyCrowns
+    ? html`
+        ${efficiencyCrowns.speedCrown
+          ? html`<span
+              class="sh-crown-chip sh-crown-speed"
+              dir="rtl"
+              title="سریع‌ترین کد: ${efficiencyCrowns.speedCrown.displayName} (${efficiencyCrowns.speedCrown.metricLabel})"
+            >
+              ⚡ ${efficiencyCrowns.speedCrown.userId === resLocals.user.id
+                ? 'سریع‌ترین: شما!'
+                : efficiencyCrowns.speedCrown.displayName}
+            </span>`
+          : ''}
+        ${efficiencyCrowns.memoryCrown
+          ? html`<span
+              class="sh-crown-chip sh-crown-memory"
+              dir="rtl"
+              title="کم‌مصرف‌ترین حافظه: ${efficiencyCrowns.memoryCrown.displayName} (${efficiencyCrowns.memoryCrown.metricLabel})"
+            >
+              🧠 ${efficiencyCrowns.memoryCrown.userId === resLocals.user.id
+                ? 'کم‌حافظه‌ترین: شما!'
+                : efficiencyCrowns.memoryCrown.displayName}
+            </span>`
+          : ''}
+        ${efficiencyCrowns.cleanCrown
+          ? html`<span
+              class="sh-crown-chip sh-crown-clean"
+              dir="rtl"
+              title="تمیزترین ساختار کد: ${efficiencyCrowns.cleanCrown.displayName} (${efficiencyCrowns.cleanCrown.metricLabel})"
+            >
+              ✨ ${efficiencyCrowns.cleanCrown.userId === resLocals.user.id
+                ? 'تمیزترین کد: شما!'
+                : efficiencyCrowns.cleanCrown.displayName}
+            </span>`
+          : ''}
+      `
+    : '';
+
   const questionContext =
     resLocals.assessment.type === 'Exam' ? 'student_exam' : 'student_homework';
   // TODO: support more tools
@@ -281,6 +324,7 @@ export function StudentInstanceQuestion({
                                 : ''
                           : ''
                       }
+                      ${crownsHtml}
                       <span class="badge sh-chip-neutral sh-tabular">
                         ${toPersianDigits(stepperQuestions.filter((q) => q.isSolved).length)} از
                         ${toPersianDigits(stepperQuestions.length)} کامل
@@ -317,6 +361,7 @@ export function StudentInstanceQuestion({
                                 </span>`
                               : ''
                       }
+                      ${crownsHtml}
                     </div>
                   `
                 : ''

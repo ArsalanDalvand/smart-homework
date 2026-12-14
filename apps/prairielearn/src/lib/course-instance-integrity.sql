@@ -457,3 +457,122 @@ WHERE
   )
 RETURNING
   id;
+
+-- BLOCK select_term_student_risk_ranking
+WITH
+  latest_runs AS (
+    SELECT DISTINCT
+      ON (r.assessment_id) r.id AS run_id,
+      r.assessment_id,
+      COALESCE(a.tid, a.title, a.id::text) AS assessment_label
+    FROM
+      assessment_integrity_runs AS r
+      JOIN assessments AS a ON (a.id = r.assessment_id)
+      LEFT JOIN assessment_modules AS am ON (am.id = a.assessment_module_id)
+      LEFT JOIN assessment_sets AS aset ON (aset.id = a.assessment_set_id)
+    WHERE
+      a.course_instance_id = $course_instance_id
+      AND a.deleted_at IS NULL
+      AND COALESCE(am.name, '') <> 'STAFF'
+      AND COALESCE(aset.name, '') <> 'الگو'
+      AND r.status = 'completed'
+    ORDER BY
+      r.assessment_id,
+      r.created_at DESC,
+      r.id DESC
+  ),
+  per_user_assessment AS (
+    SELECT
+      s.user_id,
+      lr.assessment_id,
+      lr.assessment_label,
+      MAX(s.risk_score)::integer AS max_q_risk,
+      COUNT(*) FILTER (WHERE s.review_status = 'confirmed')::integer AS confirmed_q,
+      COUNT(*) FILTER (WHERE s.review_status = 'suspicious' OR s.review_status = 'oral_invited')::integer AS suspicious_q,
+      COUNT(*) FILTER (WHERE s.review_status = 'unreviewed' AND s.risk_score >= 40)::integer AS unreviewed_q,
+      COUNT(*) FILTER (WHERE s.review_status = 'cleared')::integer AS cleared_q
+    FROM
+      latest_runs AS lr
+      JOIN integrity_student_signals AS s ON (s.run_id = lr.run_id)
+    GROUP BY
+      s.user_id,
+      lr.assessment_id,
+      lr.assessment_label
+  ),
+  repeat_pair_counts AS (
+    SELECT
+      uid_val AS user_id,
+      COUNT(*)::integer AS repeat_pair_count
+    FROM
+      (
+        SELECT DISTINCT
+          p.user_id_a AS uid_val,
+          p.user_id_b AS peer_id
+        FROM
+          latest_runs AS lr
+          JOIN integrity_similarity_pairs AS p ON (p.run_id = lr.run_id)
+        WHERE
+          p.is_suppressed = FALSE
+          AND p.review_status != 'cleared'
+        UNION
+        SELECT DISTINCT
+          p.user_id_b AS uid_val,
+          p.user_id_a AS peer_id
+        FROM
+          latest_runs AS lr
+          JOIN integrity_similarity_pairs AS p ON (p.run_id = lr.run_id)
+        WHERE
+          p.is_suppressed = FALSE
+          AND p.review_status != 'cleared'
+      ) AS edges
+    GROUP BY
+      uid_val
+  )
+SELECT
+  u.id AS user_id,
+  u.uid,
+  u.name AS user_name,
+  COALESCE(SUM(pua.max_q_risk), 0)::integer AS sum_risk,
+  COALESCE(MAX(pua.max_q_risk), 0)::integer AS max_risk,
+  COUNT(*) FILTER (
+    WHERE
+      pua.max_q_risk >= 40
+      OR pua.confirmed_q > 0
+      OR pua.suspicious_q > 0
+  )::integer AS flagged_assessments,
+  COALESCE(SUM(pua.confirmed_q), 0)::integer AS confirmed_count,
+  COALESCE(SUM(pua.suspicious_q), 0)::integer AS suspicious_count,
+  COALESCE(SUM(pua.unreviewed_q), 0)::integer AS unreviewed_count,
+  COALESCE(SUM(pua.cleared_q), 0)::integer AS cleared_count,
+  COALESCE(MAX(rpc.repeat_pair_count), 0)::integer AS repeat_pair_count,
+  COALESCE(
+    ARRAY_AGG(
+      DISTINCT (pua.assessment_id::text || '::' || pua.assessment_label)
+    ) FILTER (
+      WHERE
+        pua.max_q_risk >= 40
+        OR pua.confirmed_q > 0
+        OR pua.suspicious_q > 0
+    ),
+    ARRAY[]::text[]
+  ) AS assessment_refs
+FROM
+  per_user_assessment AS pua
+  JOIN users AS u ON (u.id = pua.user_id)
+  LEFT JOIN repeat_pair_counts AS rpc ON (rpc.user_id = pua.user_id)
+GROUP BY
+  u.id,
+  u.uid,
+  u.name
+HAVING
+  MAX(pua.max_q_risk) >= 25
+  OR SUM(pua.confirmed_q) > 0
+  OR SUM(pua.suspicious_q) > 0
+ORDER BY
+  confirmed_count DESC,
+  flagged_assessments DESC,
+  max_risk DESC,
+  sum_risk DESC,
+  u.uid ASC
+LIMIT
+  100;

@@ -11,6 +11,7 @@ import { formatPoints } from '../../../lib/format.js';
 import { toPersianDigits } from '../../../lib/jalali.js';
 import type { QuestionClassStat } from '../../../lib/student-engagement.js';
 import type { FirstBloodOwner } from '../../../lib/student-gamification.js';
+import type { QuestionEfficiencyCrowns } from '../../../lib/submission-efficiency.js';
 import type { InstanceQuestionRow } from '../studentAssessmentInstance.types.js';
 
 import { LockpointRow } from './LockpointRow.js';
@@ -38,6 +39,7 @@ export function QuestionTableBody({
   firstBloodByAqId = null,
   currentUserId = null,
   showFirstBloodHunt = false,
+  crownsByAqId = null,
 }: {
   rows: InstanceQuestionRow[];
   courseInstanceId: string;
@@ -60,6 +62,7 @@ export function QuestionTableBody({
   firstBloodByAqId?: Record<string, FirstBloodOwner> | null;
   currentUserId?: string | null;
   showFirstBloodHunt?: boolean;
+  crownsByAqId?: Record<string, QuestionEfficiencyCrowns> | null;
 }) {
   const zoneGroups: InstanceQuestionRow[][] = [];
   rows.forEach((row) => {
@@ -165,6 +168,7 @@ export function QuestionTableBody({
                     firstBloodOwner: firstBloodByAqId?.[row.assessment_question.id] ?? null,
                     currentUserId,
                     showFirstBloodHunt,
+                    efficiencyCrowns: crownsByAqId?.[row.assessment_question.id] ?? null,
                     rowLabelText: formatStudentQuestionTitle({
                       assessmentType,
                       questionNumber: row.question_number,

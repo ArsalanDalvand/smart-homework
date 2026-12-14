@@ -9,7 +9,9 @@ import type {
   QuestionHealthRow,
   SignalPrecisionRow,
   SnapshotStorageStats,
+  TermStudentRiskRow,
 } from '../../lib/course-instance-integrity.js';
+import { buildDeterministicBlindMap } from '../../lib/integrity-blind.shared.js';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -128,6 +130,7 @@ export function InstructorInstanceAdminIntegrity({
   cleanCodeLeaders,
   signalPrecision = [],
   storageStats,
+  termRiskRanking = [],
 }: {
   courseInstanceName: string;
   urlPrefix: string;
@@ -140,8 +143,29 @@ export function InstructorInstanceAdminIntegrity({
   cleanCodeLeaders: CleanCodeLeaderRow[];
   signalPrecision?: SignalPrecisionRow[];
   storageStats: SnapshotStorageStats;
+  termRiskRanking?: TermStudentRiskRow[];
 }) {
   const [retentionDays, setRetentionDays] = useState(30);
+  const [blindMode, setBlindMode] = useState(false);
+  const [riskFilter, setRiskFilter] = useState<'all' | 'confirmed' | 'unreviewed' | 'repeat'>('all');
+
+  const allUserIds = [
+    ...termRiskRanking.map((r) => r.user_id),
+    ...repeatPairs.flatMap((rp) => [rp.user_id_a, rp.user_id_b]),
+    ...chronicallyStruggling.map((st) => st.user_id),
+    ...cleanCodeLeaders.map((st) => st.user_id),
+  ];
+  const blindMap = blindMode ? buildDeterministicBlindMap(allUserIds) : null;
+  const formatName = (userId: string, name: string | null, uid: string) =>
+    blindMap?.get(userId) ?? name ?? uid;
+  const formatUid = (userId: string, uid: string) => (blindMap ? (blindMap.get(userId) ?? 'ناشناس') : uid);
+
+  const filteredRiskRows = termRiskRanking.filter((r) => {
+    if (riskFilter === 'confirmed') return r.confirmed_count > 0;
+    if (riskFilter === 'unreviewed') return r.unreviewed_count > 0;
+    if (riskFilter === 'repeat') return r.flagged_assessments >= 2 || r.repeat_pair_count > 0;
+    return true;
+  });
 
   const totalHighRisk = assessments.reduce((sum, a) => sum + a.high_risk_count, 0);
   const totalPairs = assessments.reduce((sum, a) => sum + a.flagged_pairs, 0);
@@ -159,10 +183,20 @@ export function InstructorInstanceAdminIntegrity({
             {courseInstanceName} — نمای تجمیعی تکالیف، شبکه‌های تکراری، رادار افت تحصیلی و سلامت سوالات
           </div>
         </div>
-        <Badge bg="light" text="dark" className="border p-2 fw-normal">
-          <i className="bi bi-geo-alt text-success me-1" aria-hidden="true" />
-          تعداد تکالیف لنگر کلاسی (Baseline): <strong>{baselineCount}</strong>
-        </Badge>
+        <div className="d-flex flex-wrap align-items-center gap-2">
+          <Form.Check
+            type="switch"
+            id="term-blind-mode-switch"
+            label="حالت بررسی کور (Blind Mode)"
+            checked={blindMode}
+            onChange={(e) => setBlindMode(e.target.checked)}
+            className="small fw-semibold mb-0"
+          />
+          <Badge bg="light" text="dark" className="border p-2 fw-normal">
+            <i className="bi bi-geo-alt text-success me-1" aria-hidden="true" />
+            تعداد تکالیف لنگر کلاسی (Baseline): <strong>{baselineCount}</strong>
+          </Badge>
+        </div>
       </div>
 
       {/* Summary Cards */}
@@ -332,6 +366,159 @@ export function InstructorInstanceAdminIntegrity({
           </div>
         </Tab>
 
+        <Tab
+          eventKey="term-risk"
+          title={`رتبه‌بندی ریسک کل ترم (${termRiskRanking.length})`}
+        >
+          <div className="card">
+            <div className="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+              <div>
+                <div className="fw-semibold">
+                  لیدربورد داخلی ریسک کل ترم (فقط ویژه استاد و TA — بر اساس Flag & Verify)
+                </div>
+                <div className="small text-muted">
+                  جمع و بیشینه امتیاز ریسک در آخرین تحلیل‌های تکمیل‌شده + تفکیک وضعیت بررسی (هرگز به دانشجویان نمایش داده نمی‌شود)
+                </div>
+              </div>
+              <div className="d-flex flex-wrap align-items-center gap-2">
+                <div className="btn-group btn-group-sm" role="group" aria-label="فیلتر ریسک ترم">
+                  <Button
+                    variant={riskFilter === 'all' ? 'primary' : 'outline-secondary'}
+                    onClick={() => setRiskFilter('all')}
+                  >
+                    همه ({termRiskRanking.length})
+                  </Button>
+                  <Button
+                    variant={riskFilter === 'confirmed' ? 'danger' : 'outline-secondary'}
+                    onClick={() => setRiskFilter('confirmed')}
+                  >
+                    تأییدشده ({termRiskRanking.filter((r) => r.confirmed_count > 0).length})
+                  </Button>
+                  <Button
+                    variant={riskFilter === 'unreviewed' ? 'warning' : 'outline-secondary'}
+                    onClick={() => setRiskFilter('unreviewed')}
+                  >
+                    نیازمند بررسی ({termRiskRanking.filter((r) => r.unreviewed_count > 0).length})
+                  </Button>
+                  <Button
+                    variant={riskFilter === 'repeat' ? 'info' : 'outline-secondary'}
+                    onClick={() => setRiskFilter('repeat')}
+                  >
+                    تکرارشونده ۲+
+                  </Button>
+                </div>
+                <a
+                  href={`${urlPrefix}/instance_admin/integrity/risk-ranking.csv${blindMode ? '?blind=1' : ''}`}
+                  className="btn btn-sm btn-outline-success"
+                >
+                  <i className="bi bi-download me-1" aria-hidden="true" />
+                  خروجی CSV
+                </a>
+              </div>
+            </div>
+            <div className="table-responsive">
+              <table className="table table-sm table-hover align-middle mb-0">
+                <thead>
+                  <tr>
+                    <th>رتبه</th>
+                    <th>دانشجو</th>
+                    <th>بیشینه / مجموع ریسک</th>
+                    <th>تمرین‌های پرچم‌خورده</th>
+                    <th>وضعیت بررسی (تأیید / مشکوک / باز / تبرئه)</th>
+                    <th>هم‌تقلبی تکراری</th>
+                    <th>پرش به پرونده</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredRiskRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="text-center text-muted py-4">
+                        موردی با این فیلتر یافت نشد.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredRiskRows.map((row, idx) => (
+                      <tr key={row.user_id}>
+                        <td className="fw-bold">{idx + 1}</td>
+                        <td>
+                          <div className="fw-semibold">
+                            {formatName(row.user_id, row.user_name, row.uid)}
+                          </div>
+                          <div className="small text-muted">{formatUid(row.user_id, row.uid)}</div>
+                        </td>
+                        <td>
+                          <Badge
+                            bg={
+                              row.max_risk >= 70
+                                ? 'danger'
+                                : row.max_risk >= 40
+                                  ? 'warning'
+                                  : 'secondary'
+                            }
+                            text={row.max_risk >= 40 && row.max_risk < 70 ? 'dark' : undefined}
+                            className="me-1"
+                          >
+                            بیشینه {row.max_risk}
+                          </Badge>
+                          <span className="small text-muted">مجموع {row.sum_risk}</span>
+                        </td>
+                        <td>
+                          <Badge bg={row.flagged_assessments >= 2 ? 'danger' : 'secondary'}>
+                            {row.flagged_assessments} تکلیف
+                          </Badge>
+                        </td>
+                        <td>
+                          <div className="d-flex flex-wrap gap-1">
+                            {row.confirmed_count > 0 && (
+                              <Badge bg="danger">{row.confirmed_count} تأییدشده</Badge>
+                            )}
+                            {row.suspicious_count > 0 && (
+                              <Badge bg="warning" text="dark">
+                                {row.suspicious_count} مشکوک/دفاع
+                              </Badge>
+                            )}
+                            {row.unreviewed_count > 0 && (
+                              <Badge bg="secondary">{row.unreviewed_count} بررسی‌نشده</Badge>
+                            )}
+                            {row.cleared_count > 0 && (
+                              <Badge bg="success">{row.cleared_count} تبرئه</Badge>
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          {row.repeat_pair_count > 0 ? (
+                            <Badge bg="warning" text="dark">
+                              {row.repeat_pair_count} هم‌کلاسی
+                            </Badge>
+                          ) : (
+                            <span className="text-muted small">۰</span>
+                          )}
+                        </td>
+                        <td>
+                          <div className="d-flex flex-wrap gap-1">
+                            {row.assessment_refs.slice(0, 4).map((ref) => {
+                              const [aid, label] = ref.split('::');
+                              return (
+                                <a
+                                  key={ref}
+                                  href={`${urlPrefix}/assessment/${aid}/integrity`}
+                                  className="badge bg-body-tertiary text-body border text-decoration-none"
+                                >
+                                  {label ?? aid}
+                                </a>
+                              );
+                            })}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </Tab>
+
         <Tab eventKey="repeat" title={`شبکه تکرار کل ترم (${repeatPairs.length})`}>
           <div className="card">
             <div className="card-header fw-semibold">
@@ -360,12 +547,12 @@ export function InstructorInstanceAdminIntegrity({
                     repeatPairs.map((rp) => (
                       <tr key={`${rp.user_id_a}-${rp.user_id_b}`}>
                         <td>
-                          <div className="fw-semibold">{rp.name_a ?? rp.uid_a}</div>
-                          <div className="small text-muted">{rp.uid_a}</div>
+                          <div className="fw-semibold">{formatName(rp.user_id_a, rp.name_a, rp.uid_a)}</div>
+                          <div className="small text-muted">{formatUid(rp.user_id_a, rp.uid_a)}</div>
                         </td>
                         <td>
-                          <div className="fw-semibold">{rp.name_b ?? rp.uid_b}</div>
-                          <div className="small text-muted">{rp.uid_b}</div>
+                          <div className="fw-semibold">{formatName(rp.user_id_b, rp.name_b, rp.uid_b)}</div>
+                          <div className="small text-muted">{formatUid(rp.user_id_b, rp.uid_b)}</div>
                         </td>
                         <td>
                           <Badge bg="danger">{rp.assessment_count} تکلیف</Badge>{' '}
@@ -520,8 +707,10 @@ export function InstructorInstanceAdminIntegrity({
                     chronicallyStruggling.map((st) => (
                       <tr key={st.user_id}>
                         <td>
-                          <div className="fw-semibold">{st.user_name ?? st.uid}</div>
-                          <div className="small text-muted">{st.uid}</div>
+                          <div className="fw-semibold">
+                            {formatName(st.user_id, st.user_name, st.uid)}
+                          </div>
+                          <div className="small text-muted">{formatUid(st.user_id, st.uid)}</div>
                         </td>
                         <td>
                           <Badge bg="danger">{st.struggled_assessments} تکلیف</Badge>
@@ -572,8 +761,10 @@ export function InstructorInstanceAdminIntegrity({
                       <tr key={st.user_id}>
                         <td className="fw-bold">{idx + 1}</td>
                         <td>
-                          <div className="fw-semibold">{st.user_name ?? st.uid}</div>
-                          <div className="small text-muted">{st.uid}</div>
+                          <div className="fw-semibold">
+                            {formatName(st.user_id, st.user_name, st.uid)}
+                          </div>
+                          <div className="small text-muted">{formatUid(st.user_id, st.uid)}</div>
                         </td>
                         <td>
                           <Badge bg="success">

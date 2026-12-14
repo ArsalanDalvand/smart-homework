@@ -33,6 +33,7 @@ import {
   setSpotlightOptIn,
 } from '../../lib/student-phase3.js';
 import {
+  getCourseEfficiencyBundle,
   getQuestionEfficiencyComparison,
   isUserQuestionVerifiedCraft,
 } from '../../lib/submission-efficiency.js';
@@ -598,6 +599,7 @@ router.get(
       instanceKudos,
       spotlightSolutions,
       integrityPreset,
+      efficiencyBundle,
     ] = await Promise.all([
       questionStatsEnabled
         ? getAssessmentQuestionStats({
@@ -643,6 +645,9 @@ router.get(
       showFileEditorIntegrityNotice
         ? getAssessmentIntegrityPreset(res.locals.assessment.id)
         : Promise.resolve('standard_homework'),
+      isHomework && isExternalCodingQuestion
+        ? getCourseEfficiencyBundle(res.locals.course_instance.id).catch(() => null)
+        : Promise.resolve(null),
     ]);
 
     const questionStat = questionStatsMap?.get(res.locals.assessment_question.id) ?? null;
@@ -729,6 +734,8 @@ router.get(
             : null,
         efficiencyComparison,
         isVerifiedCraft,
+        efficiencyCrowns:
+          efficiencyBundle?.crownsByAqId[res.locals.assessment_question.id] ?? null,
         instanceKudos,
         spotlightSolutions,
         canAwardKudos:

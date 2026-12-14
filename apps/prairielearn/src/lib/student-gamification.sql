@@ -35,6 +35,30 @@ WITH
       AND COALESCE(am.name, '') <> 'STAFF'
       AND COALESCE(aset.name, '') <> 'الگو'
   ),
+  latest_run_per_hw AS (
+    SELECT DISTINCT
+      ON (ir.assessment_id) ir.assessment_id,
+      ir.id AS run_id
+    FROM
+      assessment_integrity_runs AS ir
+      JOIN visible_hw AS vh ON vh.id = ir.assessment_id
+    WHERE
+      ir.status = 'completed'
+    ORDER BY
+      ir.assessment_id,
+      ir.id DESC
+  ),
+  confirmed_violations AS (
+    SELECT DISTINCT
+      lr.assessment_id,
+      iss.question_id,
+      iss.user_id
+    FROM
+      latest_run_per_hw AS lr
+      JOIN integrity_student_signals AS iss ON iss.run_id = lr.run_id
+    WHERE
+      iss.review_status = 'confirmed'
+  ),
   aq_stats AS (
     SELECT
       iq.assessment_question_id,
@@ -45,14 +69,21 @@ WITH
       )::int AS attempted_count,
       COUNT(DISTINCT ai.user_id) FILTER (
         WHERE
-          COALESCE(iq.highest_submission_score, 0) >= 0.9999
-          OR COALESCE(iq.score_perc, 0) >= 99.99
+          (
+            COALESCE(iq.highest_submission_score, 0) >= 0.9999
+            OR COALESCE(iq.score_perc, 0) >= 99.99
+          )
+          AND cv.user_id IS NULL
       )::int AS solved_count
     FROM
       instance_questions AS iq
       JOIN assessment_instances AS ai ON ai.id = iq.assessment_instance_id
+      JOIN assessment_questions AS aq ON aq.id = iq.assessment_question_id
       JOIN visible_hw AS vh ON vh.id = ai.assessment_id
       JOIN real_students AS rs ON rs.user_id = ai.user_id
+      LEFT JOIN confirmed_violations AS cv ON cv.assessment_id = ai.assessment_id
+      AND cv.question_id = aq.question_id
+      AND cv.user_id = ai.user_id
     GROUP BY
       iq.assessment_question_id
   ),
@@ -64,6 +95,7 @@ WITH
       submissions AS s
       JOIN variants AS v ON v.id = s.variant_id
       JOIN instance_questions AS iq ON iq.id = v.instance_question_id
+      JOIN assessment_questions AS aq ON aq.id = iq.assessment_question_id
       JOIN assessment_instances AS ai ON ai.id = iq.assessment_instance_id
       JOIN visible_hw AS vh ON vh.id = ai.assessment_id
       JOIN real_students AS rs ON rs.user_id = COALESCE(v.user_id, ai.user_id)
@@ -74,6 +106,16 @@ WITH
       AND (
         s.score >= 0.9999
         OR s.correct IS TRUE
+      )
+      AND NOT EXISTS (
+        SELECT
+          1
+        FROM
+          confirmed_violations AS cv
+        WHERE
+          cv.assessment_id = ai.assessment_id
+          AND cv.question_id = aq.question_id
+          AND cv.user_id = COALESCE(v.user_id, ai.user_id)
       )
     ORDER BY
       iq.assessment_question_id,
@@ -150,6 +192,31 @@ WITH
       AND COALESCE(am.name, '') <> 'STAFF'
       AND COALESCE(aset.name, '') <> 'الگو'
   ),
+  latest_run_per_hw AS (
+    SELECT DISTINCT
+      ON (ir.assessment_id) ir.assessment_id,
+      ir.id AS run_id
+    FROM
+      assessment_integrity_runs AS ir
+      JOIN visible_hw AS vh ON vh.id = ir.assessment_id
+    WHERE
+      ir.status = 'completed'
+    ORDER BY
+      ir.assessment_id,
+      ir.id DESC
+  ),
+  integrity_flags AS (
+    SELECT
+      lr.assessment_id,
+      iss.question_id,
+      iss.user_id,
+      iss.review_status,
+      iss.risk_score,
+      iss.total_pasted_chars
+    FROM
+      latest_run_per_hw AS lr
+      JOIN integrity_student_signals AS iss ON iss.run_id = lr.run_id
+  ),
   valid_subs AS (
     SELECT
       s.id AS submission_id,
@@ -163,8 +230,11 @@ WITH
       COALESCE(iq.first_submission_score, 0) AS first_submission_score,
       vh.due_date,
       (
-        s.score >= 0.9999
-        OR s.correct IS TRUE
+        (
+          s.score >= 0.9999
+          OR s.correct IS TRUE
+        )
+        AND COALESCE(iflg.review_status, 'none') <> 'confirmed'
       ) AS is_ac,
       (
         (
@@ -179,8 +249,12 @@ WITH
       submissions AS s
       JOIN variants AS v ON v.id = s.variant_id
       JOIN instance_questions AS iq ON iq.id = v.instance_question_id
+      JOIN assessment_questions AS aq ON aq.id = iq.assessment_question_id
       JOIN assessment_instances AS ai ON ai.id = iq.assessment_instance_id
       JOIN visible_hw AS vh ON vh.id = ai.assessment_id
+      LEFT JOIN integrity_flags AS iflg ON iflg.assessment_id = ai.assessment_id
+      AND iflg.question_id = aq.question_id
+      AND iflg.user_id = COALESCE(v.user_id, ai.user_id)
     WHERE
       COALESCE(v.broken, FALSE) IS FALSE
       AND COALESCE(s.broken, FALSE) IS FALSE
@@ -208,24 +282,74 @@ WITH
       ai.assessment_id,
       iq.assessment_question_id,
       (
-        COALESCE(iq.highest_submission_score, 0) >= 0.9999
-        OR COALESCE(iq.score_perc, 0) >= 99.99
+        (
+          COALESCE(iq.highest_submission_score, 0) >= 0.9999
+          OR COALESCE(iq.score_perc, 0) >= 99.99
+        )
+        AND COALESCE(iflg.review_status, 'none') <> 'confirmed'
       ) AS is_solved,
       COALESCE(iq.score_perc, 0) AS score_perc,
       iq.number_attempts,
       (
-        COALESCE(iq.first_submission_score, 0) >= 0.9999
-        OR (
-          iq.number_attempts = 1
-          AND COALESCE(iq.highest_submission_score, 0) >= 0.9999
+        (
+          COALESCE(iq.first_submission_score, 0) >= 0.9999
+          OR (
+            iq.number_attempts = 1
+            AND COALESCE(iq.highest_submission_score, 0) >= 0.9999
+          )
+        )
+        AND COALESCE(iflg.review_status, 'none') <> 'confirmed'
+        AND NOT (
+          COALESCE(iflg.risk_score, 0) >= 60
+          OR COALESCE(iflg.total_pasted_chars, 0) >= 200
         )
       ) AS is_oneshot,
-      (lfi.iq_id IS NOT NULL) AS had_three_low_fails
+      (lfi.iq_id IS NOT NULL) AS had_three_low_fails,
+      (
+        q.grading_method = 'External'
+        AND (
+          COALESCE(iq.highest_submission_score, 0) >= 0.9999
+          OR COALESCE(iq.score_perc, 0) >= 99.99
+        )
+        AND COALESCE(iflg.review_status, 'none') NOT IN ('confirmed', 'suspicious')
+        AND (
+          iflg.review_status = 'cleared'
+          OR (
+            COALESCE(iflg.risk_score, 0) < 40
+            AND (
+              EXISTS (
+                SELECT
+                  1
+                FROM
+                  variants AS v2
+                  JOIN workspace_code_snapshots AS wcs ON wcs.workspace_id = v2.workspace_id
+                WHERE
+                  v2.instance_question_id = iq.id
+              )
+              OR EXISTS (
+                SELECT
+                  1
+                FROM
+                  variants AS v3
+                  JOIN workspace_telemetry_events AS wte ON wte.workspace_id = v3.workspace_id
+                WHERE
+                  v3.instance_question_id = iq.id
+                  AND wte.typed_chars >= 25
+              )
+            )
+          )
+        )
+      ) AS is_verified_craft
     FROM
       instance_questions AS iq
+      JOIN assessment_questions AS aq ON aq.id = iq.assessment_question_id
+      JOIN questions AS q ON q.id = aq.question_id
       JOIN assessment_instances AS ai ON ai.id = iq.assessment_instance_id
       JOIN visible_hw AS vh ON vh.id = ai.assessment_id
       LEFT JOIN low_fail_iqs AS lfi ON lfi.iq_id = iq.id
+      LEFT JOIN integrity_flags AS iflg ON iflg.assessment_id = ai.assessment_id
+      AND iflg.question_id = aq.question_id
+      AND iflg.user_id = ai.user_id
     WHERE
       ai.user_id = $user_id
   ),
@@ -266,7 +390,11 @@ WITH
         WHERE
           is_solved
           AND had_three_low_fails
-      )::int AS comeback_count
+      )::int AS comeback_count,
+      COUNT(*) FILTER (
+        WHERE
+          is_verified_craft
+      )::int AS verified_craft_count
     FROM
       iq_rows
   ),
@@ -596,6 +724,7 @@ SELECT
   iq_agg.oneshot_count,
   iq_agg.edge_hunter_count,
   iq_agg.comeback_count,
+  iq_agg.verified_craft_count,
   hw_agg.perfect_hw_count,
   hw_agg.early_bird_count,
   hw_agg.bonus_hunter_count,
@@ -998,6 +1127,31 @@ WITH
       AND COALESCE(am.name, '') <> 'STAFF'
       AND COALESCE(aset.name, '') <> 'الگو'
   ),
+  latest_run_per_hw AS (
+    SELECT DISTINCT
+      ON (ir.assessment_id) ir.assessment_id,
+      ir.id AS run_id
+    FROM
+      assessment_integrity_runs AS ir
+      JOIN visible_hw AS vh ON vh.id = ir.assessment_id
+    WHERE
+      ir.status = 'completed'
+    ORDER BY
+      ir.assessment_id,
+      ir.id DESC
+  ),
+  integrity_flags AS (
+    SELECT
+      lr.assessment_id,
+      iss.question_id,
+      iss.user_id,
+      iss.review_status,
+      iss.risk_score,
+      iss.total_pasted_chars
+    FROM
+      latest_run_per_hw AS lr
+      JOIN integrity_student_signals AS iss ON iss.run_id = lr.run_id
+  ),
   valid_subs AS (
     SELECT
       COALESCE(v.user_id, ai.user_id) AS user_id,
@@ -1012,8 +1166,11 @@ WITH
       COALESCE(iq.first_submission_score, 0) AS first_submission_score,
       vh.due_date,
       (
-        s.score >= 0.9999
-        OR s.correct IS TRUE
+        (
+          s.score >= 0.9999
+          OR s.correct IS TRUE
+        )
+        AND COALESCE(iflg.review_status, 'none') <> 'confirmed'
       ) AS is_ac,
       (
         (
@@ -1028,9 +1185,13 @@ WITH
       submissions AS s
       JOIN variants AS v ON v.id = s.variant_id
       JOIN instance_questions AS iq ON iq.id = v.instance_question_id
+      JOIN assessment_questions AS aq ON aq.id = iq.assessment_question_id
       JOIN assessment_instances AS ai ON ai.id = iq.assessment_instance_id
       JOIN visible_hw AS vh ON vh.id = ai.assessment_id
       JOIN real_students AS rs ON rs.user_id = COALESCE(v.user_id, ai.user_id)
+      LEFT JOIN integrity_flags AS iflg ON iflg.assessment_id = ai.assessment_id
+      AND iflg.question_id = aq.question_id
+      AND iflg.user_id = COALESCE(v.user_id, ai.user_id)
     WHERE
       COALESCE(v.broken, FALSE) IS FALSE
       AND COALESCE(s.broken, FALSE) IS FALSE
@@ -1056,26 +1217,76 @@ WITH
       ai.assessment_id,
       iq.assessment_question_id,
       (
-        COALESCE(iq.highest_submission_score, 0) >= 0.9999
-        OR COALESCE(iq.score_perc, 0) >= 99.99
+        (
+          COALESCE(iq.highest_submission_score, 0) >= 0.9999
+          OR COALESCE(iq.score_perc, 0) >= 99.99
+        )
+        AND COALESCE(iflg.review_status, 'none') <> 'confirmed'
       ) AS is_solved,
       COALESCE(iq.score_perc, 0) AS score_perc,
       iq.number_attempts,
       (
-        COALESCE(iq.first_submission_score, 0) >= 0.9999
-        OR (
-          iq.number_attempts = 1
-          AND COALESCE(iq.highest_submission_score, 0) >= 0.9999
+        (
+          COALESCE(iq.first_submission_score, 0) >= 0.9999
+          OR (
+            iq.number_attempts = 1
+            AND COALESCE(iq.highest_submission_score, 0) >= 0.9999
+          )
+        )
+        AND COALESCE(iflg.review_status, 'none') <> 'confirmed'
+        AND NOT (
+          COALESCE(iflg.risk_score, 0) >= 60
+          OR COALESCE(iflg.total_pasted_chars, 0) >= 200
         )
       ) AS is_oneshot,
-      (lfi.iq_id IS NOT NULL) AS had_three_low_fails
+      (lfi.iq_id IS NOT NULL) AS had_three_low_fails,
+      (
+        q.grading_method = 'External'
+        AND (
+          COALESCE(iq.highest_submission_score, 0) >= 0.9999
+          OR COALESCE(iq.score_perc, 0) >= 99.99
+        )
+        AND COALESCE(iflg.review_status, 'none') NOT IN ('confirmed', 'suspicious')
+        AND (
+          iflg.review_status = 'cleared'
+          OR (
+            COALESCE(iflg.risk_score, 0) < 40
+            AND (
+              EXISTS (
+                SELECT
+                  1
+                FROM
+                  variants AS v2
+                  JOIN workspace_code_snapshots AS wcs ON wcs.workspace_id = v2.workspace_id
+                WHERE
+                  v2.instance_question_id = iq.id
+              )
+              OR EXISTS (
+                SELECT
+                  1
+                FROM
+                  variants AS v3
+                  JOIN workspace_telemetry_events AS wte ON wte.workspace_id = v3.workspace_id
+                WHERE
+                  v3.instance_question_id = iq.id
+                  AND wte.typed_chars >= 25
+              )
+            )
+          )
+        )
+      ) AS is_verified_craft
     FROM
       real_students AS rs
       JOIN assessment_instances AS ai ON ai.user_id = rs.user_id
       JOIN visible_hw AS vh ON vh.id = ai.assessment_id
       JOIN instance_questions AS iq ON iq.assessment_instance_id = ai.id
+      JOIN assessment_questions AS aq ON aq.id = iq.assessment_question_id
+      JOIN questions AS q ON q.id = aq.question_id
       LEFT JOIN low_fail_iqs AS lfi ON lfi.user_id = rs.user_id
       AND lfi.iq_id = iq.id
+      LEFT JOIN integrity_flags AS iflg ON iflg.assessment_id = ai.assessment_id
+      AND iflg.question_id = aq.question_id
+      AND iflg.user_id = rs.user_id
   ),
   iq_per_student AS (
     SELECT
@@ -1115,7 +1326,11 @@ WITH
         WHERE
           is_solved
           AND had_three_low_fails
-      )::int AS comeback_count
+      )::int AS comeback_count,
+      COUNT(*) FILTER (
+        WHERE
+          is_verified_craft
+      )::int AS verified_craft_count
     FROM
       iq_rows
     GROUP BY
@@ -1620,6 +1835,7 @@ SELECT
   COALESCE(iqs.oneshot_count, 0)::int AS oneshot_count,
   COALESCE(iqs.edge_hunter_count, 0)::int AS edge_hunter_count,
   COALESCE(iqs.comeback_count, 0)::int AS comeback_count,
+  COALESCE(iqs.verified_craft_count, 0)::int AS verified_craft_count,
   COALESCE(hws.perfect_hw_count, 0)::int AS perfect_hw_count,
   COALESCE(hws.early_bird_count, 0)::int AS early_bird_count,
   COALESCE(hws.bonus_hunter_count, 0)::int AS bonus_hunter_count,
@@ -1709,3 +1925,48 @@ WHERE
   )
 LIMIT
   1;
+
+-- BLOCK select_class_integrity_pulse
+WITH
+  visible_hw AS (
+    SELECT
+      a.id
+    FROM
+      assessments AS a
+      LEFT JOIN assessment_modules AS am ON am.id = a.assessment_module_id
+      LEFT JOIN assessment_sets AS aset ON aset.id = a.assessment_set_id
+    WHERE
+      a.course_instance_id = $course_instance_id
+      AND a.deleted_at IS NULL
+      AND a.type = 'Homework'
+      AND COALESCE(am.name, '') <> 'STAFF'
+      AND COALESCE(aset.name, '') <> 'الگو'
+  ),
+  latest_runs AS (
+    SELECT DISTINCT
+      ON (ir.assessment_id) ir.id AS run_id
+    FROM
+      assessment_integrity_runs AS ir
+      JOIN visible_hw AS vh ON vh.id = ir.assessment_id
+    WHERE
+      ir.status = 'completed'
+    ORDER BY
+      ir.assessment_id,
+      ir.id DESC
+  )
+SELECT
+  COUNT(*)::int AS total_analyzed,
+  COUNT(*) FILTER (
+    WHERE
+      iss.review_status <> 'confirmed'
+      AND (
+        iss.review_status = 'cleared'
+        OR (
+          iss.review_status <> 'suspicious'
+          AND iss.risk_score < 40
+        )
+      )
+  )::int AS clean_analyzed
+FROM
+  latest_runs AS lr
+  JOIN integrity_student_signals AS iss ON iss.run_id = lr.run_id;

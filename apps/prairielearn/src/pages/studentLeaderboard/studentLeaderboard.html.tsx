@@ -5,11 +5,13 @@ import { toPersianDigits } from '../../lib/jalali.js';
 import type { ResLocalsForPage } from '../../lib/res-locals.js';
 import type { LeaderboardEntry, StudentLeaderboardData } from '../../lib/student-engagement.js';
 import type {
+  ClassIntegrityPulse,
   CohortGamificationBundle,
   HallOfFameEntry,
   ShowcaseBadge,
   WeeklyLeagueGroup,
 } from '../../lib/student-gamification.js';
+import type { EfficiencyLeaderboardEntry } from '../../lib/submission-efficiency.js';
 import {
   getInitialsFromName,
   getUserAvatarUrl,
@@ -332,6 +334,8 @@ export function StudentLeaderboard({
   resLocals,
   data,
   cohortBundle = null,
+  efficiencyEntries = [],
+  integrityPulse = null,
   view = 'overall',
   showXpLevels = false,
   showAchievements = false,
@@ -342,7 +346,9 @@ export function StudentLeaderboard({
   resLocals: ResLocalsForPage<'course-instance'>;
   data: StudentLeaderboardData;
   cohortBundle?: CohortGamificationBundle | null;
-  view?: 'overall' | 'league';
+  efficiencyEntries?: EfficiencyLeaderboardEntry[];
+  integrityPulse?: ClassIntegrityPulse | null;
+  view?: 'overall' | 'league' | 'efficiency' | 'craft';
   showXpLevels?: boolean;
   showAchievements?: boolean;
   showHallOfFame?: boolean;
@@ -372,7 +378,14 @@ export function StudentLeaderboard({
 
   return PageLayout({
     resLocals,
-    pageTitle: view === 'league' ? 'لیگ هفتگی' : 'جدول امتیازات',
+    pageTitle:
+      view === 'league'
+        ? 'لیگ هفتگی'
+        : view === 'efficiency'
+          ? 'رتبه‌بندی کارایی و کیفیت کد'
+          : view === 'craft'
+            ? 'تالار نگارش اصیل'
+            : 'جدول امتیازات',
     navContext: {
       type: 'student',
       page: 'leaderboard',
@@ -416,38 +429,35 @@ export function StudentLeaderboard({
           </div>
 
           <div className="sh-filter-bar">
+            <span className="small text-body-secondary fw-semibold me-1">حالت نمایش:</span>
+            <a
+              href={`${urlPrefix}/leaderboard`}
+              className={`sh-filter-pill ${view === 'overall' && data.selectedAssessmentId === null ? 'is-active' : ''}`}
+            >
+              کل ترم
+            </a>
             {showWeeklyLeagues && (
-              <>
-                <span className="small text-body-secondary fw-semibold me-1">حالت نمایش:</span>
-                <a
-                  href={`${urlPrefix}/leaderboard`}
-                  className={`sh-filter-pill ${view === 'overall' && data.selectedAssessmentId === null ? 'is-active' : ''}`}
-                >
-                  کل ترم
-                </a>
-                <a
-                  href={`${urlPrefix}/leaderboard?view=league`}
-                  className={`sh-filter-pill ${view === 'league' ? 'is-active' : ''}`}
-                >
-                  🏟️ لیگ هفتگی (Weekly League)
-                </a>
-              </>
+              <a
+                href={`${urlPrefix}/leaderboard?view=league`}
+                className={`sh-filter-pill ${view === 'league' ? 'is-active' : ''}`}
+              >
+                🏟️ لیگ هفتگی (Weekly League)
+              </a>
             )}
-            {view === 'overall' && (
+            <a
+              href={`${urlPrefix}/leaderboard?view=efficiency`}
+              className={`sh-filter-pill ${view === 'efficiency' ? 'is-active' : ''}`}
+            >
+              ⚡ بهینگی و کیفیت کد
+            </a>
+            <a
+              href={`${urlPrefix}/leaderboard?view=craft`}
+              className={`sh-filter-pill ${view === 'craft' ? 'is-active' : ''}`}
+            >
+              🛡️ تالار نگارش اصیل
+            </a>
+            {view === 'overall' && data.assessments.length > 0 && (
               <>
-                {!showWeeklyLeagues && (
-                  <>
-                    <span className="small text-body-secondary fw-semibold me-1">
-                      بازه رتبه‌بندی:
-                    </span>
-                    <a
-                      href={`${urlPrefix}/leaderboard`}
-                      className={`sh-filter-pill ${data.selectedAssessmentId === null ? 'is-active' : ''}`}
-                    >
-                      کل ترم (مجموع تمرین‌ها)
-                    </a>
-                  </>
-                )}
                 {data.assessments.map((a) => (
                   <a
                     key={a.assessmentId}
@@ -465,7 +475,187 @@ export function StudentLeaderboard({
           </div>
         </div>
 
-        {view === 'league' && showWeeklyLeagues && cohortBundle ? (
+        {integrityPulse && (
+          <div className="alert alert-success bg-success-subtle border-success-subtle d-flex flex-wrap align-items-center justify-content-between gap-2 py-2 px-3 mb-4 small">
+            <span>
+              <i className="bi bi-shield-check me-2" aria-hidden="true" />
+              <strong>نبض سلامت علمی کلاس:</strong>{' '}
+              <span className="sh-tabular fw-bold">{toPersianDigits(integrityPulse.cleanPerc)}٪</span>{' '}
+              از ارسال‌های تحلیل‌شده این ترم با فرآیند نگارش اصیل ثبت شده‌اند.
+            </span>
+            <span className="text-body-secondary sh-tabular">
+              بر اساس {toPersianDigits(integrityPulse.totalAnalyzed)} ارزیابی کدنویسی (بدون نمایش نام افراد)
+            </span>
+          </div>
+        )}
+
+        {view === 'efficiency' ? (
+          <div className="se-card mb-4">
+            <div className="se-card-header">
+              <div>
+                <h2 className="se-card-title">
+                  <i className="bi bi-speedometer2 text-success" aria-hidden="true" />
+                  <span>برترین‌های سرعت، حافظه و کد تمیز</span>
+                </h2>
+                <div className="se-card-subtitle mt-1">
+                  رتبه‌بندی فقط بر اساس تاج‌های کارایی واقعی (⚡ سرعت، 🧠 حافظه، ✨ ساختار AST) و میانگین صدک سرعت در سوالات کدنویسی
+                </div>
+              </div>
+            </div>
+            {efficiencyEntries.length === 0 ? (
+              <div className="p-4 text-center text-body-secondary">
+                هنوز داده کارایی کافی برای سوالات کدنویسی ثبت نشده است.
+              </div>
+            ) : (
+              <div className="table-responsive">
+                <table className="table table-hover sh-question-table mb-0" aria-label="رتبه‌بندی بهینگی کد">
+                  <thead>
+                    <tr>
+                      <th className="text-center">رتبه</th>
+                      <th>دانشجو</th>
+                      <th className="text-center">تاج‌های بهینگی</th>
+                      <th className="text-center">سوالات کدنویسی</th>
+                      <th className="text-center">میانگین صدک سرعت</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {efficiencyEntries.slice(0, 25).map((entry) => {
+                      const isMe = entry.userId === resLocals.user.id;
+                      return (
+                        <tr key={entry.userId} className={isMe ? 'se-row-me' : ''}>
+                          <td className="text-center align-middle" style={{ width: '4.5rem' }}>
+                            <span className="se-rank-badge">{toPersianDigits(entry.rank)}</span>
+                          </td>
+                          <td className="align-middle">
+                            <div className="d-flex flex-wrap align-items-center gap-2">
+                              <UserAvatarBadge
+                                avatarColor={entry.avatarColor}
+                                avatarPreset={entry.avatarPreset}
+                                avatarVersion={entry.avatarVersion}
+                                displayName={entry.displayName}
+                                userId={entry.userId}
+                              />
+                              <StudentNameLabel
+                                displayName={entry.displayName}
+                                showCodingPassport={showCodingPassport}
+                                userId={entry.userId}
+                              />
+                              {isMe && <span className="badge sh-badge-me">شما</span>}
+                            </div>
+                          </td>
+                          <td className="text-center align-middle">
+                            <div className="d-inline-flex flex-wrap gap-1 justify-content-center sh-tabular">
+                              <span className="sh-crown-chip sh-crown-speed" title="تاج سرعت">
+                                ⚡ {toPersianDigits(entry.speedCrowns)}
+                              </span>
+                              <span className="sh-crown-chip sh-crown-memory" title="تاج حافظه">
+                                🧠 {toPersianDigits(entry.memoryCrowns)}
+                              </span>
+                              <span className="sh-crown-chip sh-crown-clean" title="تاج کد تمیز AST">
+                                ✨ {toPersianDigits(entry.cleanCrowns)}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="text-center align-middle sh-tabular">
+                            {toPersianDigits(entry.codedSolvedCount)} سوال
+                          </td>
+                          <td className="text-center align-middle sh-tabular">
+                            {entry.avgSpeedPercentile !== null ? (
+                              <span className="badge bg-success-subtle text-success-emphasis border border-success-subtle">
+                                سریع‌تر از {toPersianDigits(entry.avgSpeedPercentile)}٪
+                              </span>
+                            ) : (
+                              <span className="text-body-secondary small">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : view === 'craft' ? (
+          <div className="se-card mb-4">
+            <div className="se-card-header">
+              <div>
+                <h2 className="se-card-title">
+                  <i className="bi bi-patch-check-fill text-primary" aria-hidden="true" />
+                  <span>تالار افتخار نگارش اصیل (<span className="sh-en-term">Verified Craft</span>)</span>
+                </h2>
+                <div className="se-card-subtitle mt-1">
+                  قدردانی مثبت از دانشجویانی که تمرین‌ها را با روند نگارش واقعی در VS Code و تایید کادر آموزشی به سرانجام رسانده‌اند
+                </div>
+              </div>
+            </div>
+            {(cohortBundle?.craftLeaderboard.length ?? 0) === 0 ? (
+              <div className="p-4 text-center text-body-secondary">
+                هنوز رکورد نگارش اصیل در این ترم ثبت نشده است.
+              </div>
+            ) : (
+              <div className="table-responsive">
+                <table className="table table-hover sh-question-table mb-0" aria-label="تالار نگارش اصیل">
+                  <thead>
+                    <tr>
+                      <th className="text-center">رتبه</th>
+                      <th>دانشجو</th>
+                      <th className="text-center">حل با نگارش اصیل</th>
+                      <th className="text-center">تحسین کد تمیز TA</th>
+                      <th className="text-center">امتیاز اصالت</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cohortBundle!.craftLeaderboard.slice(0, 25).map((entry) => {
+                      const isMe = entry.userId === resLocals.user.id;
+                      return (
+                        <tr key={entry.userId} className={isMe ? 'se-row-me' : ''}>
+                          <td className="text-center align-middle" style={{ width: '4.5rem' }}>
+                            <span className="se-rank-badge">{toPersianDigits(entry.rank)}</span>
+                          </td>
+                          <td className="align-middle">
+                            <div className="d-flex flex-wrap align-items-center gap-2">
+                              <UserAvatarBadge
+                                avatarColor={entry.avatarColor}
+                                avatarPreset={entry.avatarPreset}
+                                avatarVersion={entry.avatarVersion}
+                                displayName={entry.displayName}
+                                userId={entry.userId}
+                              />
+                              <StudentNameLabel
+                                displayName={entry.displayName}
+                                showCodingPassport={showCodingPassport}
+                                userId={entry.userId}
+                              />
+                              {isMe && <span className="badge sh-badge-me">شما</span>}
+                            </div>
+                          </td>
+                          <td className="text-center align-middle sh-tabular">
+                            <span className="badge bg-success-subtle text-success-emphasis border border-success-subtle">
+                              ✓ {toPersianDigits(entry.verifiedCraftCount)} سوال
+                            </span>
+                          </td>
+                          <td className="text-center align-middle sh-tabular">
+                            {entry.taKudosCount > 0 ? (
+                              <span className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">
+                                🏆 {toPersianDigits(entry.taKudosCount)} تحسین
+                              </span>
+                            ) : (
+                              <span className="text-body-secondary small">۰</span>
+                            )}
+                          </td>
+                          <td className="text-center align-middle fw-bold sh-tabular">
+                            {toPersianDigits(entry.craftScore)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : view === 'league' && showWeeklyLeagues && cohortBundle ? (
           myLeague ? (
             <>
               <WeeklyLeagueCard
@@ -577,6 +767,20 @@ export function StudentLeaderboard({
                     showCodingPassport={showCodingPassport}
                     subtitle="بیشترین تعداد حل به عنوان نفر اول"
                     title="First Blood Hunters"
+                  />
+                  <HallOfFameCard
+                    entries={cohortBundle.hallOfFame.efficiencyMasters}
+                    iconClass="bi bi-speedometer2"
+                    showCodingPassport={showCodingPassport}
+                    subtitle="بیشترین تاج‌های سرعت، حافظه و کد تمیز"
+                    title="Efficiency Masters"
+                  />
+                  <HallOfFameCard
+                    entries={cohortBundle.hallOfFame.verifiedCrafters}
+                    iconClass="bi bi-patch-check"
+                    showCodingPassport={showCodingPassport}
+                    subtitle="بیشترین نگارش اصیل و تحسین کد تمیز"
+                    title="Verified Crafters"
                   />
                 </div>
               </section>
