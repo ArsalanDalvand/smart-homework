@@ -1,6 +1,7 @@
 {
   "controller": "pl-external-grader-results.py",
   "dependencies": {
-    "elementStyles": ["pl-external-grader-results.css"]
+    "elementStyles": ["pl-external-grader-results.css"],
+    "elementScripts": ["pl-external-grader-results.js"]
   }
 }
