@@ -847,8 +847,20 @@ html[data-surface='student'][data-bs-theme='dark'] .sh-tier-silver {
 
 .sh-hof-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(225px, 1fr));
-  gap: 0.85rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+@media (max-width: 991.98px) {
+  .sh-hof-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 639.98px) {
+  .sh-hof-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .sh-hof-card {
@@ -862,6 +874,35 @@ html[data-surface='student'][data-bs-theme='dark'] .sh-tier-silver {
 
 .sh-hof-card:hover {
   border-color: var(--sh-primary-border, #bfdbfe);
+}
+
+.sh-hof-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.5rem;
+  padding: 0.4rem 0;
+  border-top: 1px solid var(--sh-border, #e2e8f0);
+  font-size: 0.85rem;
+}
+
+.sh-hof-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+  flex: 1 1 120px;
+}
+
+.sh-hof-name .sh-passport-btn,
+.sh-hof-name > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+  text-align: start;
 }
 
 .sh-lv-chip {

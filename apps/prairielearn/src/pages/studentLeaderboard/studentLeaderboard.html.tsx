@@ -116,12 +116,9 @@ function HallOfFameCard({
       ) : (
         <div className="d-flex flex-column gap-1">
           {entries.map((entry, idx) => (
-            <div
-              key={entry.userId}
-              className="d-flex align-items-center justify-content-between gap-2 small py-1 border-top"
-            >
-              <span className="text-truncate fw-medium text-body">
-                <span className="text-body-secondary me-1 sh-tabular">
+            <div key={entry.userId} className="sh-hof-entry">
+              <span className="sh-hof-name fw-medium text-body" title={entry.displayName}>
+                <span className="text-body-secondary flex-shrink-0 sh-tabular">
                   {toPersianDigits(idx + 1)}.
                 </span>
                 <StudentNameLabel
