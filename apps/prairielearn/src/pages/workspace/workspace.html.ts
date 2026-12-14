@@ -8,12 +8,12 @@ import type { UntypedResLocals } from '../../lib/res-locals.types.js';
 
 function getIntegrityBannerText(preset: string): string {
   if (preset === 'local_ide_allowed') {
-    return 'در این تمرین استفاده از IDE شخصی مجاز است؛ تاریخچه ذخیره‌سازی برای آرشیو نسخه‌ها ثبت می‌شود و انتقال کد از سیستم شما آزاد است.';
+    return 'در این تمرین می‌توانید در ادیتور سیستم خودتان کد بزنید؛ نسخه‌های ذخیره‌شده برای بایگانی ثبت می‌شوند.';
   }
   if (preset === 'ai_assisted_allowed') {
-    return 'در این تمرین استفاده از دستیار هوشمند مجاز است؛ تاریخچه ذخیره‌سازی کد برای بررسی درک و فرآیند حل شما ثبت می‌شود.';
+    return 'استفاده از ابزارهای کمکی در این تمرین مجاز است؛ تاریخچه ذخیره‌سازی برای بررسی روند حل ثبت می‌شود.';
   }
-  return 'برای بهبود کیفیت آموزش و تأیید اصالت کار، تاریخچه ذخیره‌سازی کد و آمار کلی ویرایش (بدون ذخیره متن کلیپ‌بورد) ثبت می‌شود.';
+  return 'تاریخچه ذخیره‌سازی فایل‌ها و آمار کلی ویرایش (بدون ذخیره متن کلیپ‌بورد) در این محیط ثبت می‌شود.';
 }
 
 export function Workspace({
@@ -28,6 +28,7 @@ export function Workspace({
   integrityPreset = 'standard_homework',
   courseInstanceId = 'preview',
   expectedFiles = [],
+  gradeSubmit = null,
   resLocals,
 }: {
   pageTitle?: string;
@@ -41,6 +42,7 @@ export function Workspace({
   integrityPreset?: string;
   courseInstanceId?: string;
   expectedFiles?: string[];
+  gradeSubmit?: { actionUrl: string; csrfToken: string; variantId: string } | null;
   resLocals: UntypedResLocals;
 }) {
   const { workspace_id, urlPrefix, __csrf_token } = resLocals;
@@ -110,7 +112,7 @@ export function Workspace({
                   ${navTitle}
                 </a>
               </h1>
-              <span class="ws-subtitle">محیط کدنویسی ابری VS Code</span>
+              <span class="ws-subtitle">ادیتور پایتون</span>
             </div>
           </div>
 
@@ -127,9 +129,9 @@ export function Workspace({
           <div class="d-none d-md-flex align-items-center gap-2 mx-auto">
             ${
               primaryExpectedFile
-                ? html`<div class="ws-target-file-pill" title="کد نهایی شما باید داخل این فایل ذخیره شود">
+                ? html`<div class="ws-target-file-pill" title="کد نهایی را در این فایل بنویسید و ذخیره کنید">
                     <i class="fas fa-file-code text-warning" aria-hidden="true"></i>
-                    <span>فایل هدف:</span>
+                    <span>فایل جواب:</span>
                     <code dir="ltr">${primaryExpectedFile}</code>
                   </div>`
                 : ''
@@ -138,9 +140,7 @@ export function Workspace({
               <i class="fas fa-circle-info text-info" aria-hidden="true"></i>
               <span>
                 ذخیره با <kbd id="ws-save-kbd" dir="ltr">Ctrl+S</kbd>
-                <span class="d-none d-xl-inline">
-                  ← سپس در تب سوال <strong>«ارسال و تصحیح خودکار»</strong> را بزنید
-                </span>
+                <span class="d-none d-xl-inline">— بعد در صفحه سوال ارسال بزنید</span>
               </span>
             </div>
             <span id="ws-last-saved-badge" class="ws-saved-pill d-none"></span>
@@ -174,6 +174,34 @@ export function Workspace({
                   <span>صفحه سوال</span>
                 </a>
               </li>
+              ${
+                gradeSubmit
+                  ? html`
+                      <li class="nav-item">
+                        <button
+                          type="button"
+                          id="ws-direct-submit-btn"
+                          class="ws-btn ws-btn-success"
+                          title="ذخیره کد و ارسال مستقیم برای تصحیح"
+                        >
+                          <i class="fas fa-paper-plane" aria-hidden="true"></i>
+                          <span>ذخیره و ارسال</span>
+                        </button>
+                        <form
+                          id="ws-direct-submit-form"
+                          method="POST"
+                          action="${gradeSubmit.actionUrl}"
+                          target="pl-question-tab"
+                          class="d-none"
+                        >
+                          <input type="hidden" name="__csrf_token" value="${gradeSubmit.csrfToken}" />
+                          <input type="hidden" name="__variant_id" value="${gradeSubmit.variantId}" />
+                          <input type="hidden" name="__action" value="grade" />
+                        </form>
+                      </li>
+                    `
+                  : ''
+              }
               <li class="nav-item">
                 <button type="button" id="ws-fullscreen-btn" class="ws-btn">
                   <i class="fas fa-expand" aria-hidden="true"></i>
@@ -241,7 +269,7 @@ export function Workspace({
       <div id="ws-reconnect-banner" class="ws-reconnect-banner d-none" dir="rtl" role="status">
         <div class="d-flex align-items-center gap-2">
           <i class="fas fa-wifi" aria-hidden="true"></i>
-          <span>ارتباط زنده با سرور موقتاً قطع شد؛ در حال تلاش مجدد برای اتصال...</span>
+          <span>اتصال به سرور قطع شد؛ در حال وصل شدن دوباره...</span>
         </div>
         <button type="button" id="ws-reconnect-reload" class="ws-integrity-dismiss">
           بارگذاری مجدد صفحه
@@ -315,22 +343,21 @@ export function Workspace({
             <i class="fas fa-shield-halved fa-3x text-warning" aria-hidden="true"></i>
           </div>
           <h2 class="h5 fw-bold text-white mb-2 text-center">
-            حالت امنیتی Safari Lockdown Mode مانع اجرای VS Code است
+            حالت Lockdown سافاری اجازه باز شدن ادیتور را نمی‌دهد
           </h2>
           <p class="small text-secondary mb-3">
-            مرورگر سافاری در این حالت امکاناتی مثل <code>FileReader</code> و اتصال WebSocket محیط
-            VS Code را مسدود می‌کند. برای رفع فوری مشکل یکی از دو راه زیر را انجام دهید:
+            این حالت در سافاری دسترسی‌های مورد نیاز ادیتور (مثل <code>FileReader</code> و
+            WebSocket) را می‌بندد. برای ادامه یکی از این دو کار را انجام دهید:
           </p>
           <ol class="small text-light pe-3 mb-3">
             <li class="mb-2">
-              <strong>خاموش کردن Lockdown Mode فقط برای این سایت (در مک/آیپد):</strong> از منوی
-              بالا <code>Safari → Settings for homework.atomathix.ir</code> را باز کرده و گزینه
-              <strong>Enable Lockdown Mode</strong> را برای این سایت غیرفعال کنید و صفحه را
-              رفرش بزنید.
+              <strong>غیرفعال کردن Lockdown فقط برای این سایت:</strong> از منوی
+              <code>Safari → Settings for homework.atomathix.ir</code> تیک
+              <strong>Enable Lockdown Mode</strong> را بردارید و صفحه را رفرش کنید.
             </li>
             <li>
-              <strong>یا از مرورگر Chrome / Firefox استفاده کنید:</strong> محیط کدنویسی ابری در کروم
-              و فایرفاکس بدون محدودیت کار می‌کند.
+              <strong>استفاده از Chrome یا Firefox:</strong> ادیتور در این مرورگرها بدون محدودیت باز
+              می‌شود.
             </li>
           </ol>
           <div class="d-flex justify-content-center gap-2">

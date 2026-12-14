@@ -19,23 +19,25 @@ import { Workspace } from './workspace.html.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
-async function getNavTitleHref(res: Response, publicQuestionEndpoint: boolean): Promise<string> {
-  const variant_id = await selectVariantIdForWorkspace(res.locals.workspace_id);
-
+async function getNavTitleHref(
+  res: Response,
+  publicQuestionEndpoint: boolean,
+  variantId: string,
+): Promise<string> {
   if (publicQuestionEndpoint) {
-    return `/pl/public/course/${res.locals.course_id}/question/${res.locals.question_id}/preview?variant_id=${variant_id}`;
+    return `/pl/public/course/${res.locals.course_id}/question/${res.locals.question_id}/preview?variant_id=${variantId}`;
   } else if (res.locals.assessment == null) {
     // Instructor preview. This could be a preview at either the course or course
     // instance level. Generate a link appropriately.
     if (res.locals.course_instance) {
-      return `/pl/course_instance/${res.locals.course_instance.id}/instructor/question/${res.locals.question_id}/preview?variant_id=${variant_id}`;
+      return `/pl/course_instance/${res.locals.course_instance.id}/instructor/question/${res.locals.question_id}/preview?variant_id=${variantId}`;
     } else {
-      return `/pl/course/${res.locals.course_id}/question/${res.locals.question_id}/preview?variant_id=${variant_id}`;
+      return `/pl/course/${res.locals.course_id}/question/${res.locals.question_id}/preview?variant_id=${variantId}`;
     }
   } else {
     // Student assessment. If it's a homework, we'll include the variant ID in the URL
     // in case this workspace is for a non-current variant.
-    const query = res.locals.assessment.type === 'Homework' ? `?variant_id=${variant_id}` : '';
+    const query = res.locals.assessment.type === 'Homework' ? `?variant_id=${variantId}` : '';
     return `/pl/course_instance/${res.locals.course_instance.id}/instance_question/${res.locals.instance_question_id}${query}`;
   }
 }
@@ -59,7 +61,25 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
         navTitle = `${res.locals.instance_question_info.question_number} - ${res.locals.course.short_name}`;
       }
 
-      const navTitleHref = await getNavTitleHref(res, publicQuestionEndpoint);
+      const variantId = await selectVariantIdForWorkspace(res.locals.workspace_id);
+      const navTitleHref = await getNavTitleHref(res, publicQuestionEndpoint, variantId);
+      const gradeSubmit =
+        !publicQuestionEndpoint &&
+        res.locals.assessment != null &&
+        res.locals.course_instance?.id &&
+        res.locals.instance_question_id
+          ? (() => {
+              const actionUrl = `/pl/course_instance/${res.locals.course_instance.id}/instance_question/${res.locals.instance_question_id}`;
+              return {
+                actionUrl,
+                csrfToken: generateSignedToken(
+                  { url: actionUrl, authn_user_id: res.locals.authn_user?.id },
+                  config.secretKey,
+                ),
+                variantId: String(variantId),
+              };
+            })()
+          : null;
       const integrityPreset =
         !publicQuestionEndpoint && res.locals.assessment?.id
           ? await getAssessmentIntegrityPreset(res.locals.assessment.id)
@@ -91,6 +111,7 @@ export default function ({ publicQuestionEndpoint }: { publicQuestionEndpoint: b
           integrityPreset,
           courseInstanceId,
           expectedFiles,
+          gradeSubmit,
           resLocals: res.locals,
         }),
       );

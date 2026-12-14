@@ -300,7 +300,7 @@ onDocumentReady(function () {
         const sig = `${expectedNames}|${extraNames}`;
         if (sig !== wrongFileDismissedSig) {
           wrongFileBanner.dataset.sig = sig;
-          wrongFileText.textContent = `توجه: فایل هدف تمرین (${expectedNames}) هنوز خالی است، اما کد شما در فایل «${extraNames}» پیدا شد! برای داوری شدن، کد را به «${expectedNames}» منتقل و ذخیره کنید.`;
+          wrongFileText.textContent = `کد شما در فایل «${extraNames}» ذخیره شده اما «${expectedNames}» خالی است. برای تصحیح، کد را به «${expectedNames}» منتقل و ذخیره کنید.`;
           wrongFileBanner.classList.remove('d-none');
         }
       } else {
@@ -323,6 +323,10 @@ onDocumentReady(function () {
   const integrityNoticeEnabled = document.body.getAttribute('data-integrity-notice') === 'true';
   const integrityPreset = document.body.getAttribute('data-integrity-preset') ?? 'standard_homework';
   const courseInstanceId = document.body.getAttribute('data-course-instance-id') ?? 'default';
+  const expectedFilesAttr = (document.body.getAttribute('data-expected-files') ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
   const NOTICE_ACK_KEY = `pl_ws_integrity_notice_ack_v2:${courseInstanceId}`;
   const PASTE_NUDGE_THRESHOLD_CHARS = 200;
   const PASTE_NUDGE_COOLDOWN_MS = 120_000;
@@ -371,8 +375,8 @@ onDocumentReady(function () {
     lastPasteNudgeAt = now;
     pasteNudgeTextEl.textContent =
       integrityPreset === 'ai_assisted_allowed'
-        ? `قطعه کد بزرگی جای‌گذاری شد (${chars} کاراکتر). حتماً منطق خط‌به‌خط آن را مرور و تست کنید تا در ارزیابی درک کد آمادگی کامل داشته باشید.`
-        : `قطعه کد بزرگی جای‌گذاری شد (${chars} کاراکتر). اگر از منبعی یا هوش مصنوعی ایده گرفته‌اید، حتماً منطق آن را خودتان بازنویسی کرده و درک کنید تا در بررسی اصالت مشکلی پیش نیاید.`;
+        ? `قطعه کد بزرگی جای‌گذاری شد (${chars} کاراکتر). منطق خط‌به‌خط آن را مرور و تست کنید.`
+        : `قطعه کد بزرگی جای‌گذاری شد (${chars} کاراکتر). یادتان باشد کد نهایی باید با درک و نگارش خودتان باشد.`;
     pasteNudgeEl.classList.remove('d-none');
     if (pasteNudgeTimer !== null) window.clearTimeout(pasteNudgeTimer);
     pasteNudgeTimer = window.setTimeout(hidePasteNudge, 9_000);
@@ -559,7 +563,7 @@ onDocumentReady(function () {
             workspaceFrame.src = getWorkspaceContainerUrl();
           }, proxyRetryCount * 2000);
         } else {
-          setMessage('ارتباط پروکسی با محیط کاری ابری برقرار نشد. لطفاً دکمه راه‌اندازی مجدد را بزنید.');
+          setMessage('ارتباط با محیط کاری برقرار نشد. «راه‌اندازی مجدد» را بزنید.');
           setFrameVisible('failed');
         }
         return;
@@ -567,6 +571,33 @@ onDocumentReady(function () {
 
       proxyRetryCount = 0;
       void pollFileStatus();
+
+      // Open the primary target file automatically on initial load if no editor tab is open.
+      if (expectedFilesAttr.length > 0) {
+        const targetName = expectedFilesAttr[0].split('/').pop() ?? expectedFilesAttr[0];
+        let attempts = 0;
+        const autoOpenTimer = window.setInterval(() => {
+          attempts += 1;
+          try {
+            if (iframeDoc.querySelector('.tabs-container .tab') || attempts > 15) {
+              window.clearInterval(autoOpenTimer);
+              return;
+            }
+            const rows = iframeDoc.querySelectorAll('.monaco-list-row');
+            for (const row of rows) {
+              const aria = row.getAttribute('aria-label') ?? '';
+              const labelText = row.querySelector('.label-name')?.textContent?.trim() ?? '';
+              if (labelText === targetName || aria === targetName || aria.startsWith(`${targetName},`)) {
+                if (row instanceof HTMLElement) row.click();
+                window.clearInterval(autoOpenTimer);
+                return;
+              }
+            }
+          } catch {
+            window.clearInterval(autoOpenTimer);
+          }
+        }, 500);
+      }
 
       const handleCopyOrCut = (event: ClipboardEvent) => {
         const fromClip = event.clipboardData?.getData('text') ?? '';
@@ -649,4 +680,44 @@ onDocumentReady(function () {
       // Ignore cross-origin or transient iframe access errors.
     }
   });
+
+  const directSubmitBtn = document.getElementById('ws-direct-submit-btn') as HTMLButtonElement | null;
+  const directSubmitForm = document.getElementById(
+    'ws-direct-submit-form',
+  ) as HTMLFormElement | null;
+  if (directSubmitBtn && directSubmitForm) {
+    const defaultLabel = directSubmitBtn.innerHTML;
+    directSubmitBtn.addEventListener('click', () => {
+      directSubmitBtn.disabled = true;
+      directSubmitBtn.textContent = 'در حال ذخیره...';
+      try {
+        const iframeDoc = workspaceFrame.contentDocument;
+        iframeDoc?.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 's',
+            code: 'KeyS',
+            ctrlKey: !isMac,
+            metaKey: isMac,
+            bubbles: true,
+          }),
+        );
+      } catch {
+        // Ignore transient iframe access error and rely on auto-save + disk check.
+      }
+      window.setTimeout(() => {
+        void pollFileStatus().finally(() => {
+          if (wrongFileBanner && !wrongFileBanner.classList.contains('d-none')) {
+            directSubmitBtn.disabled = false;
+            directSubmitBtn.innerHTML = defaultLabel;
+            return;
+          }
+          directSubmitForm.submit();
+          window.setTimeout(() => {
+            directSubmitBtn.disabled = false;
+            directSubmitBtn.innerHTML = defaultLabel;
+          }, 1500);
+        });
+      }, 600);
+    });
+  }
 });
