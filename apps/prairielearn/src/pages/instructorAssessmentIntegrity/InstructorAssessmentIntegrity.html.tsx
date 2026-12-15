@@ -4968,7 +4968,7 @@ export function InstructorAssessmentIntegrity({
                 >
                   {questionOptions.map((qOpt) => (
                     <option key={qOpt.question_id} value={qOpt.question_id}>
-                      {qOpt.qid} {qOpt.title ? `— ${qOpt.title}` : ''}
+                      {qOpt.qid} {qOpt.question_title ? `— ${qOpt.question_title}` : ''}
                     </option>
                   ))}
                 </Form.Select>
