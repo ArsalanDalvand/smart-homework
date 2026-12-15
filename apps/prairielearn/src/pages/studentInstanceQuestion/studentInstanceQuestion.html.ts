@@ -37,10 +37,10 @@ import type {
   SubmissionKudosItem,
 } from '../../lib/student-phase3.js';
 import {
-  formatMemoryKb,
-  formatRuntimeMs,
   type QuestionEfficiencyComparison,
   type QuestionEfficiencyCrowns,
+  formatMemoryKb,
+  formatRuntimeMs,
 } from '../../lib/submission-efficiency.js';
 import { CalculatorSettingsSchema } from '../../schemas/infoAssessment.js';
 
