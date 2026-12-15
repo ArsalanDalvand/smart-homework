@@ -660,6 +660,130 @@ def _inspect_source_style_and_hints(
     return min(30, penalty), candidates
 
 
+_ADVANCED_STDLIB_MODULES = frozenset({
+    "itertools",
+    "functools",
+    "collections",
+    "re",
+    "heapq",
+    "bisect",
+    "typing",
+    "dataclasses",
+    "enum",
+    "pathlib",
+    "operator",
+    "contextlib",
+    "asyncio",
+})
+
+
+def detect_python_constructs(sources: list[str]) -> list[dict[str, Any]]:
+    """Detect Python language constructs present in student sources with first line number."""
+    first_lines: dict[str, int] = {}
+
+    def _record(code: str, lineno: int) -> None:
+        ln = max(1, int(lineno or 1))
+        if code not in first_lines or ln < first_lines[code]:
+            first_lines[code] = ln
+
+    for src in sources:
+        try:
+            tree = ast.parse(src)
+        except SyntaxError:
+            continue
+
+        for node in ast.walk(tree):
+            lineno = getattr(node, "lineno", 1)
+            if isinstance(node, (ast.For, ast.AsyncFor)):
+                _record("for_loop", lineno)
+            elif isinstance(node, ast.While):
+                _record("while_loop", lineno)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                _record("function_def", lineno)
+                if node.returns is not None or any(
+                    a.annotation is not None for a in node.args.args
+                ):
+                    _record("type_hints", lineno)
+                if (
+                    node.body
+                    and isinstance(node.body[0], ast.Expr)
+                    and isinstance(node.body[0].value, ast.Constant)
+                    and isinstance(node.body[0].value.value, str)
+                    and len(node.body[0].value.value.strip()) >= 20
+                ):
+                    _record("docstring", getattr(node.body[0], "lineno", lineno))
+                for sub in ast.walk(node):
+                    if (
+                        isinstance(sub, ast.Call)
+                        and isinstance(sub.func, ast.Name)
+                        and sub.func.id == node.name
+                    ):
+                        _record("recursion", getattr(sub, "lineno", lineno))
+            elif isinstance(node, ast.ClassDef):
+                _record("class_def", lineno)
+            elif isinstance(node, ast.Import):
+                _record("import_stmt", lineno)
+                for alias in node.names:
+                    mod_root = alias.name.split(".")[0]
+                    if mod_root in _ADVANCED_STDLIB_MODULES:
+                        _record("advanced_stdlib", lineno)
+            elif isinstance(node, ast.ImportFrom):
+                if node.module != "__future__":
+                    _record("import_stmt", lineno)
+                    mod_root = (node.module or "").split(".")[0]
+                    if mod_root == "sys" and any(a.name == "stdin" for a in node.names):
+                        _record("sys_stdin", lineno)
+                    elif mod_root in _ADVANCED_STDLIB_MODULES:
+                        _record("advanced_stdlib", lineno)
+            elif isinstance(node, ast.Try):
+                _record("try_except", lineno)
+            elif isinstance(
+                node, (ast.ListComp, ast.DictComp, ast.SetComp, ast.GeneratorExp)
+            ):
+                _record("comprehension", lineno)
+            elif isinstance(node, ast.Lambda):
+                _record("lambda", lineno)
+            elif isinstance(node, ast.NamedExpr):
+                _record("walrus", lineno)
+            elif isinstance(node, ast.AnnAssign):
+                _record("type_hints", lineno)
+            elif isinstance(node, ast.FormattedValue) and node.format_spec is not None:
+                _record("fstring_format", lineno)
+            elif isinstance(node, ast.List):
+                _record("list_type", lineno)
+            elif isinstance(node, (ast.Dict, ast.Set)):
+                _record("dict_set_type", lineno)
+            elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
+                if node.slice.step is not None:
+                    _record("slicing_step", lineno)
+            elif isinstance(node, ast.If):
+                if (
+                    isinstance(node.test, ast.Compare)
+                    and isinstance(node.test.left, ast.Name)
+                    and node.test.left.id == "__name__"
+                ):
+                    _record("main_guard", lineno)
+            elif isinstance(node, ast.Attribute):
+                if (
+                    isinstance(node.value, ast.Name)
+                    and node.value.id == "sys"
+                    and node.attr == "stdin"
+                ):
+                    _record("sys_stdin", lineno)
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                if node.func.id == "open":
+                    _record("file_io", lineno)
+                elif node.func.id == "list":
+                    _record("list_type", lineno)
+                elif node.func.id in ("dict", "set"):
+                    _record("dict_set_type", lineno)
+
+    return sorted(
+        [{"code": code, "line": ln} for code, ln in first_lines.items()],
+        key=lambda item: (item["line"], item["code"]),
+    )
+
+
 def analyze_python_sources(
     sources: list[str], *, use_ruff: bool = True
 ) -> dict[str, Any]:
@@ -735,6 +859,7 @@ def analyze_python_sources(
         "function_count": function_count,
         "style_penalty": min(30, style_penalty),
         "hints": deduped_hints,
+        "detected_constructs": detect_python_constructs(sources),
     }
 
 

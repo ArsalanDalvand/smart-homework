@@ -5,6 +5,7 @@ RUN uv pip install --system --no-cache ruff && ruff --version
 RUN mkdir -p /opt/iust_grader && chmod 0755 /opt/iust_grader
 COPY --chmod=0644 pl_efficiency_metrics.py /opt/iust_grader/pl_efficiency_metrics.py
 COPY --chmod=0644 pl_benchmark.py /opt/iust_grader/pl_benchmark.py
+COPY --chmod=0644 pl_syllabus_guard.py /opt/iust_grader/pl_syllabus_guard.py
 COPY --chmod=0644 sitecustomize.py /opt/iust_grader/sitecustomize.py
 
 # Install sitecustomize.py into both system Python and pytest virtualenv site-packages

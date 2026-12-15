@@ -9,8 +9,10 @@ from pl_benchmark import benchmark_callable, benchmark_script
 from pl_efficiency_metrics import (
     aggregate_runtimes_ms,
     analyze_python_sources,
+    detect_python_constructs,
     merge_metrics_into_results,
 )
+from pl_syllabus_guard import check_syllabus_constructs
 
 
 def test_analyze_python_sources_computes_clean_and_nested_metrics() -> None:
@@ -245,3 +247,37 @@ def test_benchmark_helpers_and_merge_roundtrip(tmp_path: Path) -> None:
     assert merged["peak_memory_kb"] >= 1
     assert merged["code_metrics"]["sloc"] == 2
     assert merged["code_metrics"]["style_penalty"] == 0
+    assert isinstance(merged["code_metrics"]["detected_constructs"], list)
+
+
+def test_detect_constructs_and_syllabus_guard(tmp_path: Path) -> None:
+    code = """import math
+
+def fact(n):
+    nums = [1, 2, 3]
+    rev = nums[::-1]
+    for x in rev:
+        if x == n:
+            return fact(n - 1)
+    while False:
+        break
+    return len(nums)
+"""
+    detected = detect_python_constructs([code])
+    by_code = {item["code"]: item["line"] for item in detected}
+    assert by_code["import_stmt"] == 1
+    assert by_code["function_def"] == 3
+    assert by_code["list_type"] == 4
+    assert by_code["slicing_step"] == 5
+    assert by_code["for_loop"] == 6
+    assert by_code["recursion"] == 8
+    assert by_code["while_loop"] == 9
+
+    sol = tmp_path / "solution.py"
+    sol.write_text(code, encoding="utf-8")
+    warnings = check_syllabus_constructs(
+        sol, stage="s1_conditionals", allow=["import_stmt"]
+    )
+    assert any("حلقه for" in w and "خط 6" in w for w in warnings)
+    assert any("حلقه while" in w and "خط 9" in w for w in warnings)
+    assert not any("ایمپورت" in w for w in warnings)
