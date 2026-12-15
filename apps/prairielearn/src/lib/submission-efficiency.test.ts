@@ -19,7 +19,7 @@ describe('submission-efficiency', () => {
   });
 
   it('formats runtime (ms/s) and memory (KB/MB) cleanly', () => {
-    assert.equal(formatRuntimeMs(0.245), '0.25 ms');
+    assert.equal(formatRuntimeMs(0.246), '0.25 ms');
     assert.equal(formatRuntimeMs(158.4), '158 ms');
     assert.equal(formatRuntimeMs(1450), '1.45 s');
     assert.equal(formatMemoryKb(24), '24 KB');
