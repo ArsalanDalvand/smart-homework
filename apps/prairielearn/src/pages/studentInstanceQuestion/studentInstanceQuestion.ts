@@ -9,6 +9,7 @@ import { IdSchema } from '@prairielearn/zod';
 
 import checkPlanGrantsForQuestion from '../../ee/middlewares/checkPlanGrantsForQuestion.js';
 import { gradeAssessmentInstance } from '../../lib/assessment.js';
+import { getAssessmentSyllabusPolicy } from '../../lib/assessment-integrity.js';
 import { canDeleteAssessmentInstance } from '../../lib/assessment.shared.js';
 import { getQuestionCopyTargets } from '../../lib/copy-content.js';
 import { type File } from '../../lib/db-types.js';
@@ -16,6 +17,10 @@ import { features } from '../../lib/features/index.js';
 import { deleteFile, uploadFile } from '../../lib/file-store.js';
 import { getQuestionGroupPermissions } from '../../lib/groups.js';
 import { idsEqual } from '../../lib/id.js';
+import {
+  matchSyllabusViolations,
+  resolveEffectiveDisallowedConstructs,
+} from '../../lib/integrity/syllabus-constructs.js';
 import { reportIssueFromForm } from '../../lib/issues.js';
 import { getAndRenderVariant, renderPanelsForSubmission } from '../../lib/question-render.js';
 import { processSubmission } from '../../lib/question-submission.js';
@@ -590,6 +595,21 @@ router.get(
       !res.locals.authz_data.authn_has_course_instance_permission_view;
 
     const isExternalCodingQuestion = res.locals.question.grading_method === 'External';
+    const latestFeedbackResults =
+      latestSub?.feedback &&
+      typeof latestSub.feedback === 'object' &&
+      'results' in latestSub.feedback &&
+      latestSub.feedback.results &&
+      typeof latestSub.feedback.results === 'object'
+        ? (latestSub.feedback.results as Record<string, unknown>)
+        : null;
+    const latestCodeMetrics =
+      latestFeedbackResults?.code_metrics && typeof latestFeedbackResults.code_metrics === 'object'
+        ? (latestFeedbackResults.code_metrics as Record<string, unknown>)
+        : null;
+    const parsedLatestConstructs = z
+      .array(z.object({ code: z.string(), line: z.coerce.number().int().default(1) }))
+      .safeParse(latestCodeMetrics?.detected_constructs);
 
     const [
       questionStatsMap,
@@ -600,6 +620,7 @@ router.get(
       spotlightSolutions,
       integrityPreset,
       efficiencyBundle,
+      syllabusPolicy,
     ] = await Promise.all([
       questionStatsEnabled
         ? getAssessmentQuestionStats({
@@ -648,7 +669,25 @@ router.get(
       isHomework && isExternalCodingQuestion
         ? getCourseEfficiencyBundle(res.locals.course_instance.id).catch(() => null)
         : Promise.resolve(null),
+      isHomework && isExternalCodingQuestion && (isCurrentQuestionSolved || latestSub !== null)
+        ? getAssessmentSyllabusPolicy(res.locals.assessment.id).catch(() => null)
+        : Promise.resolve(null),
     ]);
+
+    const detectedConstructs =
+      (parsedLatestConstructs.success && parsedLatestConstructs.data.length > 0
+        ? parsedLatestConstructs.data
+        : efficiencyComparison?.detectedConstructs) ?? [];
+    const syllabusWarnings = syllabusPolicy
+      ? matchSyllabusViolations(
+          detectedConstructs,
+          resolveEffectiveDisallowedConstructs(
+            syllabusPolicy.allowedConstructs,
+            syllabusPolicy.disallowedConstructs,
+            syllabusPolicy.questionConstructOverrides[res.locals.question.id] ?? null,
+          ),
+        )
+      : [];
 
     const questionStat = questionStatsMap?.get(res.locals.assessment_question.id) ?? null;
     const isAssessmentCompleted =
@@ -746,6 +785,7 @@ router.get(
           taKudosEnabled && idsEqual(res.locals.user.id, res.locals.authn_user.id),
         showFileEditorIntegrityNotice,
         integrityPreset,
+        syllabusWarnings,
       }),
     );
   }),

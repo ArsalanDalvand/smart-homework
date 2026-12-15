@@ -39,21 +39,14 @@ import type {
   ScoreFactor,
   ScoringPreset,
 } from '../../lib/integrity/scoring.js';
+import {
+  type QuestionConstructOverridesMap,
+  SYLLABUS_CONSTRUCT_LABELS,
+  SYLLABUS_CONSTRUCT_OPTIONS,
+  SYLLABUS_STAGE_PRESETS,
+} from '../../lib/integrity/syllabus-constructs.js';
 
 const LARGE_JUMP_CHARS = 80;
-
-const SYLLABUS_CONSTRUCT_OPTIONS: { code: string; label: string }[] = [
-  { code: 'type_hints', label: 'Type Hints' },
-  { code: 'docstring', label: 'داک‌استرینگ رسمی' },
-  { code: 'main_guard', label: "if __name__ == '__main__'" },
-  { code: 'comprehension', label: 'Comprehension' },
-  { code: 'lambda', label: 'lambda' },
-  { code: 'try_except', label: 'try / except' },
-  { code: 'sys_stdin', label: 'sys.stdin' },
-  { code: 'advanced_stdlib', label: 'کتابخانه‌های پیشرفته (itertools/re/...)' },
-  { code: 'walrus', label: 'عملگر := (Walrus)' },
-  { code: 'fstring_format', label: 'قالب‌بندی پیشرفته f-string' },
-];
 
 const SIGNAL_REVIEW_LABELS: Record<SignalReviewStatus, { label: string; bg: string }> = {
   unreviewed: { label: 'بررسی‌نشده', bg: 'secondary' },
@@ -1436,6 +1429,7 @@ export function InstructorAssessmentIntegrity({
   scoringPreset: initialScoringPreset = 'standard_homework',
   allowedConstructs: initialAllowedConstructs = [],
   disallowedConstructs: initialDisallowedConstructs = [],
+  questionConstructOverrides: initialQuestionConstructOverrides = {},
   baselineStatus = { baseline_assessments: 0, analyzed_baseline_assessments: 0 },
   latestRun,
   activeRun: initialActiveRun = null,
@@ -1463,6 +1457,7 @@ export function InstructorAssessmentIntegrity({
   scoringPreset?: ScoringPreset;
   allowedConstructs?: string[];
   disallowedConstructs?: string[];
+  questionConstructOverrides?: QuestionConstructOverridesMap;
   baselineStatus?: { baseline_assessments: number; analyzed_baseline_assessments: number };
   latestRun: LatestRunInfo | null;
   activeRun?: ActiveRunInfo | null;
@@ -1504,6 +1499,11 @@ export function InstructorAssessmentIntegrity({
   const [allowedConstructs, setAllowedConstructs] = useState<string[]>(initialAllowedConstructs);
   const [disallowedConstructs, setDisallowedConstructs] = useState<string[]>(
     initialDisallowedConstructs,
+  );
+  const [questionConstructOverrides, setQuestionConstructOverrides] =
+    useState<QuestionConstructOverridesMap>(initialQuestionConstructOverrides);
+  const [overrideQuestionId, setOverrideQuestionId] = useState<string>(
+    questionOptions[0]?.question_id ?? '',
   );
   const [savingBaseline, setSavingBaseline] = useState(false);
   const [questionFilter, setQuestionFilter] = useState<string>('all');
@@ -1899,6 +1899,7 @@ export function InstructorAssessmentIntegrity({
           scoring_preset: scoringPreset,
           allowed_constructs: allowedConstructs,
           disallowed_constructs: disallowedConstructs,
+          question_construct_overrides: questionConstructOverrides,
         }),
       });
       if (res.ok) {
@@ -4878,6 +4879,28 @@ export function InstructorAssessmentIntegrity({
               onChange={(e) => setIsBaseline(e.target.checked)}
             />
 
+            <div className="mb-3 p-2 bg-body-tertiary rounded border">
+              <div className="small fw-semibold mb-2">
+                تنظیم سریع بر اساس مرحله سرفصل تدریس‌شده تا این تمرین:
+              </div>
+              <div className="d-flex flex-wrap gap-1">
+                {SYLLABUS_STAGE_PRESETS.map((preset) => (
+                  <Button
+                    key={preset.id}
+                    size="sm"
+                    variant="outline-secondary"
+                    title={preset.description}
+                    onClick={() => {
+                      setAllowedConstructs([...preset.allowed]);
+                      setDisallowedConstructs([...preset.disallowed]);
+                    }}
+                  >
+                    {preset.label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+
             <h4 className="small fw-semibold mb-2">
               ساختارهای تدریس‌شده / مجاز در این تکلیف (معاف از جریمه AI/سرفصل):
             </h4>
@@ -4906,7 +4929,7 @@ export function InstructorAssessmentIntegrity({
             </div>
 
             <h4 className="small fw-semibold mb-2 text-danger">
-              ساختارهای ممنوعه / تدریس‌نشده (پرچم‌گذاری ویژه در صورت استفاده):
+              ساختارهای ممنوعه / تدریس‌نشده (هشدار به دانشجو + گزارش در پنل استاد):
             </h4>
             <div className="d-flex flex-wrap gap-3 mb-3">
               {SYLLABUS_CONSTRUCT_OPTIONS.map((opt) => {
@@ -4931,6 +4954,144 @@ export function InstructorAssessmentIntegrity({
                 );
               })}
             </div>
+
+            {questionOptions.length > 0 && (
+              <div className="border-top pt-3 mb-3">
+                <h4 className="small fw-semibold mb-2">
+                  تنظیمات اختصاصی هر سوال (استثناء روی قانون کلی تمرین):
+                </h4>
+                <Form.Select
+                  size="sm"
+                  className="mb-2"
+                  value={overrideQuestionId}
+                  onChange={(e) => setOverrideQuestionId(e.target.value)}
+                >
+                  {questionOptions.map((qOpt) => (
+                    <option key={qOpt.question_id} value={qOpt.question_id}>
+                      {qOpt.qid} {qOpt.title ? `— ${qOpt.title}` : ''}
+                    </option>
+                  ))}
+                </Form.Select>
+                {overrideQuestionId &&
+                  run(() => {
+                    const cur = questionConstructOverrides[overrideQuestionId] ?? {
+                      allowed: [],
+                      disallowed: [],
+                    };
+                    const setCur = (next: { allowed: string[]; disallowed: string[] }) => {
+                      setQuestionConstructOverrides((prev) => {
+                        const copy = { ...prev };
+                        if (next.allowed.length === 0 && next.disallowed.length === 0) {
+                          delete copy[overrideQuestionId];
+                        } else {
+                          copy[overrideQuestionId] = next;
+                        }
+                        return copy;
+                      });
+                    };
+                    return (
+                      <div className="p-2 bg-body-tertiary rounded border small">
+                        <div className="fw-semibold text-success mb-1">
+                          مجاز فقط برای این سوال:
+                        </div>
+                        <div className="d-flex flex-wrap gap-2 mb-2">
+                          {SYLLABUS_CONSTRUCT_OPTIONS.map((opt) => (
+                            <Form.Check
+                              key={`q-allow-${opt.code}`}
+                              type="checkbox"
+                              id={`q-allow-${overrideQuestionId}-${opt.code}`}
+                              label={opt.label}
+                              checked={cur.allowed.includes(opt.code)}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setCur({
+                                    allowed: [...new Set([...cur.allowed, opt.code])],
+                                    disallowed: cur.disallowed.filter((c) => c !== opt.code),
+                                  });
+                                } else {
+                                  setCur({
+                                    allowed: cur.allowed.filter((c) => c !== opt.code),
+                                    disallowed: cur.disallowed,
+                                  });
+                                }
+                              }}
+                            />
+                          ))}
+                        </div>
+                        <div className="fw-semibold text-danger mb-1">
+                          ممنوع فقط برای این سوال:
+                        </div>
+                        <div className="d-flex flex-wrap gap-2">
+                          {SYLLABUS_CONSTRUCT_OPTIONS.map((opt) => (
+                            <Form.Check
+                              key={`q-disallow-${opt.code}`}
+                              type="checkbox"
+                              id={`q-disallow-${overrideQuestionId}-${opt.code}`}
+                              label={opt.label}
+                              checked={cur.disallowed.includes(opt.code)}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setCur({
+                                    allowed: cur.allowed.filter((c) => c !== opt.code),
+                                    disallowed: [...new Set([...cur.disallowed, opt.code])],
+                                  });
+                                } else {
+                                  setCur({
+                                    allowed: cur.allowed,
+                                    disallowed: cur.disallowed.filter((c) => c !== opt.code),
+                                  });
+                                }
+                              }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                {Object.keys(questionConstructOverrides).length > 0 && (
+                  <div className="mt-2 d-flex flex-wrap gap-2">
+                    {Object.entries(questionConstructOverrides).map(([qidKey, ov]) => {
+                      const qMeta = questionOptions.find((o) => o.question_id === qidKey);
+                      const parts: string[] = [];
+                      if (ov.allowed.length > 0) {
+                        parts.push(
+                          `مجاز: ${ov.allowed.map((c) => SYLLABUS_CONSTRUCT_LABELS[c] ?? c).join('، ')}`,
+                        );
+                      }
+                      if (ov.disallowed.length > 0) {
+                        parts.push(
+                          `ممنوع: ${ov.disallowed.map((c) => SYLLABUS_CONSTRUCT_LABELS[c] ?? c).join('، ')}`,
+                        );
+                      }
+                      return (
+                        <Badge
+                          key={qidKey}
+                          bg="secondary"
+                          className="d-inline-flex align-items-center gap-1 fw-normal py-1 px-2"
+                        >
+                          <span>
+                            {qMeta?.qid ?? qidKey}: {parts.join(' | ')}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn-close btn-close-white"
+                            style={{ fontSize: '0.55rem' }}
+                            aria-label="حذف استثناء"
+                            onClick={() => {
+                              setQuestionConstructOverrides((prev) => {
+                                const next = { ...prev };
+                                delete next[qidKey];
+                                return next;
+                              });
+                            }}
+                          />
+                        </Badge>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="d-flex justify-content-end">
               <Button
                 size="sm"

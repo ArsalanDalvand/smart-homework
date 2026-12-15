@@ -5,6 +5,8 @@ import { logger } from '@prairielearn/logger';
 import * as sqldb from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
+import type { DetectedConstructEntry } from './integrity/syllabus-constructs.js';
+
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
 const EFFICIENCY_CACHE_MS = 60 * 1000;
@@ -40,6 +42,7 @@ export interface QuestionEfficiencyComparison {
   metricsVersion: number;
   stylePenalty: number;
   codeHints: string[];
+  detectedConstructs: DetectedConstructEntry[];
   speedHistogram: EfficiencyHistogramBin[] | null;
   personalImprovement: EfficiencyPersonalImprovement | null;
   sloc: number | null;
@@ -105,6 +108,7 @@ const CohortMetricRowSchema = z.object({
   metrics_version: z.coerce.number().int().default(1),
   style_penalty: z.coerce.number().int().default(0),
   code_hints: z.unknown().default([]),
+  detected_constructs: z.unknown().default([]),
 });
 
 const UserHistoryRowSchema = z.object({
@@ -371,13 +375,23 @@ export async function recordSubmissionEfficiencyMetrics({
           .filter((h) => h.length > 0)
           .slice(0, 3)
       : [];
+    const parsedConstructs = z
+      .array(
+        z.object({
+          code: z.string(),
+          line: z.coerce.number().int().default(1),
+        }),
+      )
+      .safeParse(codeMetrics?.detected_constructs);
+    const detectedConstructs = parsedConstructs.success ? parsedConstructs.data : [];
 
     const hasAnyMetric =
       runtimeMs !== null ||
       cpuMs !== null ||
       peakMemoryKb !== null ||
       sloc !== null ||
-      cyclomaticComplexity !== null;
+      cyclomaticComplexity !== null ||
+      detectedConstructs.length > 0;
     if (!hasAnyMetric) return;
 
     const isAccepted = gradable && typeof score === 'number' && score >= 0.9999;
@@ -398,6 +412,7 @@ export async function recordSubmissionEfficiencyMetrics({
       metrics_version: metricsVersion,
       style_penalty: stylePenalty,
       code_hints: JSON.stringify(codeHints),
+      detected_constructs: JSON.stringify(detectedConstructs),
       is_accepted: isAccepted,
     });
 
@@ -493,6 +508,17 @@ export async function getQuestionEfficiencyComparison({
         .filter((h) => h.length > 0)
         .slice(0, 3)
     : [];
+  const parsedDetectedConstructs = z
+    .array(
+      z.object({
+        code: z.string(),
+        line: z.coerce.number().int().default(1),
+      }),
+    )
+    .safeParse(viewer.detected_constructs);
+  const detectedConstructs = parsedDetectedConstructs.success
+    ? parsedDetectedConstructs.data
+    : [];
 
   let personalImprovement: EfficiencyPersonalImprovement | null = null;
   try {
@@ -561,6 +587,7 @@ export async function getQuestionEfficiencyComparison({
     metricsVersion: viewer.metrics_version,
     stylePenalty: viewer.style_penalty,
     codeHints,
+    detectedConstructs,
     speedHistogram,
     personalImprovement,
     sloc: viewer.sloc,

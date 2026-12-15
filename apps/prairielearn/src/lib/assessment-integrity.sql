@@ -7,7 +7,8 @@ SELECT
   COALESCE(ais.is_baseline, FALSE) AS is_baseline,
   COALESCE(ais.scoring_preset, 'standard_homework') AS scoring_preset,
   COALESCE(ais.allowed_constructs_json, '[]'::jsonb) AS allowed_constructs_json,
-  COALESCE(ais.disallowed_constructs_json, '[]'::jsonb) AS disallowed_constructs_json
+  COALESCE(ais.disallowed_constructs_json, '[]'::jsonb) AS disallowed_constructs_json,
+  COALESCE(ais.question_construct_overrides_json, '{}'::jsonb) AS question_construct_overrides_json
 FROM
   assessments AS a
   JOIN course_instances AS ci ON (ci.id = a.course_instance_id)
@@ -35,6 +36,7 @@ INSERT INTO
     scoring_preset,
     allowed_constructs_json,
     disallowed_constructs_json,
+    question_construct_overrides_json,
     updated_by_user_id
   )
 VALUES
@@ -44,6 +46,7 @@ VALUES
     $scoring_preset,
     $allowed_constructs_json,
     $disallowed_constructs_json,
+    $question_construct_overrides_json,
     $updated_by_user_id
   )
 ON CONFLICT (assessment_id) DO UPDATE
@@ -52,6 +55,7 @@ SET
   scoring_preset = EXCLUDED.scoring_preset,
   allowed_constructs_json = EXCLUDED.allowed_constructs_json,
   disallowed_constructs_json = EXCLUDED.disallowed_constructs_json,
+  question_construct_overrides_json = EXCLUDED.question_construct_overrides_json,
   updated_by_user_id = EXCLUDED.updated_by_user_id,
   updated_at = CURRENT_TIMESTAMP;
 
@@ -553,35 +557,35 @@ SELECT
   COALESCE(
     SUM(te.typed_chars) FILTER (
       WHERE
-        te.source_area = 'editor'
+        te.source_area IN ('editor', 'other')
     ),
     0
   )::integer AS total_typed_chars,
   COALESCE(
     SUM(te.backspace_count) FILTER (
       WHERE
-        te.source_area = 'editor'
+        te.source_area IN ('editor', 'other')
     ),
     0
   )::integer AS total_backspaces,
   COALESCE(
     SUM(te.undo_count) FILTER (
       WHERE
-        te.source_area = 'editor'
+        te.source_area IN ('editor', 'other')
     ),
     0
   )::integer AS total_undos,
   COALESCE(
     SUM(te.cursor_nav_count) FILTER (
       WHERE
-        te.source_area = 'editor'
+        te.source_area IN ('editor', 'other')
     ),
     0
   )::integer AS total_cursor_navs,
   COALESCE(
     SUM(te.pause_count_5s) FILTER (
       WHERE
-        te.source_area = 'editor'
+        te.source_area IN ('editor', 'other')
     ),
     0
   )::integer AS total_pauses_5s,

@@ -33,6 +33,7 @@ import {
   whitelistIntegrityPair,
 } from '../../lib/assessment-integrity.js';
 import { assetPath } from '../../lib/assets.js';
+import { QuestionConstructOverridesMapSchema } from '../../lib/integrity/syllabus-constructs.js';
 import { extractPageContext } from '../../lib/client/page-context.js';
 import { buildDeterministicBlindMap } from '../../lib/integrity-blind.shared.js';
 import { formatJalaliFriendly } from '../../lib/jalali.js';
@@ -74,6 +75,7 @@ const SaveSettingsBodySchema = z.object({
   ]),
   allowed_constructs: z.array(z.string().max(64)).max(30).default([]),
   disallowed_constructs: z.array(z.string().max(64)).max(30).default([]),
+  question_construct_overrides: QuestionConstructOverridesMapSchema.default({}),
 });
 
 const SaveQuestionRefBodySchema = z.object({
@@ -123,6 +125,7 @@ router.get(
               scoringPreset={dashboard.scoringPreset}
               allowedConstructs={dashboard.allowedConstructs}
               disallowedConstructs={dashboard.disallowedConstructs}
+              questionConstructOverrides={dashboard.questionConstructOverrides}
               baselineStatus={dashboard.baselineStatus}
               latestRun={
                 dashboard.latestRun
@@ -797,6 +800,7 @@ router.post(
         scoringPreset: parsed.data.scoring_preset,
         allowedConstructs: parsed.data.allowed_constructs,
         disallowedConstructs: parsed.data.disallowed_constructs,
+        questionConstructOverrides: parsed.data.question_construct_overrides,
         updatedByUserId: pageContext.authz_data.authn_user.id,
       });
       res.json({ ok: true });

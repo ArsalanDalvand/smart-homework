@@ -6,6 +6,7 @@ columns
     cpu_ms: double precision
     created_at: timestamp with time zone not null default CURRENT_TIMESTAMP
     cyclomatic_complexity: integer
+    detected_constructs: jsonb not null default '[]'::jsonb
     function_count: integer
     is_accepted: boolean not null default false
     max_nesting_depth: integer

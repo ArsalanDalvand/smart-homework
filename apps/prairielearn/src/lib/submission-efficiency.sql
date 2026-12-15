@@ -42,6 +42,7 @@ INSERT INTO
     metrics_version,
     style_penalty,
     code_hints,
+    detected_constructs,
     is_accepted
   )
 VALUES
@@ -61,6 +62,7 @@ VALUES
     $metrics_version,
     $style_penalty,
     $code_hints::jsonb,
+    $detected_constructs::jsonb,
     $is_accepted
   )
 ON CONFLICT (submission_id) DO UPDATE
@@ -76,6 +78,7 @@ SET
   metrics_version = EXCLUDED.metrics_version,
   style_penalty = EXCLUDED.style_penalty,
   code_hints = EXCLUDED.code_hints,
+  detected_constructs = EXCLUDED.detected_constructs,
   is_accepted = EXCLUDED.is_accepted;
 
 -- BLOCK select_question_efficiency_cohort
@@ -136,6 +139,7 @@ WITH
       sem.metrics_version,
       sem.style_penalty,
       sem.code_hints,
+      sem.detected_constructs,
       sem.created_at
     FROM
       submission_efficiency_metrics AS sem
@@ -182,7 +186,8 @@ SELECT
   bua.function_count,
   bua.metrics_version,
   bua.style_penalty,
-  bua.code_hints
+  bua.code_hints,
+  bua.detected_constructs
 FROM
   best_user_accepted AS bua;
 

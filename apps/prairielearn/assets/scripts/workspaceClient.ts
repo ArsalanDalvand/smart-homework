@@ -438,9 +438,14 @@ onDocumentReady(function () {
   };
 
   const classifyTargetArea = (target: EventTarget | null): SourceArea => {
-    const el = target instanceof Element ? target : null;
+    // Target originates inside the embedded code-server iframe Window, so
+    // `instanceof Element` against the parent Window always returns false.
+    const el =
+      target && typeof (target as { closest?: unknown }).closest === 'function'
+        ? (target as Element)
+        : null;
     if (!el) return 'other';
-    if (el.closest('.monaco-editor')) return 'editor';
+    if (el.closest('.monaco-editor, .view-lines, .inputarea')) return 'editor';
     if (el.closest('.xterm')) return 'terminal';
     return 'other';
   };

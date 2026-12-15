@@ -25,6 +25,10 @@ import {
 } from './integrity/scoring.js';
 import { aggregateBaselineProfiles, computeStylometryDrift } from './integrity/stylometry-drift.js';
 import {
+  type QuestionConstructOverridesMap,
+  QuestionConstructOverridesMapSchema,
+} from './integrity/syllabus-constructs.js';
+import {
   computeAppendOnlyRatio,
   computeMaxBurstPaste60s,
 } from './integrity/telemetry-heuristics.js';
@@ -921,6 +925,7 @@ async function executeAssessmentIntegrityRun({
         scoring_preset: ScoringPresetSchema.default('standard_homework'),
         allowed_constructs_json: z.array(z.string()).default([]),
         disallowed_constructs_json: z.array(z.string()).default([]),
+        question_construct_overrides_json: QuestionConstructOverridesMapSchema.default({}),
       }),
     ),
     sqldb.queryRows(
@@ -1297,6 +1302,7 @@ async function executeAssessmentIntegrityRun({
       module_number: moduleRow?.module_number ?? null,
       allowed_constructs: moduleRow?.allowed_constructs_json ?? [],
       disallowed_constructs: moduleRow?.disallowed_constructs_json ?? [],
+      question_construct_overrides: moduleRow?.question_construct_overrides_json ?? {},
       questions: analyzerQuestions,
     },
     PythonAnalyzerOutputSchema,
@@ -1869,12 +1875,34 @@ export async function setAssessmentBaselineFlag({
   });
 }
 
+export async function getAssessmentSyllabusPolicy(assessmentId: string): Promise<{
+  allowedConstructs: string[];
+  disallowedConstructs: string[];
+  questionConstructOverrides: QuestionConstructOverridesMap;
+}> {
+  const row = await sqldb.queryOptionalRow(
+    sql.select_assessment_module_name,
+    { assessment_id: assessmentId },
+    z.object({
+      allowed_constructs_json: z.array(z.string()).default([]),
+      disallowed_constructs_json: z.array(z.string()).default([]),
+      question_construct_overrides_json: QuestionConstructOverridesMapSchema.default({}),
+    }),
+  );
+  return {
+    allowedConstructs: row?.allowed_constructs_json ?? [],
+    disallowedConstructs: row?.disallowed_constructs_json ?? [],
+    questionConstructOverrides: row?.question_construct_overrides_json ?? {},
+  };
+}
+
 export async function saveAssessmentIntegritySettings({
   assessmentId,
   isBaseline,
   scoringPreset,
   allowedConstructs,
   disallowedConstructs,
+  questionConstructOverrides,
   updatedByUserId,
 }: {
   assessmentId: string;
@@ -1882,6 +1910,7 @@ export async function saveAssessmentIntegritySettings({
   scoringPreset: ScoringPreset;
   allowedConstructs: string[];
   disallowedConstructs: string[];
+  questionConstructOverrides: QuestionConstructOverridesMap;
   updatedByUserId: string;
 }): Promise<void> {
   await sqldb.execute(sql.upsert_assessment_integrity_settings, {
@@ -1890,6 +1919,7 @@ export async function saveAssessmentIntegritySettings({
     scoring_preset: scoringPreset,
     allowed_constructs_json: JSON.stringify(allowedConstructs),
     disallowed_constructs_json: JSON.stringify(disallowedConstructs),
+    question_construct_overrides_json: JSON.stringify(questionConstructOverrides),
     updated_by_user_id: updatedByUserId,
   });
 }
@@ -2058,6 +2088,7 @@ export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
         scoring_preset: ScoringPresetSchema.default('standard_homework'),
         allowed_constructs_json: z.array(z.string()).default([]),
         disallowed_constructs_json: z.array(z.string()).default([]),
+        question_construct_overrides_json: QuestionConstructOverridesMapSchema.default({}),
       }),
     ),
     sqldb.queryOptionalRow(
@@ -2204,6 +2235,7 @@ export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
       scoringPreset: metaRow?.scoring_preset ?? 'standard_homework',
       allowedConstructs: metaRow?.allowed_constructs_json ?? [],
       disallowedConstructs: metaRow?.disallowed_constructs_json ?? [],
+      questionConstructOverrides: metaRow?.question_construct_overrides_json ?? {},
       baselineStatus,
       latestRun: null,
       activeRun,
@@ -2252,6 +2284,7 @@ export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
     scoringPreset: metaRow?.scoring_preset ?? 'standard_homework',
     allowedConstructs: metaRow?.allowed_constructs_json ?? [],
     disallowedConstructs: metaRow?.disallowed_constructs_json ?? [],
+    questionConstructOverrides: metaRow?.question_construct_overrides_json ?? {},
     baselineStatus,
     latestRun,
     activeRun,

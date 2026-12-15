@@ -521,6 +521,38 @@ print(calculate_discounted_price(100, 12))
         qs_simple = generate_oral_defense_questions(simple)
         self.assertTrue(any(q["line"] >= 3 for q in qs_simple))
 
+    def test_disallowed_loops_and_question_construct_overrides(self) -> None:
+        loop_code = "total = 0\nfor i in range(5):\n    total += i\nwhile total > 0:\n    total -= 1\n"
+        res = analyze(
+            {
+                "module_number": 1,
+                "disallowed_constructs": ["for_loop", "while_loop"],
+                "question_construct_overrides": {
+                    "51": {"allowed": ["for_loop"], "disallowed": ["import_stmt"]},
+                },
+                "questions": [
+                    {
+                        "question_id": "50",
+                        "submissions": [{"user_id": "1", "submission_id": "1", "score": 1, "code": loop_code}],
+                    },
+                    {
+                        "question_id": "51",
+                        "submissions": [
+                            {"user_id": "1", "submission_id": "2", "score": 1, "code": "import math\n" + loop_code}
+                        ],
+                    },
+                ],
+            }
+        )
+        q50_codes = {s["code"] for s in res["ai_signals"]["50"]["1"]}
+        self.assertIn("for_loop", q50_codes)
+        self.assertIn("while_loop", q50_codes)
+
+        q51_codes = {s["code"] for s in res["ai_signals"]["51"]["1"]}
+        self.assertNotIn("for_loop", q51_codes)
+        self.assertIn("while_loop", q51_codes)
+        self.assertIn("import_stmt", q51_codes)
+
 
 if __name__ == "__main__":
     unittest.main()

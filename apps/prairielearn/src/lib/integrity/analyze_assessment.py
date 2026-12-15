@@ -918,10 +918,27 @@ def _detect_ai_signals(
     fstring_fmt_line = 0
     nested_ternary_line = 0
     star_unpack_line = 0
+    for_loop_line = 0
+    while_loop_line = 0
+    function_def_line = 0
+    recursion_line = 0
+    class_def_line = 0
+    import_stmt_line = 0
+    file_io_line = 0
+    list_type_line = 0
+    dict_set_type_line = 0
+    slicing_step_line = 0
 
     for node in ast.walk(tree):
         lineno = getattr(node, "lineno", 0)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        if isinstance(node, (ast.For, ast.AsyncFor)):
+            for_loop_line = for_loop_line or lineno
+        elif isinstance(node, ast.While):
+            while_loop_line = while_loop_line or lineno
+        elif isinstance(node, ast.ClassDef):
+            class_def_line = class_def_line or lineno
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function_def_line = function_def_line or lineno
             if node.returns is not None:
                 type_hint_count += 1
                 type_hint_line = type_hint_line or lineno
@@ -929,6 +946,13 @@ def _detect_ai_signals(
                 if a.annotation is not None:
                     type_hint_count += 1
                     type_hint_line = type_hint_line or lineno
+            for sub in ast.walk(node):
+                if (
+                    isinstance(sub, ast.Call)
+                    and isinstance(sub.func, ast.Name)
+                    and sub.func.id == node.name
+                ):
+                    recursion_line = recursion_line or getattr(sub, "lineno", lineno)
             if (
                 node.body
                 and isinstance(node.body[0], ast.Expr)
@@ -972,6 +996,8 @@ def _detect_ai_signals(
             ):
                 sys_stdin_line = sys_stdin_line or lineno
         elif isinstance(node, ast.ImportFrom):
+            if node.module != "__future__":
+                import_stmt_line = import_stmt_line or lineno
             mod_root = (node.module or "").split(".")[0]
             if mod_root == "sys" and any(a.name == "stdin" for a in node.names):
                 sys_stdin_line = sys_stdin_line or lineno
@@ -981,6 +1007,7 @@ def _detect_ai_signals(
                 advanced_stdlib_names.add(mod_root)
                 advanced_stdlib_line = advanced_stdlib_line or lineno
         elif isinstance(node, ast.Import):
+            import_stmt_line = import_stmt_line or lineno
             for alias in node.names:
                 mod_root = alias.name.split(".")[0]
                 if mod_root == "typing" and "typing" not in starter_imports:
@@ -988,6 +1015,20 @@ def _detect_ai_signals(
                 elif mod_root in ADVANCED_STDLIB_MODULES and mod_root not in starter_imports:
                     advanced_stdlib_names.add(mod_root)
                     advanced_stdlib_line = advanced_stdlib_line or lineno
+        elif isinstance(node, ast.List):
+            list_type_line = list_type_line or lineno
+        elif isinstance(node, (ast.Dict, ast.Set)):
+            dict_set_type_line = dict_set_type_line or lineno
+        elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
+            if node.slice.step is not None:
+                slicing_step_line = slicing_step_line or lineno
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if node.func.id == "open":
+                file_io_line = file_io_line or lineno
+            elif node.func.id == "list":
+                list_type_line = list_type_line or lineno
+            elif node.func.id in ("dict", "set"):
+                dict_set_type_line = dict_set_type_line or lineno
         elif isinstance(node, ast.NamedExpr):
             walrus_line = walrus_line or lineno
         elif hasattr(ast, "Match") and isinstance(node, ast.Match):
@@ -1166,6 +1207,31 @@ def _detect_ai_signals(
                     "line": star_unpack_line,
                 }
             )
+
+    explicit_syllabus_constructs: tuple[tuple[str, int, str], ...] = (
+        ("for_loop", for_loop_line, "حلقه for خارج از سرفصل مجاز تمرین"),
+        ("while_loop", while_loop_line, "حلقه while خارج از سرفصل مجاز تمرین"),
+        ("function_def", function_def_line, "تعریف تابع (def) خارج از سرفصل مجاز تمرین"),
+        ("recursion", recursion_line, "بازگشت (Recursion) خارج از سرفصل مجاز تمرین"),
+        ("class_def", class_def_line, "تعریف کلاس خارج از سرفصل مجاز تمرین"),
+        ("import_stmt", import_stmt_line, "ایمپورت ماژول خارج از سرفصل مجاز تمرین"),
+        ("file_io", file_io_line, "کار با فایل (open) خارج از سرفصل مجاز تمرین"),
+        ("list_type", list_type_line, "استفاده از لیست خارج از سرفصل مجاز تمرین"),
+        ("dict_set_type", dict_set_type_line, "دیکشنری/مجموعه خارج از سرفصل مجاز تمرین"),
+        ("slicing_step", slicing_step_line, "برش با گام / معکوس‌سازی خارج از سرفصل مجاز تمرین"),
+    )
+    for code_key, line_no, label_fa in explicit_syllabus_constructs:
+        if line_no:
+            observed.add(code_key)
+            if code_key in disallowed and code_key not in allowed:
+                signals.append(
+                    {
+                        "code": code_key,
+                        "label": label_fa,
+                        "severity": "medium",
+                        "line": line_no,
+                    }
+                )
 
     # Comment-based signals strictly via tokenize.COMMENT (never inside string literals!)
     student_comments = [(t, ln) for t, ln in _extract_comments(code) if t.strip() not in starter_comments]
@@ -1672,6 +1738,8 @@ def analyze(payload: dict[str, Any]) -> dict[str, Any]:
     )
     allowed_constructs = {str(c) for c in (payload.get("allowed_constructs") or []) if c}
     disallowed_constructs = {str(c) for c in (payload.get("disallowed_constructs") or []) if c}
+    raw_q_overrides = payload.get("question_construct_overrides") or {}
+    question_construct_overrides = raw_q_overrides if isinstance(raw_q_overrides, dict) else {}
 
     all_pairs: list[dict[str, Any]] = []
     all_ai_signals: dict[str, dict[str, list[dict[str, Any]]]] = {}
@@ -1781,12 +1849,28 @@ def analyze(payload: dict[str, Any]) -> dict[str, Any]:
             combined_code = "\n\n".join(f["code"] for f in files)
             score = sub.get("score") or 0
 
+            q_override = question_construct_overrides.get(qid)
+            q_allow_extra = (
+                {str(c) for c in (q_override.get("allowed") or []) if c}
+                if isinstance(q_override, dict)
+                else set()
+            )
+            q_disallow_extra = (
+                {str(c) for c in (q_override.get("disallowed") or []) if c}
+                if isinstance(q_override, dict)
+                else set()
+            )
+            effective_allowed = (allowed_constructs | q_allow_extra) - q_disallow_extra
+            effective_disallowed = (
+                (disallowed_constructs - q_allow_extra) | q_disallow_extra
+            )
+
             ai_sigs, observed_constructs = _detect_ai_signals(
                 combined_code,
                 is_early=is_early,
                 starter_profile=starter_profile,
-                allowed_constructs=allowed_constructs,
-                disallowed_constructs=disallowed_constructs,
+                allowed_constructs=effective_allowed,
+                disallowed_constructs=effective_disallowed,
             )
             q_ai[uid] = ai_sigs
             q_style[uid] = _extract_stylometry(

@@ -23,6 +23,7 @@ import { assetPath, compiledScriptTag, nodeModulesAssetPath } from '../../lib/as
 import { type CopyTarget } from '../../lib/copy-content.js';
 import type { AssessmentTool, User } from '../../lib/db-types.js';
 import { getRoleNamesForUser } from '../../lib/groups.shared.js';
+import type { SyllabusViolationItem } from '../../lib/integrity/syllabus-constructs.js';
 import { toPersianDigits } from '../../lib/jalali.js';
 import type { ResLocalsInstanceQuestionRender } from '../../lib/question-render.types.js';
 import type { ResLocalsForPage } from '../../lib/res-locals.js';
@@ -99,6 +100,7 @@ export function StudentInstanceQuestion({
   canToggleSpotlight = false,
   showFileEditorIntegrityNotice = false,
   integrityPreset = 'standard_homework',
+  syllabusWarnings = [],
 }: {
   independentScrolling: boolean;
   resLocals: ResLocalsForPage<'instance-question'>;
@@ -123,6 +125,7 @@ export function StudentInstanceQuestion({
   canToggleSpotlight?: boolean;
   showFileEditorIntegrityNotice?: boolean;
   integrityPreset?: string;
+  syllabusWarnings?: SyllabusViolationItem[];
 }) {
   const crownsHtml = efficiencyCrowns
     ? html`
@@ -370,6 +373,27 @@ export function StudentInstanceQuestion({
                     </div>
                   `
                 : ''
+          }
+          ${
+            syllabusWarnings.length > 0
+              ? html`
+                  <div class="alert alert-warning mb-3 small" role="status" dir="rtl">
+                    <div class="fw-bold d-flex align-items-center gap-2 mb-1">
+                      <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+                      <span>توجه درباره مباحث این تمرین</span>
+                    </div>
+                    <div>
+                      در کد شما از
+                      ${syllabusWarnings
+                        .map((w) => `${w.label} (خط ${toPersianDigits(w.line)})`)
+                        .join('، ')}
+                      استفاده شده که خارج از مباحث تعیین‌شده برای این سوال است. نمره شما ثبت شده،
+                      اما بهتر است راه‌حل را فقط با مباحث تدریس‌شده بنویسید (این مورد برای کادر
+                      آموزشی نیز نمایش داده می‌شود).
+                    </div>
+                  </div>
+                `
+              : ''
           }
           ${
             efficiencyComparison || isVerifiedCraft

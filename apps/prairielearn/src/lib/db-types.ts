@@ -1767,6 +1767,7 @@ export const SubmissionEfficiencyMetricSchema = z.object({
   cpu_ms: z.number().nullable(),
   created_at: DateFromISOString,
   cyclomatic_complexity: z.number().nullable(),
+  detected_constructs: z.unknown(),
   function_count: z.number().nullable(),
   is_accepted: z.boolean(),
   max_nesting_depth: z.number().nullable(),
