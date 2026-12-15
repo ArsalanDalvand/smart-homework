@@ -224,11 +224,12 @@ export function RowLabel({
         ? html`<span
             class="sh-crown-chip sh-crown-speed"
             dir="rtl"
-            title="سریع‌ترین کد تاییدشده: ${efficiencyCrowns.speedCrown.displayName} (${efficiencyCrowns.speedCrown.metricLabel})"
+            title="سریع‌ترین کد: ${efficiencyCrowns.speedCrown.displayName} (${efficiencyCrowns.speedCrown.metricLabel})"
           >
-            ⚡ ${
+            <i class="bi bi-lightning-charge" aria-hidden="true"></i>
+            ${
               currentUserId && efficiencyCrowns.speedCrown.userId === currentUserId
-                ? 'سریع‌ترین: شما!'
+                ? 'سریع‌ترین: شما'
                 : efficiencyCrowns.speedCrown.displayName
             }
           </span>`
@@ -241,9 +242,10 @@ export function RowLabel({
             dir="rtl"
             title="کم‌مصرف‌ترین حافظه: ${efficiencyCrowns.memoryCrown.displayName} (${efficiencyCrowns.memoryCrown.metricLabel})"
           >
-            🧠 ${
+            <i class="bi bi-memory" aria-hidden="true"></i>
+            ${
               currentUserId && efficiencyCrowns.memoryCrown.userId === currentUserId
-                ? 'کم‌حافظه‌ترین: شما!'
+                ? 'کم‌مصرف‌ترین: شما'
                 : efficiencyCrowns.memoryCrown.displayName
             }
           </span>`
@@ -254,11 +256,12 @@ export function RowLabel({
         ? html`<span
             class="sh-crown-chip sh-crown-clean"
             dir="rtl"
-            title="تمیزترین ساختار کد: ${efficiencyCrowns.cleanCrown.displayName} (${efficiencyCrowns.cleanCrown.metricLabel})"
+            title="خواناترین کد: ${efficiencyCrowns.cleanCrown.displayName} (${efficiencyCrowns.cleanCrown.metricLabel})"
           >
-            ✨ ${
+            <i class="bi bi-code-square" aria-hidden="true"></i>
+            ${
               currentUserId && efficiencyCrowns.cleanCrown.userId === currentUserId
-                ? 'تمیزترین کد: شما!'
+                ? 'خواناترین: شما'
                 : efficiencyCrowns.cleanCrown.displayName
             }
           </span>`

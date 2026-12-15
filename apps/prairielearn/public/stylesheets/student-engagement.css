@@ -1264,6 +1264,50 @@ html[data-surface='student'][data-bs-theme='dark'] .sh-pulse-opt.is-wrong {
   height: 100%;
 }
 
+.sh-eff-hist {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 24px;
+  padding-top: 2px;
+}
+
+.sh-eff-hist-bar {
+  flex: 1 1 0;
+  min-height: 3px;
+  border-radius: 2px 2px 0 0;
+  background-color: var(--sh-track-bg, #cbd5e1);
+  transition: background-color 0.15s ease;
+}
+
+.sh-eff-hist-bar.is-user {
+  background-color: var(--sh-success, #059669);
+}
+
+.sh-eff-hints {
+  font-size: 0.72rem;
+  line-height: 1.5;
+  color: var(--sh-ink-secondary, #475569);
+}
+
+.sh-eff-hints li + li {
+  margin-top: 0.2rem;
+}
+
+.sh-eff-delta {
+  padding-top: 0.35rem;
+  border-top: 1px dashed rgba(16, 185, 129, 0.28);
+  font-size: 0.76rem;
+}
+
+html[data-surface='student'][data-bs-theme='dark'] .sh-eff-hist-bar {
+  background-color: #334155;
+}
+
+html[data-surface='student'][data-bs-theme='dark'] .sh-eff-hist-bar.is-user {
+  background-color: #34d399;
+}
+
 .sh-verified-craft-chip {
   display: inline-flex;
   align-items: center;

@@ -1762,6 +1762,7 @@ export type Submission = z.infer<typeof SubmissionSchema>;
 export const SubmissionEfficiencyMetricSchema = z.object({
   assessment_question_id: IdSchema,
   ast_node_count: z.number().nullable(),
+  code_hints: z.unknown(),
   course_instance_id: IdSchema,
   cpu_ms: z.number().nullable(),
   created_at: DateFromISOString,
@@ -1769,9 +1770,11 @@ export const SubmissionEfficiencyMetricSchema = z.object({
   function_count: z.number().nullable(),
   is_accepted: z.boolean(),
   max_nesting_depth: z.number().nullable(),
+  metrics_version: z.number(),
   peak_memory_kb: z.number().nullable(),
   runtime_ms: z.number().nullable(),
   sloc: z.number().nullable(),
+  style_penalty: z.number(),
   submission_id: IdSchema,
   user_id: IdSchema,
 });

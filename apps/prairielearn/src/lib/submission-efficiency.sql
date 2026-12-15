@@ -39,6 +39,9 @@ INSERT INTO
     max_nesting_depth,
     ast_node_count,
     function_count,
+    metrics_version,
+    style_penalty,
+    code_hints,
     is_accepted
   )
 VALUES
@@ -55,6 +58,9 @@ VALUES
     $max_nesting_depth,
     $ast_node_count,
     $function_count,
+    $metrics_version,
+    $style_penalty,
+    $code_hints::jsonb,
     $is_accepted
   )
 ON CONFLICT (submission_id) DO UPDATE
@@ -67,6 +73,9 @@ SET
   max_nesting_depth = EXCLUDED.max_nesting_depth,
   ast_node_count = EXCLUDED.ast_node_count,
   function_count = EXCLUDED.function_count,
+  metrics_version = EXCLUDED.metrics_version,
+  style_penalty = EXCLUDED.style_penalty,
+  code_hints = EXCLUDED.code_hints,
   is_accepted = EXCLUDED.is_accepted;
 
 -- BLOCK select_question_efficiency_cohort
@@ -113,7 +122,7 @@ WITH
       iss.question_id = aq.question_id
       AND iss.review_status = 'confirmed'
   ),
-  latest_user_accepted AS (
+  best_user_accepted AS (
     SELECT DISTINCT
       ON (sem.user_id) sem.user_id,
       sem.runtime_ms,
@@ -124,6 +133,9 @@ WITH
       sem.max_nesting_depth,
       sem.ast_node_count,
       sem.function_count,
+      sem.metrics_version,
+      sem.style_penalty,
+      sem.code_hints,
       sem.created_at
     FROM
       submission_efficiency_metrics AS sem
@@ -141,29 +153,61 @@ WITH
       )
     ORDER BY
       sem.user_id,
-      sem.created_at DESC,
-      sem.submission_id DESC
+      sem.metrics_version DESC,
+      sem.runtime_ms ASC NULLS LAST,
+      sem.peak_memory_kb ASC NULLS LAST,
+      (
+        COALESCE(sem.cyclomatic_complexity, 0) + COALESCE(sem.max_nesting_depth, 0) + COALESCE(sem.style_penalty, 0)
+      ) ASC,
+      sem.created_at ASC,
+      sem.submission_id ASC
   )
 SELECT
-  lua.user_id::text,
+  bua.user_id::text,
   EXISTS (
     SELECT
       1
     FROM
       real_students AS rs
     WHERE
-      rs.user_id = lua.user_id
+      rs.user_id = bua.user_id
   ) AS is_real_student,
-  lua.runtime_ms,
-  lua.cpu_ms,
-  lua.peak_memory_kb,
-  lua.sloc,
-  lua.cyclomatic_complexity,
-  lua.max_nesting_depth,
-  lua.ast_node_count,
-  lua.function_count
+  bua.runtime_ms,
+  bua.cpu_ms,
+  bua.peak_memory_kb,
+  bua.sloc,
+  bua.cyclomatic_complexity,
+  bua.max_nesting_depth,
+  bua.ast_node_count,
+  bua.function_count,
+  bua.metrics_version,
+  bua.style_penalty,
+  bua.code_hints
 FROM
-  latest_user_accepted AS lua;
+  best_user_accepted AS bua;
+
+-- BLOCK select_user_question_accepted_history
+SELECT
+  sem.submission_id::text,
+  sem.metrics_version,
+  sem.runtime_ms,
+  sem.peak_memory_kb,
+  sem.cyclomatic_complexity,
+  sem.max_nesting_depth,
+  sem.style_penalty,
+  sem.created_at
+FROM
+  submission_efficiency_metrics AS sem
+WHERE
+  sem.course_instance_id = $course_instance_id
+  AND sem.assessment_question_id = $assessment_question_id
+  AND sem.user_id = $user_id
+  AND sem.is_accepted IS TRUE
+ORDER BY
+  sem.created_at ASC,
+  sem.submission_id ASC
+LIMIT
+  20;
 
 -- BLOCK select_course_efficiency_accepted_rows
 WITH
@@ -226,7 +270,7 @@ WITH
     WHERE
       iss.review_status = 'confirmed'
   ),
-  latest_user_aq_accepted AS (
+  best_user_aq_accepted AS (
     SELECT DISTINCT
       ON (sem.assessment_question_id, sem.user_id) sem.assessment_question_id,
       sem.submission_id,
@@ -237,6 +281,8 @@ WITH
       sem.sloc,
       sem.cyclomatic_complexity,
       sem.max_nesting_depth,
+      sem.metrics_version,
+      sem.style_penalty,
       sem.created_at
     FROM
       submission_efficiency_metrics AS sem
@@ -262,13 +308,19 @@ WITH
     ORDER BY
       sem.assessment_question_id,
       sem.user_id,
-      sem.created_at DESC,
-      sem.submission_id DESC
+      sem.metrics_version DESC,
+      sem.runtime_ms ASC NULLS LAST,
+      sem.peak_memory_kb ASC NULLS LAST,
+      (
+        COALESCE(sem.cyclomatic_complexity, 0) + COALESCE(sem.max_nesting_depth, 0) + COALESCE(sem.style_penalty, 0)
+      ) ASC,
+      sem.created_at ASC,
+      sem.submission_id ASC
   )
 SELECT
-  lua.assessment_question_id::text,
-  lua.submission_id::text,
-  lua.user_id::text,
+  bua.assessment_question_id::text,
+  bua.submission_id::text,
+  bua.user_id::text,
   COALESCE(NULLIF(BTRIM(u.name), ''), split_part(u.uid, '@', 1)) AS display_name,
   COALESCE(spp.avatar_preset, 'initials') AS avatar_preset,
   COALESCE(spp.avatar_color, 'cobalt') AS avatar_color,
@@ -282,24 +334,26 @@ SELECT
     )::bigint::text
     ELSE NULL
   END AS avatar_version,
-  lua.runtime_ms,
-  lua.peak_memory_kb,
-  lua.sloc,
-  lua.cyclomatic_complexity,
-  lua.max_nesting_depth,
-  lua.created_at,
+  bua.runtime_ms,
+  bua.peak_memory_kb,
+  bua.sloc,
+  bua.cyclomatic_complexity,
+  bua.max_nesting_depth,
+  bua.metrics_version,
+  bua.style_penalty,
+  bua.created_at,
   EXISTS (
     SELECT
       1
     FROM
       student_submission_kudos AS k
     WHERE
-      k.submission_id = lua.submission_id
+      k.submission_id = bua.submission_id
       AND k.kudos_type = 'clean_code'
   ) AS has_clean_kudos
 FROM
-  latest_user_aq_accepted AS lua
-  JOIN users AS u ON u.id = lua.user_id
+  best_user_aq_accepted AS bua
+  JOIN users AS u ON u.id = bua.user_id
   LEFT JOIN student_public_profiles AS spp ON spp.user_id = u.id;
 
 -- BLOCK check_verified_craft_for_question

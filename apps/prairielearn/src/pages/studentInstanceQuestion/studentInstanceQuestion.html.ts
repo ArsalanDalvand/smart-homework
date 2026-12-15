@@ -36,9 +36,11 @@ import type {
   CommunitySpotlightSolution,
   SubmissionKudosItem,
 } from '../../lib/student-phase3.js';
-import type {
-  QuestionEfficiencyComparison,
-  QuestionEfficiencyCrowns,
+import {
+  formatMemoryKb,
+  formatRuntimeMs,
+  type QuestionEfficiencyComparison,
+  type QuestionEfficiencyCrowns,
 } from '../../lib/submission-efficiency.js';
 import { CalculatorSettingsSchema } from '../../schemas/infoAssessment.js';
 
@@ -398,13 +400,18 @@ export function StudentInstanceQuestion({
                             <div class="row g-2 small">
                               <div class="col-md-4">
                                 <div class="sh-craft-metric">
-                                  <div class="text-body-secondary mb-1">
+                                  <div
+                                    class="text-body-secondary mb-1"
+                                    title="زمان اجرای خالص کد شما در تست‌ها (بدون سربار راه‌اندازی گریدر)"
+                                  >
                                     <i class="bi bi-lightning-charge me-1" aria-hidden="true"></i>سرعت اجرا
                                   </div>
                                   <div class="fw-bold sh-tabular" dir="ltr">
                                     ${
                                       efficiencyComparison.runtimeMs !== null
-                                        ? `${toPersianDigits(efficiencyComparison.runtimeMs < 10 ? Number(efficiencyComparison.runtimeMs.toFixed(2)) : Math.round(efficiencyComparison.runtimeMs))} ms`
+                                        ? toPersianDigits(
+                                            formatRuntimeMs(efficiencyComparison.runtimeMs),
+                                          )
                                         : 'در انتظار گریدر'
                                     }
                                   </div>
@@ -413,19 +420,48 @@ export function StudentInstanceQuestion({
                                       ? html`<div class="text-success mt-1" style="font-size: 0.74rem;">
                                           سریع‌تر از ${toPersianDigits(efficiencyComparison.speedBeatsPerc)}٪ از ${toPersianDigits(efficiencyComparison.speedCohortCount)} حل‌کننده
                                         </div>`
+                                      : efficiencyComparison.speedIsBaselineTier
+                                        ? html`<div class="text-body-secondary mt-1" style="font-size: 0.74rem;">
+                                            هم‌سطح استاندارد کلاس
+                                          </div>`
+                                        : ''
+                                  }
+                                  ${
+                                    efficiencyComparison.speedHistogram &&
+                                    efficiencyComparison.speedHistogram.length > 0
+                                      ? html`
+                                          <div
+                                            class="sh-eff-hist mt-2"
+                                            dir="ltr"
+                                            aria-label="نمودار توزیع زمان اجرا در کلاس"
+                                          >
+                                            ${efficiencyComparison.speedHistogram.map(
+                                              (bin) => html`<span
+                                                class="sh-eff-hist-bar ${bin.isUserBin ? 'is-user' : ''}"
+                                                style="height: ${bin.heightPerc}%;"
+                                                title="${bin.rangeLabel} (${toPersianDigits(bin.count)} نفر)"
+                                              ></span>`,
+                                            )}
+                                          </div>
+                                        `
                                       : ''
                                   }
                                 </div>
                               </div>
                               <div class="col-md-4">
                                 <div class="sh-craft-metric">
-                                  <div class="text-body-secondary mb-1">
+                                  <div
+                                    class="text-body-secondary mb-1"
+                                    title="اوج حافظه تخصیص‌یافته هنگام اجرای کد شما (با tracemalloc)"
+                                  >
                                     <i class="bi bi-memory me-1" aria-hidden="true"></i>مصرف حافظه
                                   </div>
                                   <div class="fw-bold sh-tabular" dir="ltr">
                                     ${
                                       efficiencyComparison.peakMemoryKb !== null
-                                        ? `${toPersianDigits(Number((efficiencyComparison.peakMemoryKb / 1024).toFixed(1)))} MB`
+                                        ? toPersianDigits(
+                                            formatMemoryKb(efficiencyComparison.peakMemoryKb),
+                                          )
                                         : '—'
                                     }
                                   </div>
@@ -434,7 +470,11 @@ export function StudentInstanceQuestion({
                                       ? html`<div class="text-info mt-1" style="font-size: 0.74rem;">
                                           بهینه‌تر از ${toPersianDigits(efficiencyComparison.memoryBeatsPerc)}٪ کلاس
                                         </div>`
-                                      : ''
+                                      : efficiencyComparison.memoryIsBaselineTier
+                                        ? html`<div class="text-body-secondary mt-1" style="font-size: 0.74rem;">
+                                            هم‌سطح استاندارد کلاس
+                                          </div>`
+                                        : ''
                                   }
                                 </div>
                               </div>
@@ -471,12 +511,44 @@ export function StudentInstanceQuestion({
                                         : ''
                                     }
                                   </div>
-                                  <div class="text-body-secondary mt-1" style="font-size: 0.72rem;">
-                                    ${efficiencyComparison.craftHintFa}
-                                  </div>
+                                  ${
+                                    efficiencyComparison.codeHints.length > 0
+                                      ? html`<ul class="sh-eff-hints list-unstyled mb-0 mt-1">
+                                          ${efficiencyComparison.codeHints.map(
+                                            (hint) => html`<li>• ${hint}</li>`,
+                                          )}
+                                        </ul>`
+                                      : html`<div class="text-body-secondary mt-1" style="font-size: 0.72rem;">
+                                          ${efficiencyComparison.craftHintFa}
+                                        </div>`
+                                  }
                                 </div>
                               </div>
                             </div>
+                            ${
+                              efficiencyComparison.personalImprovement
+                                ? html`<div class="sh-eff-delta mt-2 small text-body-secondary">
+                                    <i class="bi bi-graph-up-arrow text-success me-1" aria-hidden="true"></i>
+                                    ${
+                                      efficiencyComparison.personalImprovement.runtimeGainPerc !==
+                                        null &&
+                                      efficiencyComparison.personalImprovement.prevRuntimeMs !==
+                                        null &&
+                                      efficiencyComparison.personalImprovement.bestRuntimeMs !==
+                                        null
+                                        ? html`<span>
+                                            بهترین ارسال شما ${toPersianDigits(efficiencyComparison.personalImprovement.runtimeGainPerc)}٪ سریع‌تر از اولین ارسال قبول‌شده است (<span dir="ltr">${toPersianDigits(formatRuntimeMs(efficiencyComparison.personalImprovement.prevRuntimeMs))}</span> → <span dir="ltr">${toPersianDigits(formatRuntimeMs(efficiencyComparison.personalImprovement.bestRuntimeMs))}</span>).
+                                          </span>`
+                                        : efficiencyComparison.personalImprovement.nestingReducedBy !==
+                                            null
+                                          ? html`<span>
+                                              عمق تودرتویی کد نسبت به اولین ارسال قبول‌شده ${toPersianDigits(efficiencyComparison.personalImprovement.nestingReducedBy)} پله کمتر شد.
+                                            </span>`
+                                          : ''
+                                    }
+                                  </div>`
+                                : ''
+                            }
                           `
                         : ''
                     }
@@ -490,9 +562,7 @@ export function StudentInstanceQuestion({
                   <div class="sh-kudos-banner mb-3">
                     ${instanceKudos.map((k) => {
                       const labelFa =
-                        k.kudosType === 'clean_code'
-                          ? 'کد تمیز (Clean Code)'
-                          : 'راه‌حل خلاقانه (Creative Solution)';
+                        k.kudosType === 'clean_code' ? 'کد تمیز' : 'راه‌حل خلاقانه';
                       return html`
                         <div
                           class="d-flex flex-wrap align-items-center justify-content-between gap-2 py-1"
@@ -657,7 +727,6 @@ export function StudentInstanceQuestion({
                       <span class="fw-bold small d-flex align-items-center gap-2">
                         <i class="bi bi-stars text-warning" aria-hidden="true"></i>
                         <span>راه‌حل‌های برگزیده کلاس</span>
-                        <span class="sh-en-term text-body-secondary">(Community Spotlight)</span>
                       </span>
                       <span class="badge bg-body-tertiary text-body border sh-tabular">
                         ${toPersianDigits(spotlightSolutions.length)} راه‌حل
@@ -681,11 +750,7 @@ export function StudentInstanceQuestion({
                                     <span
                                       class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle"
                                     >
-                                      ${
-                                        sol.kudosType === 'clean_code'
-                                          ? 'کد تمیز (Clean Code)'
-                                          : 'راه‌حل خلاقانه'
-                                      }
+                                      ${sol.kudosType === 'clean_code' ? 'کد تمیز' : 'راه‌حل خلاقانه'}
                                     </span>
                                     <span class="text-body-secondary sh-en-term" dir="ltr">
                                       ${sol.fileName}
