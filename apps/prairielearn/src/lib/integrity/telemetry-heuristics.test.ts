@@ -196,7 +196,8 @@ describe('telemetry-heuristics', () => {
           'e = input().replace(" ", "")',
           'p = e.find("+")',
           'm = e.find("-", 1)',
-          ...Array.from({ length: 18 }, (_, i) => `v${i} = ${i}`),
+          ...Array.from({ length: 17 }, (_, i) => `v${i} = ${i}`),
+          'b = int(B)',
           'b = [d:]',
           trailingStarter,
         ].join('\n'),
@@ -205,10 +206,11 @@ describe('telemetry-heuristics', () => {
       },
       {
         content: [
-          'e = input()',
+          'e = input().replace(" ", "")',
           'p = e.find("+")',
           'm = e.find("-", 1)',
-          ...Array.from({ length: 18 }, (_, i) => `v${i} = ${i}`),
+          ...Array.from({ length: 17 }, (_, i) => `v${i} = ${i}`),
+          'b = int(b)',
           'b = e[d+1:]',
           trailingStarter,
         ].join('\n'),

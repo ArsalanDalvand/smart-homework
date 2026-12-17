@@ -705,20 +705,11 @@ export function analyzeStructuralProcess(
     ) {
       const firstSubmitLines = extractActiveCodeLines(orderedSnapshots[firstSubmitIdx].content);
       const passLines = extractActiveCodeLines(orderedSnapshots[firstPassSnapIdx].content);
-      const prefix = longestCommonPrefixLen(firstSubmitLines, passLines);
-      let suffix = 0;
-      while (
-        suffix < firstSubmitLines.length - prefix &&
-        suffix < passLines.length - prefix &&
-        firstSubmitLines[firstSubmitLines.length - 1 - suffix] ===
-          passLines[passLines.length - 1 - suffix]
-      ) {
-        suffix += 1;
-      }
-      const touched = Math.max(
-        firstSubmitLines.length - prefix - suffix,
-        passLines.length - prefix - suffix,
-      );
+      const firstSet = new Set(firstSubmitLines);
+      const passSet = new Set(passLines);
+      const removedCount = firstSubmitLines.filter((l) => !passSet.has(l)).length;
+      const addedCount = passLines.filter((l) => !firstSet.has(l)).length;
+      const touched = Math.max(removedCount, addedCount);
       const lineCountDiff = Math.abs(passLines.length - firstSubmitLines.length);
       if (touched >= 1 && touched <= 4 && lineCountDiff <= 2) {
         syntaxDebugMismatch = true;
