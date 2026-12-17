@@ -315,47 +315,30 @@ describe('telemetry-heuristics', () => {
 
   it('ignores inline Persian starter comments pushed mid-line while typing from line 1', () => {
     const starter = '# فایل کدنویسی در VS Code — پس از تکمیل و ذخیره (Ctrl+S) دکمه را بزنید';
+    const bodyLines = [
+      'e=input().replace(" ","")',
+      'a=""',
+      'b=""',
+      'p=e.find("+")',
+      ...Array.from({ length: 16 }, (_, idx) => `x_${idx} = ${idx}`),
+    ];
     const snaps: SnapshotEntry[] = [
       { content: starter, createdAtMs: 1_000, isSubmit: false },
       { content: `e=${starter}`, createdAtMs: 2_000, isSubmit: false },
       { content: `e=input().replace(" ${starter}`, createdAtMs: 3_000, isSubmit: false },
       { content: `e=input().replace(" ","")\n${starter}`, createdAtMs: 4_000, isSubmit: false },
-      {
-        content: [
-          'e=input().replace(" ","")',
-          'a=""',
-          'b=""',
-          'p=e.find("+")',
-          ...Array.from({ length: 16 }, (_, idx) => `x_${idx} = ${idx}`),
-          'print(p)',
-          starter,
-        ].join('\n'),
-        createdAtMs: 60_000,
+      ...bodyLines.slice(1).map((_, idx) => ({
+        content: [...bodyLines.slice(0, idx + 2), starter].join('\n'),
+        createdAtMs: 5_000 + idx * 5_000,
         isSubmit: false,
-      },
+      })),
       {
-        content: [
-          'e=input().replace(" ","")',
-          'a=""',
-          'b=""',
-          'p=e.find("+")',
-          ...Array.from({ length: 16 }, (_, idx) => `x_${idx} = ${idx}`),
-          'if p >= 0: print(p',
-          starter,
-        ].join('\n'),
+        content: [...bodyLines, 'if p >= 0: print(p', starter].join('\n'),
         createdAtMs: 120_000,
         isSubmit: true,
       },
       {
-        content: [
-          'e=input().replace(" ","")',
-          'a=""',
-          'b=""',
-          'p=e.find("+")',
-          ...Array.from({ length: 16 }, (_, idx) => `x_${idx} = ${idx}`),
-          'if p >= 0: print(p)',
-          starter,
-        ].join('\n'),
+        content: [...bodyLines, 'if p >= 0: print(p)', starter].join('\n'),
         createdAtMs: 1_500_000,
         isSubmit: true,
       },
