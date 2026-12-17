@@ -1404,6 +1404,52 @@ html[data-surface='student'][data-bs-theme='dark'] .sh-elig-item.is-pending {
   color: #fcd34d;
 }
 
+.sh-craft-guidance-box {
+  padding: 0.55rem 0.8rem;
+  border-radius: 8px;
+  border: 1px solid rgba(100, 116, 139, 0.22);
+  background-color: rgba(15, 23, 42, 0.03);
+  line-height: 1.55;
+}
+
+.sh-craft-guidance-box.is-warning {
+  border-color: rgba(217, 119, 6, 0.35);
+  background-color: rgba(245, 158, 11, 0.09);
+  color: #78350f;
+}
+
+.sh-craft-guidance-box.is-info {
+  border-color: rgba(37, 99, 235, 0.28);
+  background-color: rgba(59, 130, 246, 0.08);
+  color: #1e3a8a;
+}
+
+.sh-craft-guidance-box.is-neutral {
+  color: #475569;
+}
+
+.sh-craft-guidance-action {
+  opacity: 0.92;
+}
+
+html[data-surface='student'][data-bs-theme='dark'] .sh-craft-guidance-box {
+  background-color: rgba(255, 255, 255, 0.04);
+  border-color: rgba(148, 163, 184, 0.22);
+  color: #cbd5e1;
+}
+
+html[data-surface='student'][data-bs-theme='dark'] .sh-craft-guidance-box.is-warning {
+  border-color: rgba(245, 158, 11, 0.38);
+  background-color: rgba(245, 158, 11, 0.12);
+  color: #fde68a;
+}
+
+html[data-surface='student'][data-bs-theme='dark'] .sh-craft-guidance-box.is-info {
+  border-color: rgba(96, 165, 250, 0.35);
+  background-color: rgba(59, 130, 246, 0.14);
+  color: #bfdbfe;
+}
+
 .sh-eff-gap-line {
   font-size: 0.72rem;
   line-height: 1.45;

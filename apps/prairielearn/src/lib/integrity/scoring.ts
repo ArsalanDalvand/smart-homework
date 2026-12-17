@@ -122,7 +122,11 @@ export interface StudentScoringInput {
   totalPasted: number;
   maxSinglePaste: number;
   maxBurstPaste60s: number;
+  postPassMaxSinglePaste?: number;
+  prePassMaxNovelJump?: number;
+  postPassMaxNovelJump?: number;
   internalPasted: number;
+  questionMedianAstTokens?: number | null;
   totalBackspaces: number;
   totalUndos: number;
   totalCursorNavs: number;
@@ -286,22 +290,29 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
     );
   }
 
-  // 2. Code Similarity
+  // 2. Code Similarity (dampen standalone AST similarity on short canonical CS1 problems)
+  const isShortProblemWithCleanTelemetry =
+    input.questionMedianAstTokens != null &&
+    input.questionMedianAstTokens < 35 &&
+    !input.sharedBug &&
+    input.totalPasted < 60 &&
+    (input.prePassMaxNovelJump ?? 0) < 150;
+
   if (input.maxSimilarity >= 90) {
     addFactor(
       'similarity',
       'ast_similarity_very_high',
       `تشابه AST بسیار بالا (${input.maxSimilarity}٪)`,
-      35 * mult.similarity,
-      'high',
+      (isShortProblemWithCleanTelemetry ? 15 : 35) * mult.similarity,
+      isShortProblemWithCleanTelemetry ? 'advisory' : 'high',
     );
   } else if (input.maxSimilarity >= input.thresholdPct) {
     addFactor(
       'similarity',
       'ast_similarity_high',
       `تشابه AST بالا (${input.maxSimilarity}٪)`,
-      25 * mult.similarity,
-      'medium',
+      (isShortProblemWithCleanTelemetry ? 10 : 25) * mult.similarity,
+      isShortProblemWithCleanTelemetry ? 'advisory' : 'medium',
     );
   }
 
@@ -354,6 +365,16 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
   }
 
   // 3. Process & Input Integrity
+  const totalExtInput = input.totalTyped + input.totalPasted;
+  const pasteRatio = totalExtInput > 0 ? input.totalPasted / totalExtInput : 0;
+  const isNearTotalBlindPaste =
+    mult.processPaste > 0 &&
+    input.totalPasted >= 250 &&
+    input.maxSinglePaste >= 220 &&
+    pasteRatio >= 0.85 &&
+    input.totalTyped < 100 &&
+    input.netCodeGrowth >= 180;
+
   if (mult.processPaste > 0) {
     if (input.maxSinglePaste >= 120) {
       addFactor(
@@ -399,14 +420,47 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
       );
     }
 
-    const totalExtInput = input.totalTyped + input.totalPasted;
-    if (totalExtInput > 0 && input.totalPasted >= 80 && input.totalPasted / totalExtInput >= 0.6) {
+    if (totalExtInput > 0 && input.totalPasted >= 80 && pasteRatio >= 0.6) {
       addFactor(
         'process',
         'high_paste_ratio',
-        `نسبت بالای Paste (${Math.round((input.totalPasted / totalExtInput) * 100)}٪)`,
+        `نسبت بالای Paste (${Math.round(pasteRatio * 100)}٪)`,
         8 * mult.processPaste,
         'low',
+      );
+    }
+
+    if (isNearTotalBlindPaste) {
+      addFactor(
+        'process',
+        'near_total_blind_paste',
+        `Paste تقریباً کامل کد (${Math.round(pasteRatio * 100)}٪ بدون تایپ تدریجی)`,
+        25 * mult.processPaste,
+        'critical',
+      );
+    }
+
+    if (
+      (input.prePassMaxNovelJump ?? 0) >= 180 &&
+      input.totalPasted < 60 &&
+      input.totalTyped < 100
+    ) {
+      addFactor(
+        'process',
+        'server_sudden_jump',
+        `جهش ناگهانی کد جدید سمت سرور (${input.prePassMaxNovelJump} کاراکتر)`,
+        28 * mult.processPaste,
+        'high',
+      );
+    }
+
+    if ((input.postPassMaxNovelJump ?? 0) >= 180 && (input.postPassMaxSinglePaste ?? 0) >= 160) {
+      addFactor(
+        'process',
+        'post_pass_novel_paste',
+        `جایگزینی یکجای کد جدید پس از قبولی (${input.postPassMaxSinglePaste} کاراکتر)`,
+        24 * mult.processPaste,
+        'high',
       );
     }
 
@@ -596,11 +650,12 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
     }
   }
 
-  // Cap each family independently
+  // Cap each family independently (allow near-total blind paste to escalate to High Risk)
+  const processCap = isNearTotalBlindPaste ? 65 : FAMILY_CAPS.process;
   const familyScores: Record<Exclude<EvidenceFamily, 'mitigating'>, number> = {
     provenance: Math.min(FAMILY_CAPS.provenance, familyRaw.provenance),
     similarity: Math.min(FAMILY_CAPS.similarity, familyRaw.similarity),
-    process: Math.min(FAMILY_CAPS.process, familyRaw.process),
+    process: Math.min(processCap, familyRaw.process),
     ai_style: Math.min(FAMILY_CAPS.ai_style, familyRaw.ai_style),
     timing: Math.min(FAMILY_CAPS.timing, familyRaw.timing),
   };
@@ -612,7 +667,7 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
     familyScores.ai_style +
     familyScores.timing;
 
-  // Corroboration Gate: High Risk (>= 65) requires hard proof (watermark) OR >= 2 independent families
+  // Corroboration Gate: High Risk (>= 65) requires hard proof (watermark / blind paste) OR >= 2 independent families
   const activeFamilies = (
     Object.entries(familyScores) as [Exclude<EvidenceFamily, 'mitigating'>, number][]
   ).filter(([, v]) => v >= 12);
@@ -620,6 +675,7 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
   let riskScore = Math.min(100, rawRiskScore);
   if (
     familyScores.provenance === 0 &&
+    !isNearTotalBlindPaste &&
     activeFamilies.length <= 1 &&
     riskScore > SINGLE_FAMILY_CAP
   ) {
@@ -629,6 +685,7 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
   // Mitigating Evidence Credits (up to -15 on soft signals ONLY)
   const hasHardNegative =
     familyScores.provenance > 0 ||
+    isNearTotalBlindPaste ||
     input.maxSinglePaste >= 120 ||
     input.maxBurstPaste60s >= 120 ||
     input.unexplainedChars >= 200 ||

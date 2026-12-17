@@ -110,6 +110,76 @@ export function computeMaxBurstPaste60s(
   return maxSum;
 }
 
+export interface SnapshotEntry {
+  content: string;
+  createdAtMs: number;
+}
+
+export interface SnapshotEvolutionResult {
+  prePassMaxNovelJump: number;
+  postPassMaxNovelJump: number;
+  selfCopiedJumpChars: number;
+}
+
+function normalizeCodeLines(content: string): string[] {
+  return content
+    .split(/\r\n|\r|\n/)
+    .map((ln) => ln.trim())
+    .filter((ln) => ln.length >= 2 && !ln.startsWith('#'));
+}
+
+/**
+ * Tracks novel line additions vs lines previously seen in the student's own
+ * snapshot history, split around the first passing submission timestamp so
+ * post-pass refactoring for efficiency crowns is separated from initial authoring.
+ */
+export function analyzeSnapshotEvolution(
+  orderedSnapshots: SnapshotEntry[],
+  firstPassAtMs: number | null,
+): SnapshotEvolutionResult {
+  if (orderedSnapshots.length < 2) {
+    return { prePassMaxNovelJump: 0, postPassMaxNovelJump: 0, selfCopiedJumpChars: 0 };
+  }
+
+  const seenLines = new Set<string>(normalizeCodeLines(orderedSnapshots[0].content));
+  let prePassMaxNovelJump = 0;
+  let postPassMaxNovelJump = 0;
+  let selfCopiedJumpChars = 0;
+
+  for (let i = 1; i < orderedSnapshots.length; i += 1) {
+    const prevLines = new Set<string>(normalizeCodeLines(orderedSnapshots[i - 1].content));
+    const nextLines = normalizeCodeLines(orderedSnapshots[i].content);
+    let novelChars = 0;
+    let selfChars = 0;
+
+    for (const line of nextLines) {
+      if (prevLines.has(line)) continue;
+      if (seenLines.has(line)) {
+        selfChars += line.length;
+      } else {
+        novelChars += line.length;
+      }
+    }
+    for (const line of nextLines) {
+      seenLines.add(line);
+    }
+
+    if (selfChars >= 30) {
+      selfCopiedJumpChars += selfChars;
+    }
+
+    const isPostPass =
+      firstPassAtMs !== null && orderedSnapshots[i].createdAtMs > firstPassAtMs + 5_000;
+    if (isPostPass) {
+      if (novelChars > postPassMaxNovelJump) postPassMaxNovelJump = novelChars;
+    } else if (novelChars > prePassMaxNovelJump) {
+      prePassMaxNovelJump = novelChars;
+    }
+  }
+
+  return { prePassMaxNovelJump, postPassMaxNovelJump, selfCopiedJumpChars };
+}
+
 export interface LinearTranscriptionInput {
   editorTypedChars: number;
   editorBackspaces: number;

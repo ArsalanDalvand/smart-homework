@@ -34,6 +34,7 @@ import {
   resolveEffectiveDisallowedConstructs,
 } from './integrity/syllabus-constructs.js';
 import {
+  analyzeSnapshotEvolution,
   computeAppendOnlyRatio,
   computeMaxBurstPaste60s,
 } from './integrity/telemetry-heuristics.js';
@@ -122,6 +123,8 @@ const TelemetrySummaryRowSchema = z.object({
   workspace_id: IdSchema,
   total_pasted_chars: z.number().int(),
   max_single_paste_chars: z.number().int(),
+  post_pass_pasted_chars: z.number().int().default(0),
+  post_pass_max_single_paste: z.number().int().default(0),
   internal_pasted_chars: z.number().int().default(0),
   total_typed_chars: z.number().int(),
   total_backspaces: z.number().int(),
@@ -996,6 +999,7 @@ async function executeAssessmentIntegrityRun({
         variant_id: IdSchema,
         file_name: z.string(),
         content_text: z.string(),
+        created_at: DateFromISOString,
       }),
     ),
   ]);
@@ -1010,7 +1014,10 @@ async function executeAssessmentIntegrityRun({
     externalPastesByVariant.set(row.variant_id, arr);
   }
 
-  const snapshotsByVariantFile = new Map<string, Map<string, string[]>>();
+  const snapshotsByVariantFile = new Map<
+    string,
+    Map<string, { content: string; createdAtMs: number }[]>
+  >();
   for (const row of snapshotTextRows) {
     let byFile = snapshotsByVariantFile.get(row.variant_id);
     if (!byFile) {
@@ -1018,7 +1025,7 @@ async function executeAssessmentIntegrityRun({
       snapshotsByVariantFile.set(row.variant_id, byFile);
     }
     const arr = byFile.get(row.file_name) ?? [];
-    arr.push(row.content_text);
+    arr.push({ content: row.content_text, createdAtMs: row.created_at.getTime() });
     byFile.set(row.file_name, arr);
   }
 
@@ -1174,7 +1181,10 @@ async function executeAssessmentIntegrityRun({
   }
 
   const priorReviewByKey = new Map(
-    priorReviewedPairs.map((r) => [`${r.question_id}:${canonicalPairKey(r.user_id_a, r.user_id_b)}`, r]),
+    priorReviewedPairs.map((r) => [
+      `${r.question_id}:${canonicalPairKey(r.user_id_a, r.user_id_b)}`,
+      r,
+    ]),
   );
   const priorSignalReviewByKey = new Map(
     priorReviewedSignals.map((r) => [`${r.question_id}:${r.user_id}`, r]),
@@ -1326,11 +1336,14 @@ async function executeAssessmentIntegrityRun({
     { timeoutMs: 120_000, maxStdoutBytes: 50 * 1024 * 1024 },
   );
 
-  // Track max similarity & shared-bug ONLY across non-suppressed pairs
+  // Track max similarity & shared-bug ONLY across non-suppressed pairs; guard containment on sparse matches.
   const maxSimByKey = new Map<string, { sim: number; sharedBug: boolean }>();
   for (const pair of analysis.pairs) {
     if (pair.is_suppressed) continue;
-    const sim = Math.max(pair.ast_similarity, pair.containment);
+    const useContainment = pair.shared_fp_count >= 12 && pair.ast_similarity >= 55;
+    const sim = useContainment
+      ? Math.max(pair.ast_similarity, pair.containment)
+      : pair.ast_similarity;
     for (const uid of [pair.user_id_a, pair.user_id_b]) {
       const key = `${pair.question_id}:${uid}`;
       const prev = maxSimByKey.get(key);
@@ -1384,6 +1397,17 @@ async function executeAssessmentIntegrityRun({
   const massConvergenceQuestionIds = new Set(
     analysis.mass_convergence_alerts.map((a) => a.question_id),
   );
+  const medianAstTokensByQuestion = new Map<string, number | null>();
+  for (const questionId of questionIds) {
+    const counts = Object.values(analysis.stylometry[questionId] ?? {})
+      .map((st) => st.ast_node_count)
+      .filter((n) => n > 0)
+      .sort((a, b) => a - b);
+    medianAstTokensByQuestion.set(
+      questionId,
+      counts.length >= 6 ? counts[Math.floor(counts.length / 2)] : null,
+    );
+  }
 
   let highRiskCount = 0;
   let mediumRiskCount = 0;
@@ -1395,6 +1419,8 @@ async function executeAssessmentIntegrityRun({
     const telemetry = telemetryByVariant.get(sub.variant_id);
     const totalPasted = telemetry?.total_pasted_chars ?? 0;
     const maxSinglePaste = telemetry?.max_single_paste_chars ?? 0;
+    const postPassPasted = telemetry?.post_pass_pasted_chars ?? 0;
+    const postPassMaxSinglePaste = telemetry?.post_pass_max_single_paste ?? 0;
     const internalPasted = telemetry?.internal_pasted_chars ?? 0;
     const totalTyped = telemetry?.total_typed_chars ?? 0;
     const totalBackspaces = telemetry?.total_backspaces ?? 0;
@@ -1404,16 +1430,26 @@ async function executeAssessmentIntegrityRun({
     const snapshotCount = telemetry?.snapshot_count ?? 0;
     const snapshotMaxChars = telemetry?.snapshot_max_chars ?? 0;
     const maxSnapshotJump = telemetry?.max_snapshot_jump ?? 0;
-    const maxBurstPaste60s = computeMaxBurstPaste60s(
-      externalPastesByVariant.get(sub.variant_id) ?? [],
-    );
+    const isPassed = (sub.score ?? 0) >= 0.9999;
+    const firstBestMs = sub.first_best_submitted_at.getTime();
+    const rawPasteEvents = externalPastesByVariant.get(sub.variant_id) ?? [];
+    const prePassPasteEvents = isPassed
+      ? rawPasteEvents.filter((ev) => ev.created_at_ms <= firstBestMs + 5_000)
+      : rawPasteEvents;
+    const maxBurstPaste60s = computeMaxBurstPaste60s(prePassPasteEvents);
 
     const byFile = snapshotsByVariantFile.get(sub.variant_id);
-    const primarySnapList =
+    const primarySnapEntries =
       byFile?.get('vscode_solution.py') ??
       (byFile ? [...byFile.values()].sort((a, b) => b.length - a.length)[0] : undefined) ??
       [];
-    const appendOnly = computeAppendOnlyRatio(primarySnapList);
+    const appendOnly = computeAppendOnlyRatio(primarySnapEntries.map((s) => s.content));
+    const snapEvolution = analyzeSnapshotEvolution(
+      primarySnapEntries,
+      isPassed ? firstBestMs : null,
+    );
+    const postPassNovelDump =
+      snapEvolution.postPassMaxNovelJump >= 180 && postPassMaxSinglePaste >= 160;
     const { terminalRuns, suspiciousCmds } = terminalTelemetryList[idx] ?? {
       terminalRuns: 0,
       suspiciousCmds: 0,
@@ -1512,7 +1548,11 @@ async function executeAssessmentIntegrityRun({
       totalPasted,
       maxSinglePaste,
       maxBurstPaste60s,
+      postPassMaxSinglePaste,
+      prePassMaxNovelJump: snapEvolution.prePassMaxNovelJump,
+      postPassMaxNovelJump: snapEvolution.postPassMaxNovelJump,
       internalPasted,
+      questionMedianAstTokens: medianAstTokensByQuestion.get(sub.question_id) ?? null,
       totalBackspaces,
       totalUndos,
       totalCursorNavs,
@@ -1579,9 +1619,15 @@ async function executeAssessmentIntegrityRun({
       totalTyped,
       totalPasted,
       maxSinglePaste,
+      maxBurstPaste60s,
+      totalBackspaces,
+      maxSnapshotJump,
+      prePassMaxNovelJump: snapEvolution.prePassMaxNovelJump,
+      postPassNovelDump,
       snapshotCount,
       unexplainedChars,
       activeSolveSeconds,
+      familyScores: scoring.familyScores,
     });
 
     if (sigReviewStatus !== 'cleared') {
@@ -1620,6 +1666,12 @@ async function executeAssessmentIntegrityRun({
         total_pauses_5s: totalPauses5s,
         append_only_ratio: appendOnly.ratio,
         max_burst_paste_60s: maxBurstPaste60s,
+        post_pass_pasted_chars: postPassPasted,
+        post_pass_max_single_paste: postPassMaxSinglePaste,
+        pre_pass_max_novel_jump: snapEvolution.prePassMaxNovelJump,
+        post_pass_max_novel_jump: snapEvolution.postPassMaxNovelJump,
+        post_pass_novel_dump: postPassNovelDump,
+        self_copied_jump_chars: snapEvolution.selfCopiedJumpChars,
         internal_paste_chars: internalPasted,
         max_snapshot_jump: maxSnapshotJump,
         telemetry_missing: telemetryMissing,
@@ -2221,9 +2273,7 @@ export async function updateStudentSignalReview({
           construct_codes: [],
         }),
         review_status: SignalReviewStatusSchema,
-        mass_convergence_alerts: z
-          .array(z.object({ question_id: IdSchema }))
-          .default([]),
+        mass_convergence_alerts: z.array(z.object({ question_id: IdSchema })).default([]),
         scoring_preset: ScoringPresetSchema.default('standard_homework'),
         allowed_constructs_json: z.array(z.string()).default([]),
         disallowed_constructs_json: z.array(z.string()).default([]),
@@ -2232,6 +2282,26 @@ export async function updateStudentSignalReview({
     );
 
     if (recalcRow) {
+      const pmParsed = z
+        .object({
+          net_code_growth: z.number().optional(),
+          total_backspaces: z.number().optional(),
+          max_snapshot_jump: z.number().optional(),
+          max_burst_paste_60s: z.number().optional(),
+          pre_pass_max_novel_jump: z.number().optional(),
+          post_pass_novel_dump: z.boolean().optional(),
+          family_scores: z
+            .object({
+              provenance: z.number().optional(),
+              similarity: z.number().optional(),
+              process: z.number().optional(),
+              ai_style: z.number().optional(),
+              timing: z.number().optional(),
+            })
+            .optional(),
+        })
+        .safeParse(recalcRow.process_metrics_json);
+      const pm = pmParsed.success ? pmParsed.data : {};
       const effectiveDisallowed = resolveEffectiveDisallowedConstructs(
         recalcRow.allowed_constructs_json,
         recalcRow.disallowed_constructs_json,
@@ -2241,8 +2311,10 @@ export async function updateStudentSignalReview({
         recalcRow.stylometry_json.construct_codes.map((code) => ({ code, line: 1 })),
         effectiveDisallowed,
       );
-      const netGrowthRaw = recalcRow.process_metrics_json.net_code_growth;
-      const netCodeGrowth = typeof netGrowthRaw === 'number' ? netGrowthRaw : recalcRow.total_typed_chars + recalcRow.total_pasted_chars;
+      const netCodeGrowth =
+        typeof pm.net_code_growth === 'number'
+          ? pm.net_code_growth
+          : recalcRow.total_typed_chars + recalcRow.total_pasted_chars;
       const inMassConvergence = recalcRow.mass_convergence_alerts.some(
         (a) => a.question_id === recalcRow.question_id,
       );
@@ -2261,9 +2333,15 @@ export async function updateStudentSignalReview({
         totalTyped: recalcRow.total_typed_chars,
         totalPasted: recalcRow.total_pasted_chars,
         maxSinglePaste: recalcRow.max_single_paste_chars,
+        maxBurstPaste60s: pm.max_burst_paste_60s,
+        totalBackspaces: pm.total_backspaces,
+        maxSnapshotJump: pm.max_snapshot_jump,
+        prePassMaxNovelJump: pm.pre_pass_max_novel_jump,
+        postPassNovelDump: pm.post_pass_novel_dump,
         snapshotCount: recalcRow.snapshot_count,
         unexplainedChars: recalcRow.unexplained_chars,
         activeSolveSeconds: recalcRow.active_solve_seconds,
+        familyScores: pm.family_scores,
       });
       await sqldb.execute(sql.update_signal_craft_status, {
         signal_id: signalId,
@@ -3464,9 +3542,7 @@ export async function buildIntegrityCsv(
   if (reviewStatus && reviewStatus !== 'all') {
     rows = rows.filter((r) => r.review_status === reviewStatus);
   }
-  const blindMap = blindMode
-    ? buildDeterministicBlindMap(rows.map((r) => r.user_id))
-    : null;
+  const blindMap = blindMode ? buildDeterministicBlindMap(rows.map((r) => r.user_id)) : null;
 
   const lines = [
     header.map(escapeCsvCellSafe).join(','),

@@ -105,7 +105,20 @@ export function makeWorkspaceProxyMiddleware(containerPathRegex: RegExp) {
   const proxy = makeProxy(containerPathRegex);
   return (req: Request, res: Response, next: NextFunction) => {
     const head = upgradeHeads.get(req);
-    if (!head) return proxy(req, res, next);
+    if (!head) {
+      // Redirect direct top-level browser navigation to `/container/` back into the wrapper page
+      // so editor telemetry and save controls remain active.
+      if (req.method === 'GET' && req.headers['sec-fetch-dest'] === 'document') {
+        const rootMatch = getRequestPath(req).match(
+          /^\/pl\/workspace\/(\d+)\/container\/?(?:\?.*)?$/,
+        );
+        if (rootMatch) {
+          res.redirect(302, `/pl/workspace/${rootMatch[1]}/`);
+          return;
+        }
+      }
+      return proxy(req, res, next);
+    }
 
     // Transfer ownership of the socket from Express to the proxy.
     res.detachSocket(req.socket);

@@ -158,4 +158,49 @@ describe('computeStudentIntegrityScore', () => {
     expect(withCredits.riskScore).toBeLessThan(25);
     expect(withCredits.factors.some((f) => f.severity === 'mitigating')).toBe(true);
   });
+
+  it('escalates near-total blind paste to High Risk and catches server-side sudden jumps', () => {
+    const blindPaste = computeStudentIntegrityScore(
+      makeBaseInput({
+        totalTyped: 7,
+        totalPasted: 806,
+        maxSinglePaste: 419,
+        netCodeGrowth: 418,
+        snapshotCount: 10,
+      }),
+    );
+    expect(blindPaste.factors.some((f) => f.code === 'near_total_blind_paste')).toBe(true);
+    expect(blindPaste.riskScore).toBeGreaterThanOrEqual(65);
+
+    const suddenJump = computeStudentIntegrityScore(
+      makeBaseInput({
+        totalTyped: 0,
+        totalPasted: 0,
+        prePassMaxNovelJump: 260,
+        snapshotCount: 3,
+      }),
+    );
+    expect(suddenJump.factors.some((f) => f.code === 'server_sudden_jump')).toBe(true);
+
+    const postPassDump = computeStudentIntegrityScore(
+      makeBaseInput({
+        postPassMaxNovelJump: 240,
+        postPassMaxSinglePaste: 240,
+      }),
+    );
+    expect(postPassDump.factors.some((f) => f.code === 'post_pass_novel_paste')).toBe(true);
+  });
+
+  it('dampens standalone AST similarity on short canonical CS1 problems when telemetry is clean', () => {
+    const shortClean = computeStudentIntegrityScore(
+      makeBaseInput({
+        maxSimilarity: 100,
+        questionMedianAstTokens: 22,
+        totalPasted: 0,
+        totalTyped: 140,
+      }),
+    );
+    expect(shortClean.familyScores.similarity).toBe(15);
+    expect(shortClean.riskScore).toBeLessThan(15);
+  });
 });

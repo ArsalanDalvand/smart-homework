@@ -3,6 +3,8 @@ export type CraftIneligibleReason =
   | 'syllabus_violation'
   | 'review_flagged'
   | 'foreign_watermark'
+  | 'process_risk'
+  | 'corroborated_risk'
   | 'high_risk'
   | 'high_similarity'
   | 'insufficient_typing'
@@ -15,6 +17,14 @@ export type CraftStatus = 'verified' | 'pending' | 'ineligible';
 export interface CraftEligibilityResult {
   craftVerified: boolean;
   reasonCode: CraftIneligibleReason | null;
+}
+
+export interface CraftFamilyScores {
+  provenance?: number;
+  similarity?: number;
+  process?: number;
+  ai_style?: number;
+  timing?: number;
 }
 
 export interface CraftEligibilityInput {
@@ -32,14 +42,28 @@ export interface CraftEligibilityInput {
   totalTyped: number;
   totalPasted: number;
   maxSinglePaste: number;
+  maxBurstPaste60s?: number;
+  totalBackspaces?: number;
+  maxSnapshotJump?: number;
+  prePassMaxNovelJump?: number;
+  postPassNovelDump?: boolean;
   snapshotCount: number;
   unexplainedChars: number;
   activeSolveSeconds: number | null;
+  familyScores?: CraftFamilyScores;
+}
+
+export interface CraftStudentGuidance {
+  summaryFa: string;
+  actionFa: string | null;
+  tone: 'warning' | 'info' | 'neutral';
 }
 
 /**
  * Single source of truth for deciding whether a submission qualifies for the
  * Verified VS Code Craft badge and top-of-question efficiency/First-Blood crowns.
+ * Standalone AST similarity NEVER rejects a student badge without independent
+ * telemetry/stylometry corroboration or an explicit TA review flag.
  */
 export function evaluateVerifiedCraftEligibility(
   input: CraftEligibilityInput,
@@ -69,32 +93,42 @@ export function evaluateVerifiedCraftEligibility(
     return { craftVerified: false, reasonCode: 'foreign_watermark' };
   }
 
-  if (input.riskScore >= 25) {
-    return { craftVerified: false, reasonCode: 'high_risk' };
-  }
-
-  if (input.maxSimilarity >= 85 && !input.inMassConvergence) {
-    return { craftVerified: false, reasonCode: 'high_similarity' };
-  }
-
   if (input.scoringPreset !== 'local_ide_allowed') {
-    const effectiveLen = Math.max(input.codeLength, input.netCodeGrowth, 0);
-    const minTyped =
-      effectiveLen < 40
-        ? Math.max(15, Math.round(effectiveLen * 0.5))
-        : Math.max(20, Math.round(effectiveLen * 0.55));
-    if (input.totalTyped < minTyped) {
-      return { craftVerified: false, reasonCode: 'insufficient_typing' };
-    }
+    // Measure against net authored growth so instructor starter comments never inflate typing quotas.
+    const authoredLen =
+      input.netCodeGrowth > 0 ? input.netCodeGrowth : Math.max(0, input.codeLength);
 
-    const maxPaste = Math.max(25, Math.round(effectiveLen * 0.2));
-    if (input.totalPasted > maxPaste || input.maxSinglePaste >= 60) {
+    const maxPaste = Math.max(40, Math.round(Math.max(authoredLen, input.totalTyped) * 0.3));
+    if (
+      input.totalPasted > maxPaste ||
+      input.maxSinglePaste >= 60 ||
+      (input.maxBurstPaste60s ?? 0) >= 100 ||
+      input.postPassNovelDump === true
+    ) {
       return { craftVerified: false, reasonCode: 'high_paste' };
     }
 
-    const minSnapshots = effectiveLen >= 150 ? 3 : 2;
-    const maxUnexplained = Math.max(40, Math.round(effectiveLen * 0.35));
-    if (input.snapshotCount < minSnapshots || input.unexplainedChars > maxUnexplained) {
+    const minTyped =
+      authoredLen < 40
+        ? Math.max(15, Math.round(authoredLen * 0.5))
+        : Math.max(20, Math.round(authoredLen * 0.55));
+    const imeFallbackClean =
+      input.totalPasted === 0 &&
+      (input.totalBackspaces ?? 0) >= 40 &&
+      input.snapshotCount >= 5 &&
+      (input.maxSnapshotJump ?? 999) < 90 &&
+      (input.activeSolveSeconds ?? 0) >= 60;
+    if (input.totalTyped < minTyped && !imeFallbackClean) {
+      return { craftVerified: false, reasonCode: 'insufficient_typing' };
+    }
+
+    const minSnapshots = authoredLen >= 150 ? 3 : 2;
+    const maxUnexplained = Math.max(40, Math.round(authoredLen * 0.35));
+    if (
+      input.snapshotCount < minSnapshots ||
+      input.unexplainedChars > maxUnexplained ||
+      ((input.prePassMaxNovelJump ?? 0) >= 180 && input.totalTyped < 100)
+    ) {
       return { craftVerified: false, reasonCode: 'insufficient_snapshots' };
     }
 
@@ -104,36 +138,98 @@ export function evaluateVerifiedCraftEligibility(
     }
   }
 
+  if (input.familyScores) {
+    const fProc = input.familyScores.process ?? 0;
+    const fSim = input.familyScores.similarity ?? 0;
+    const fAi = input.familyScores.ai_style ?? 0;
+    const fTime = input.familyScores.timing ?? 0;
+
+    if (fProc >= 20 || fProc + fTime >= 25) {
+      return { craftVerified: false, reasonCode: 'process_risk' };
+    }
+    if (fSim >= 30 && !input.inMassConvergence && (fProc >= 12 || fAi >= 15 || fTime >= 15)) {
+      return { craftVerified: false, reasonCode: 'corroborated_risk' };
+    }
+  }
+
   return { craftVerified: true, reasonCode: null };
 }
 
 /**
- * Neutral, student-safe guidance text without leaking numeric anti-cheat thresholds.
+ * Tiered, actionable student-safe guidance without leaking anti-cheat internals,
+ * AST similarity, watermarks, or numeric threshold boundaries.
  */
-export function formatCraftReasonForStudent(reasonCode: string | null): string {
+export function getCraftGuidanceForStudent(reasonCode: string | null): CraftStudentGuidance {
   switch (reasonCode) {
     case 'unsolved':
-      return 'ابتدا لازم است تمام تست‌های سوال با نمره کامل (۱۰۰٪) پاس شوند.';
+      return {
+        summaryFa:
+          'برای بررسی نشان کدنویسی در VS Code و تاج‌های سوال، ابتدا باید تمام تست‌ها با نمره ۱۰۰٪ قبول شوند.',
+        actionFa: 'خطاهای تست را برطرف کنید و ارسال کامل ثبت کنید.',
+        tone: 'neutral',
+      };
     case 'syllabus_violation':
-      return 'در این ارسال از ساختارهای خارج از مباحث مجاز تمرین استفاده شده است؛ نمره شما محفوظ است اما برای دریافت نشان و ثبت رکورد، کد را با مباحث مجاز بنویسید.';
+      return {
+        summaryFa:
+          'در این ارسال از ساختارهای خارج از مباحث مجاز تمرین استفاده شده است؛ نمره شما کاملاً محفوظ است اما برای دریافت نشان و ثبت رکورد بالای سوال لازم است راه‌حل با مباحث مجاز نوشته شود.',
+        actionFa:
+          'ساختارهای مشخص‌شده در هشدار بالای صفحه را با دستورات مجاز همین جلسه جایگزین کنید و در VS Code دوباره بفرستید (نمره ۱۰۰٪ قبلی شما حفظ می‌شود).',
+        tone: 'warning',
+      };
     case 'review_flagged':
-      return 'این ارسال در حال بررسی توسط کادر آموزشی است.';
-    case 'foreign_watermark':
-      return 'اصالت روند نگارش این ارسال در محیط VS Code تایید نشد.';
+      return {
+        summaryFa: 'وضعیت اصالت این ارسال در حال بررسی توسط کادر آموزشی است.',
+        actionFa: null,
+        tone: 'info',
+      };
     case 'high_paste':
-      return 'حجم متن جای‌گذاری‌شده (Paste) نسبت به تایپ مستقیم در ویرایشگر بالا بوده است.';
+      return {
+        summaryFa:
+          'بخش قابل‌توجهی از کد به صورت کپی/جای‌گذاری (Paste) به جای تایپ تدریجی در ویرایشگر وارد شده است.',
+        actionFa:
+          'نمره کامل شما محفوظ است؛ برای فعال شدن نشان و رقابت تاج‌ها، راه‌حل را مرحله‌به‌مرحله در VS Code خودتان تایپ و ارسال کنید (بررسی مجدد ظرف ~۲ دقیقه انجام می‌شود).',
+        tone: 'warning',
+      };
     case 'insufficient_typing':
-      return 'میزان تایپ مستقیم ثبت‌شده در محیط VS Code برای احراز نگارش تدریجی کافی نبود.';
+      return {
+        summaryFa:
+          'میزان تایپ مستقیم ثبت‌شده در محیط VS Code برای تایید نگارش تدریجی کافی نبود (یا کد خارج از ویرایشگر VS Code آماده شده است).',
+        actionFa:
+          'اگر کد را در برنامه دیگری نوشته‌اید، برای گرفتن نشان لازم است مراحل کدنویسی و تست را مستقیماً داخل VS Code سامانه انجام دهید و دوباره ارسال کنید.',
+        tone: 'warning',
+      };
     case 'insufficient_snapshots':
-      return 'کد بدون ثبت مراحل تدریجی کافی در محیط VS Code وارد یا ثبت شده است.';
+      return {
+        summaryFa:
+          'کد بدون ثبت مراحل تدریجی ذخیره و ویرایش در محیط VS Code وارد یا یکجا ثبت شده است.',
+        actionFa:
+          'در محیط VS Code سامانه به‌صورت مرحله‌ای کد را بنویسید، با Ctrl+S ذخیره و تست کنید و سپس ارسال بزنید تا نشان به‌طور خودکار فعال شود.',
+        tone: 'warning',
+      };
     case 'too_fast':
-      return 'زمان فعالیت تعاملی ثبت‌شده در ویرایشگر VS Code برای احراز نگارش طبیعی کافی نبود.';
+      return {
+        summaryFa:
+          'مدت زمان فعالیت تعاملی ثبت‌شده در محیط VS Code برای تایید نگارش طبیعی کافی نبود.',
+        actionFa:
+          'کدنویسی، اجرا و بررسی تست‌ها را به‌طور کامل درون محیط VS Code انجام دهید و پس از ذخیره ارسال کنید.',
+        tone: 'warning',
+      };
+    case 'foreign_watermark':
+    case 'process_risk':
+    case 'corroborated_risk':
     case 'high_similarity':
     case 'high_risk':
-      return 'الگوی نگارش یا تشابه این ارسال معیارهای لازم برای نشان کدنویسی اصیل را دریافت نکرد.';
     default:
-      return 'شرایط کدنویسی تدریجی در محیط VS Code برای این ارسال احراز نشد.';
+      return {
+        summaryFa: 'الگوی نگارش ثبت‌شده برای این ارسال شرایط نشان کدنویسی اصیل را احراز نکرد.',
+        actionFa: null,
+        tone: 'neutral',
+      };
   }
+}
+
+export function formatCraftReasonForStudent(reasonCode: string | null): string {
+  return getCraftGuidanceForStudent(reasonCode).summaryFa;
 }
 
 export function formatCraftReasonForStaff(reasonCode: string | null): string {
@@ -146,6 +242,10 @@ export function formatCraftReasonForStaff(reasonCode: string | null): string {
       return 'رد: وضعیت بررسی';
     case 'foreign_watermark':
       return 'رد: واترمارک غیر';
+    case 'process_risk':
+      return 'رد: روند غیرطبیعی';
+    case 'corroborated_risk':
+      return 'رد: ریسک ترکیبی';
     case 'high_paste':
       return 'رد: Paste بالا';
     case 'insufficient_typing':

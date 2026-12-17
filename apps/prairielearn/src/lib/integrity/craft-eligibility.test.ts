@@ -5,6 +5,7 @@ import {
   evaluateVerifiedCraftEligibility,
   formatCraftReasonForStaff,
   formatCraftReasonForStudent,
+  getCraftGuidanceForStudent,
 } from './craft-eligibility.js';
 
 function baseValidInput(overrides: Partial<CraftEligibilityInput> = {}): CraftEligibilityInput {
@@ -84,26 +85,94 @@ describe('craft-eligibility', () => {
     );
   });
 
-  it('enforces risk threshold, watermarks, high similarity (unless mass convergence), and telemetry columns', () => {
-    assert.equal(
-      evaluateVerifiedCraftEligibility(baseValidInput({ riskScore: 25 })).reasonCode,
-      'high_risk',
+  it('decouples standalone AST similarity from craft badges while rejecting corroborated risk and telemetry violations', () => {
+    // High AST similarity alone on a clean gradual session must still approve the student
+    assert.deepEqual(
+      evaluateVerifiedCraftEligibility(
+        baseValidInput({
+          riskScore: 45,
+          maxSimilarity: 100,
+          inMassConvergence: false,
+          familyScores: { similarity: 45, process: 0, ai_style: 0, timing: 0 },
+        }),
+      ),
+      { craftVerified: true, reasonCode: null },
     );
+
+    // Corroborated high similarity + non-trivial process/AI/timing anomaly must reject
+    assert.equal(
+      evaluateVerifiedCraftEligibility(
+        baseValidInput({
+          riskScore: 55,
+          maxSimilarity: 95,
+          inMassConvergence: false,
+          familyScores: { similarity: 35, process: 15, ai_style: 0, timing: 0 },
+        }),
+      ).reasonCode,
+      'corroborated_risk',
+    );
+    assert.equal(
+      evaluateVerifiedCraftEligibility(
+        baseValidInput({
+          maxSimilarity: 95,
+          inMassConvergence: true,
+          familyScores: { similarity: 35, process: 15, ai_style: 0, timing: 0 },
+        }),
+      ).craftVerified,
+      true,
+    );
+
+    // Starter comments must never inflate typing quotas (regression for HW1 template length bug)
+    assert.deepEqual(
+      evaluateVerifiedCraftEligibility(
+        baseValidInput({
+          codeLength: 350,
+          netCodeGrowth: 135,
+          totalTyped: 105,
+          totalPasted: 0,
+          snapshotCount: 7,
+          activeSolveSeconds: 190,
+        }),
+      ),
+      { craftVerified: true, reasonCode: null },
+    );
+
+    // IME / virtual keyboard fallback: zero typed chars but substantial genuine backspaces + incremental snapshots
+    assert.deepEqual(
+      evaluateVerifiedCraftEligibility(
+        baseValidInput({
+          codeLength: 213,
+          netCodeGrowth: 120,
+          totalTyped: 0,
+          totalPasted: 0,
+          totalBackspaces: 270,
+          snapshotCount: 20,
+          maxSnapshotJump: 20,
+          activeSolveSeconds: 520,
+        }),
+      ),
+      { craftVerified: true, reasonCode: null },
+    );
+
+    // Small snippets alongside high typing pass, while >=60 single paste or >30% total paste fail
+    assert.deepEqual(
+      evaluateVerifiedCraftEligibility(
+        baseValidInput({
+          codeLength: 430,
+          netCodeGrowth: 211,
+          totalTyped: 315,
+          totalPasted: 86,
+          maxSinglePaste: 46,
+          snapshotCount: 59,
+          activeSolveSeconds: 1620,
+        }),
+      ),
+      { craftVerified: true, reasonCode: null },
+    );
+
     assert.equal(
       evaluateVerifiedCraftEligibility(baseValidInput({ foreignWatermarkCount: 1 })).reasonCode,
       'foreign_watermark',
-    );
-    assert.equal(
-      evaluateVerifiedCraftEligibility(
-        baseValidInput({ maxSimilarity: 90, inMassConvergence: false }),
-      ).reasonCode,
-      'high_similarity',
-    );
-    assert.equal(
-      evaluateVerifiedCraftEligibility(
-        baseValidInput({ maxSimilarity: 90, inMassConvergence: true }),
-      ).craftVerified,
-      true,
     );
     assert.equal(
       evaluateVerifiedCraftEligibility(baseValidInput({ totalTyped: 40 })).reasonCode,
@@ -118,12 +187,22 @@ describe('craft-eligibility', () => {
       'high_paste',
     );
     assert.equal(
+      evaluateVerifiedCraftEligibility(baseValidInput({ postPassNovelDump: true })).reasonCode,
+      'high_paste',
+    );
+    assert.equal(
       evaluateVerifiedCraftEligibility(baseValidInput({ snapshotCount: 2 })).reasonCode,
       'insufficient_snapshots',
     );
     assert.equal(
       evaluateVerifiedCraftEligibility(baseValidInput({ unexplainedChars: 120 })).reasonCode,
       'insufficient_snapshots',
+    );
+    assert.equal(
+      evaluateVerifiedCraftEligibility(
+        baseValidInput({ familyScores: { process: 24, similarity: 0, ai_style: 0, timing: 0 } }),
+      ).reasonCode,
+      'process_risk',
     );
     assert.equal(
       evaluateVerifiedCraftEligibility(baseValidInput({ activeSolveSeconds: 15 })).reasonCode,
@@ -155,10 +234,37 @@ describe('craft-eligibility', () => {
     );
   });
 
-  it('provides non-leaky Persian messages for students and concise labels for staff', () => {
-    const studentMsg = formatCraftReasonForStudent('high_paste');
-    assert.isTrue(studentMsg.includes('Paste'));
-    assert.isFalse(/\d{2}/.test(studentMsg));
+  it('provides non-leaky tiered Persian guidance without similarity or watermark terms', () => {
+    const reasons = [
+      'unsolved',
+      'syllabus_violation',
+      'review_flagged',
+      'foreign_watermark',
+      'process_risk',
+      'corroborated_risk',
+      'high_risk',
+      'high_similarity',
+      'insufficient_typing',
+      'high_paste',
+      'insufficient_snapshots',
+      'too_fast',
+    ];
+    for (const code of reasons) {
+      const g = getCraftGuidanceForStudent(code);
+      assert.isFalse(g.summaryFa.includes('تشابه'));
+      assert.isFalse(g.summaryFa.includes('AST'));
+      assert.isFalse(g.summaryFa.includes('واترمارک'));
+      assert.isFalse(/\b(?:20|25|30|35|40|55|60|85|90|100|180)\b/.test(g.summaryFa));
+    }
+
+    const pasteMsg = formatCraftReasonForStudent('high_paste');
+    assert.isTrue(pasteMsg.includes('Paste'));
+    assert.equal(getCraftGuidanceForStudent('review_flagged').tone, 'info');
+    assert.isNull(getCraftGuidanceForStudent('review_flagged').actionFa);
+    assert.equal(getCraftGuidanceForStudent('high_paste').tone, 'warning');
+    assert.isNotNull(getCraftGuidanceForStudent('high_paste').actionFa);
     assert.equal(formatCraftReasonForStaff('syllabus_violation'), 'رد: سیلابس');
+    assert.equal(formatCraftReasonForStaff('corroborated_risk'), 'رد: ریسک ترکیبی');
+    assert.equal(formatCraftReasonForStaff('process_risk'), 'رد: روند غیرطبیعی');
   });
 });

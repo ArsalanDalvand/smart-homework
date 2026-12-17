@@ -1,6 +1,7 @@
 import { assert, describe, it } from 'vitest';
 
 import {
+  analyzeSnapshotEvolution,
   clampTelemetryBatch,
   computeAppendOnlyRatio,
   computeMaxBurstPaste60s,
@@ -111,5 +112,37 @@ describe('telemetry-heuristics', () => {
     });
     assert.isTrue(flagged.flagged);
     assert.isNotNull(flagged.reason);
+  });
+
+  it('separates pre-pass novel jumps, self-copied refactors, and post-pass novel dumps', () => {
+    const passMs = 1_700_000_100_000;
+    const starter = '# starter comment\n';
+    const v1 = `${starter}a = input().strip()\nb = input().strip()\nif a == b:\n    print("SAME")\n`;
+    const v2Refactor = `${starter}a, b = input().strip(), input().strip()\nprint("SAME" if a == b else "DIFF")\n`;
+    const v3SelfCopy = `${v2Refactor}a = input().strip()\nb = input().strip()\n`;
+
+    const resClean = analyzeSnapshotEvolution(
+      [
+        { content: starter, createdAtMs: passMs - 60_000 },
+        { content: v1, createdAtMs: passMs - 10_000 },
+        { content: v2Refactor, createdAtMs: passMs + 30_000 },
+        { content: v3SelfCopy, createdAtMs: passMs + 60_000 },
+      ],
+      passMs,
+    );
+    assert.isAbove(resClean.prePassMaxNovelJump, 40);
+    assert.isAbove(resClean.selfCopiedJumpChars, 30);
+    assert.isBelow(resClean.postPassMaxNovelJump, 100);
+
+    const postDumpCode = `${'x_val = int(input())\n'.repeat(12)}print(x_val)\n`;
+    const resDump = analyzeSnapshotEvolution(
+      [
+        { content: starter, createdAtMs: passMs - 60_000 },
+        { content: v1, createdAtMs: passMs - 10_000 },
+        { content: `${starter}${postDumpCode}`, createdAtMs: passMs + 60_000 },
+      ],
+      passMs,
+    );
+    assert.isAbove(resDump.postPassMaxNovelJump, 180);
   });
 });

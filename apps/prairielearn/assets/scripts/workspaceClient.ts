@@ -44,7 +44,9 @@ function translateStatusMessage(rawMessage: string): string {
 }
 
 onDocumentReady(function () {
-  const browserBlockedFrame = document.getElementById('ws-browser-blocked') as HTMLDivElement | null;
+  const browserBlockedFrame = document.getElementById(
+    'ws-browser-blocked',
+  ) as HTMLDivElement | null;
   const loadingFrame = document.getElementById('loading') as HTMLDivElement;
   const stoppedFrame = document.getElementById('stopped') as HTMLDivElement;
   const failedFrame = document.getElementById('failed') as HTMLDivElement;
@@ -267,11 +269,19 @@ onDocumentReady(function () {
   const pollFileStatus = async () => {
     if (previousState !== 'running' || document.visibilityState !== 'visible') return;
     try {
-      const statusUrl = new URL('file_status.json', `${window.location.pathname.replace(/\/$/, '')}/`);
+      const statusUrl = new URL(
+        'file_status.json',
+        `${window.location.pathname.replace(/\/$/, '')}/`,
+      );
       const resp = await fetch(statusUrl.pathname, { credentials: 'same-origin' });
       if (!resp.ok) return;
       const data = (await resp.json()) as {
-        expectedFiles?: { name: string; exists: boolean; codeLines: number; updatedAtMs: number | null }[];
+        expectedFiles?: {
+          name: string;
+          exists: boolean;
+          codeLines: number;
+          updatedAtMs: number | null;
+        }[];
         extraPythonFiles?: { name: string; codeLines: number }[];
       };
       const expected = data.expectedFiles ?? [];
@@ -321,7 +331,8 @@ onDocumentReady(function () {
   // Preset-aware integrity banner & soft paste nudge.
   const csrfToken = document.body.getAttribute('data-csrf-token') ?? '';
   const integrityNoticeEnabled = document.body.getAttribute('data-integrity-notice') === 'true';
-  const integrityPreset = document.body.getAttribute('data-integrity-preset') ?? 'standard_homework';
+  const integrityPreset =
+    document.body.getAttribute('data-integrity-preset') ?? 'standard_homework';
   const courseInstanceId = document.body.getAttribute('data-course-instance-id') ?? 'default';
   const expectedFilesAttr = (document.body.getAttribute('data-expected-files') ?? '')
     .split(',')
@@ -410,10 +421,14 @@ onDocumentReady(function () {
   let lastActivityAt = 0;
   let lastActivityArea: SourceArea = 'editor';
   let lastKeydownAt = 0;
+  let lastKeydownTypedAt = 0;
+  let lastBeforeInputTypedAt = 0;
+  let lastLineSnapshotScanAt = 0;
   let lastPasteRecordedAt = 0;
 
-  // In-memory FNV-1a hashes of recent internal copy/cut snippets (never leaves the browser).
+  // In-memory FNV-1a hashes of recent internal copy/cut snippets & seen editor lines (never leaves browser).
   const recentInternalHashes: string[] = [];
+  const recentEditorLineHashes = new Set<string>();
   const hashSnippetFnv1a = (text: string): string => {
     const normalized = text.replaceAll('\r\n', '\n');
     let h1 = 0x811c9dc5;
@@ -434,7 +449,32 @@ onDocumentReady(function () {
     const existingIdx = recentInternalHashes.indexOf(sig);
     if (existingIdx !== -1) recentInternalHashes.splice(existingIdx, 1);
     recentInternalHashes.push(sig);
-    if (recentInternalHashes.length > 12) recentInternalHashes.shift();
+    if (recentInternalHashes.length > 24) recentInternalHashes.shift();
+  };
+
+  const rememberEditorLine = (trimmedLine: string) => {
+    if (trimmedLine.length < 8) return;
+    const sig = hashSnippetFnv1a(trimmedLine);
+    if (recentEditorLineHashes.has(sig)) return;
+    if (recentEditorLineHashes.size >= 400) {
+      const oldest = recentEditorLineHashes.values().next().value;
+      if (oldest !== undefined) recentEditorLineHashes.delete(oldest);
+    }
+    recentEditorLineHashes.add(sig);
+  };
+
+  const captureVisibleEditorLines = (doc: Document) => {
+    try {
+      const lineEls = doc.querySelectorAll('.view-lines .view-line');
+      for (const el of lineEls) {
+        const line = el.textContent.replaceAll('\u00a0', ' ').trim();
+        if (line.length >= 8) {
+          rememberEditorLine(line);
+        }
+      }
+    } catch {
+      // Ignore DOM read errors in restricted frames.
+    }
   };
 
   const classifyTargetArea = (target: EventTarget | null): SourceArea => {
@@ -445,8 +485,14 @@ onDocumentReady(function () {
         ? (target as Element)
         : null;
     if (!el) return 'other';
-    if (el.closest('.monaco-editor, .view-lines, .inputarea')) return 'editor';
-    if (el.closest('.xterm')) return 'terminal';
+    if (
+      el.closest('.monaco-editor, .view-lines, .inputarea, .native-edit-context, [role="code"]')
+    ) {
+      return 'editor';
+    }
+    if (el.closest('.xterm, .xterm-helper-textarea, .terminal-outer-container')) {
+      return 'terminal';
+    }
     return 'other';
   };
 
@@ -534,7 +580,21 @@ onDocumentReady(function () {
     lastActivityArea = area;
 
     const lines = text.split(/\r\n|\r|\n/).length;
-    const isInternal = recentInternalHashes.includes(hashSnippetFnv1a(text));
+    let isInternal = recentInternalHashes.includes(hashSnippetFnv1a(text));
+    if (!isInternal) {
+      const pastedLines = text
+        .split(/\r\n|\r|\n/)
+        .map((ln) => ln.replaceAll('\u00a0', ' ').trim())
+        .filter((ln) => ln.length >= 8);
+      if (pastedLines.length >= 2) {
+        const matched = pastedLines.filter((ln) =>
+          recentEditorLineHashes.has(hashSnippetFnv1a(ln)),
+        ).length;
+        if (matched / pastedLines.length >= 0.75) {
+          isInternal = true;
+        }
+      }
+    }
 
     socket.emit('telemetry', {
       event_type: isInternal ? 'internal_paste' : 'paste',
@@ -592,7 +652,11 @@ onDocumentReady(function () {
             for (const row of rows) {
               const aria = row.getAttribute('aria-label') ?? '';
               const labelText = (row.querySelector('.label-name')?.textContent ?? '').trim();
-              if (labelText === targetName || aria === targetName || aria.startsWith(`${targetName},`)) {
+              if (
+                labelText === targetName ||
+                aria === targetName ||
+                aria.startsWith(`${targetName},`)
+              ) {
                 if (row instanceof HTMLElement) row.click();
                 window.clearInterval(autoOpenTimer);
                 return;
@@ -605,12 +669,25 @@ onDocumentReady(function () {
       }
 
       const handleCopyOrCut = (event: ClipboardEvent) => {
+        captureVisibleEditorLines(iframeDoc);
         const fromClip = event.clipboardData?.getData('text') ?? '';
         const selected = iframeDoc.getSelection()?.toString() ?? '';
-        rememberInternalSnippet(fromClip || selected);
+        const activeEl = iframeDoc.activeElement;
+        const ta = activeEl && 'value' in activeEl ? (activeEl as HTMLTextAreaElement) : null;
+        const selStart = ta?.selectionStart;
+        const selEnd = ta?.selectionEnd;
+        const inputSelected =
+          ta &&
+          typeof ta.value === 'string' &&
+          typeof selStart === 'number' &&
+          typeof selEnd === 'number'
+            ? ta.value.slice(selStart, selEnd)
+            : '';
+        rememberInternalSnippet(fromClip || selected || inputSelected);
       };
-      iframeDoc.addEventListener('copy', handleCopyOrCut, true);
-      iframeDoc.addEventListener('cut', handleCopyOrCut, true);
+      // Register in bubble phase so Monaco has already populated clipboardData/selection.
+      iframeDoc.addEventListener('copy', handleCopyOrCut, false);
+      iframeDoc.addEventListener('cut', handleCopyOrCut, false);
 
       iframeDoc.addEventListener(
         'paste',
@@ -624,9 +701,45 @@ onDocumentReady(function () {
       iframeDoc.addEventListener(
         'beforeinput',
         (event) => {
-          if (event.inputType !== 'insertFromPaste' && event.inputType !== 'insertFromDrop') return;
-          const text = event.data ?? event.dataTransfer?.getData('text') ?? '';
-          recordInsertedText(text, classifyTargetArea(event.target));
+          const area = classifyTargetArea(event.target);
+          if (event.inputType === 'insertFromPaste' || event.inputType === 'insertFromDrop') {
+            const text = event.data ?? event.dataTransfer?.getData('text') ?? '';
+            recordInsertedText(text, area);
+            return;
+          }
+          if (
+            event.inputType === 'insertText' ||
+            event.inputType === 'insertCompositionText' ||
+            event.inputType === 'insertLineBreak'
+          ) {
+            const now = Date.now();
+            if (now - lastKeydownTypedAt > 50) {
+              const addedChars =
+                event.inputType === 'insertLineBreak' ? 1 : Math.min(20, (event.data ?? '').length);
+              if (addedChars > 0) {
+                pendingByArea[area].typed += addedChars;
+                lastActivityAt = now;
+                lastActivityArea = area;
+                lastBeforeInputTypedAt = now;
+              }
+            }
+          }
+        },
+        true,
+      );
+
+      iframeDoc.addEventListener(
+        'compositionend',
+        (event) => {
+          const now = Date.now();
+          if (now - lastKeydownTypedAt <= 50 || now - lastBeforeInputTypedAt <= 50) return;
+          const text = event.data;
+          if (text.length > 0 && text.length <= 20) {
+            const area = classifyTargetArea(event.target);
+            pendingByArea[area].typed += text.length;
+            lastActivityAt = now;
+            lastActivityArea = area;
+          }
         },
         true,
       );
@@ -647,6 +760,11 @@ onDocumentReady(function () {
           const now = Date.now();
           const area = classifyTargetArea(event.target);
           const counters = pendingByArea[area];
+
+          if (area === 'editor' && now - lastLineSnapshotScanAt > 2_000) {
+            lastLineSnapshotScanAt = now;
+            captureVisibleEditorLines(iframeDoc);
+          }
 
           if (lastKeydownAt > 0) {
             const gapMs = now - lastKeydownAt;
@@ -676,6 +794,7 @@ onDocumentReady(function () {
           ) {
             counters.cursorNavs += 1;
           } else if (!event.altKey && event.key.length === 1) {
+            lastKeydownTypedAt = now;
             counters.typed += 1;
           }
         },
@@ -686,7 +805,9 @@ onDocumentReady(function () {
     }
   });
 
-  const directSubmitBtn = document.getElementById('ws-direct-submit-btn') as HTMLButtonElement | null;
+  const directSubmitBtn = document.getElementById(
+    'ws-direct-submit-btn',
+  ) as HTMLButtonElement | null;
   const directSubmitForm = document.getElementById(
     'ws-direct-submit-form',
   ) as HTMLFormElement | null;

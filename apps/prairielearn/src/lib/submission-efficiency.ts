@@ -6,10 +6,7 @@ import * as sqldb from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
 import { scheduleDebouncedIntegrityAnalysis } from './assessment-integrity.js';
-import {
-  type CraftStatus,
-  formatCraftReasonForStudent,
-} from './integrity/craft-eligibility.js';
+import { type CraftStatus, getCraftGuidanceForStudent } from './integrity/craft-eligibility.js';
 import {
   type DetectedConstructEntry,
   type QuestionConstructOverridesMap,
@@ -54,6 +51,8 @@ export interface UserQuestionCraftStatus {
   status: CraftStatus;
   reasonCode: string | null;
   reasonFa: string | null;
+  actionFa: string | null;
+  tone: 'warning' | 'info' | 'neutral';
   requiresCraftForCrowns: boolean;
   scoringPreset: string;
 }
@@ -363,10 +362,10 @@ export function evaluateCodeCraft(params: {
   const depth = params.maxNestingDepth ?? 0;
   const stylePenalty = params.stylePenalty ?? 0;
   if (depth >= 4 || cc >= 12 || stylePenalty >= 10) {
-    let craftHintFa =
-      'تعداد شاخه‌های شرطی زیاد است؛ شکستن منطق به توابع کوچک‌تر کد را ساده‌تر می‌کند.';
+    let craftHintFa = 'تعداد شاخه‌های شرطی زیاد است؛ شکستن منطق به توابع کوچک‌تر کد را ساده‌تر می‌کند.';
     if (depth >= 4) {
-      craftHintFa = 'عمق شرط‌ها/حلقه‌های تودرتو بالاست؛ استفاده از بازگشت زودهنگام خوانایی را بهتر می‌کند.';
+      craftHintFa =
+        'عمق شرط‌ها/حلقه‌های تودرتو بالاست؛ استفاده از بازگشت زودهنگام خوانایی را بهتر می‌کند.';
     } else if (stylePenalty >= 10 && cc < 12) {
       craftHintFa = 'بهتر است دستورات در خطوط مجزا نوشته شوند و متغیرهای اضافه حذف گردند.';
     }
@@ -839,7 +838,8 @@ export async function getQuestionEfficiencyComparison({
       return a.row.created_at.getTime() - b.row.created_at.getTime();
     });
   const cleanCohortCount = eligibleCleanScored.length;
-  const cleanWinner = cleanCohortCount >= MIN_CROWN_COHORT ? (eligibleCleanScored.at(0) ?? null) : null;
+  const cleanWinner =
+    cleanCohortCount >= MIN_CROWN_COHORT ? (eligibleCleanScored.at(0) ?? null) : null;
   const firstCleanEntry = eligibleCleanScored.at(0) ?? null;
   const bestCleanScore = cleanWinner
     ? cleanWinner.breakdown.totalScore
@@ -852,7 +852,10 @@ export async function getQuestionEfficiencyComparison({
       ? eligibleCleanScored.filter((item) => item.breakdown.totalScore < myCleanScore).length + 1
       : null;
   const cleanGapToCrown =
-    myCleanScore !== null && bestCleanScore !== null && !cleanIneligibleTooShort && !isCleanCrownHolder
+    myCleanScore !== null &&
+    bestCleanScore !== null &&
+    !cleanIneligibleTooShort &&
+    !isCleanCrownHolder
       ? Math.max(0, myCleanScore - bestCleanScore)
       : null;
 
@@ -1033,20 +1036,29 @@ export async function getUserQuestionCraftStatus({
   );
 
   if (!row) {
+    const guidance = getCraftGuidanceForStudent('unsolved');
     return {
       status: 'ineligible',
       reasonCode: 'unsolved',
-      reasonFa: formatCraftReasonForStudent('unsolved'),
+      reasonFa: guidance.summaryFa,
+      actionFa: guidance.actionFa,
+      tone: guidance.tone,
       requiresCraftForCrowns: true,
       scoringPreset: 'standard_homework',
     };
   }
 
   if (syllabusWarnings.length > 0) {
+    const guidance = getCraftGuidanceForStudent('syllabus_violation');
+    const itemsText = syllabusWarnings
+      .map((w) => `${w.label} (خط ${w.line.toLocaleString('fa-IR', { useGrouping: false })})`)
+      .join('، ');
     return {
       status: 'ineligible',
       reasonCode: 'syllabus_violation',
-      reasonFa: formatCraftReasonForStudent('syllabus_violation'),
+      reasonFa: `در این ارسال از ساختارهای خارج از مباحث مجاز استفاده شده است: ${itemsText}.`,
+      actionFa: guidance.actionFa,
+      tone: guidance.tone,
       requiresCraftForCrowns: row.require_verified_craft_for_crowns,
       scoringPreset: row.scoring_preset,
     };
@@ -1057,20 +1069,26 @@ export async function getUserQuestionCraftStatus({
     row.review_status === 'suspicious' ||
     row.review_status === 'oral_invited'
   ) {
+    const guidance = getCraftGuidanceForStudent('review_flagged');
     return {
       status: 'ineligible',
       reasonCode: 'review_flagged',
-      reasonFa: formatCraftReasonForStudent('review_flagged'),
+      reasonFa: guidance.summaryFa,
+      actionFa: guidance.actionFa,
+      tone: guidance.tone,
       requiresCraftForCrowns: row.require_verified_craft_for_crowns,
       scoringPreset: row.scoring_preset,
     };
   }
 
   if (!row.latest_accepted_submission_id) {
+    const guidance = getCraftGuidanceForStudent('unsolved');
     return {
       status: 'ineligible',
       reasonCode: 'unsolved',
-      reasonFa: formatCraftReasonForStudent('unsolved'),
+      reasonFa: guidance.summaryFa,
+      actionFa: guidance.actionFa,
+      tone: guidance.tone,
       requiresCraftForCrowns: row.require_verified_craft_for_crowns,
       scoringPreset: row.scoring_preset,
     };
@@ -1084,6 +1102,8 @@ export async function getUserQuestionCraftStatus({
       reasonCode: null,
       reasonFa:
         'روند نگارش در VS Code پس از ثبت این ارسال به‌صورت خودکار ظرف حدود ۲ دقیقه بررسی می‌شود.',
+      actionFa: null,
+      tone: 'info',
       requiresCraftForCrowns: row.require_verified_craft_for_crowns,
       scoringPreset: row.scoring_preset,
     };
@@ -1094,16 +1114,21 @@ export async function getUserQuestionCraftStatus({
       status: 'verified',
       reasonCode: null,
       reasonFa: null,
+      actionFa: null,
+      tone: 'neutral',
       requiresCraftForCrowns: row.require_verified_craft_for_crowns,
       scoringPreset: row.scoring_preset,
     };
   }
 
   const reasonCode = row.craft_ineligible_reason ?? 'insufficient_snapshots';
+  const guidance = getCraftGuidanceForStudent(reasonCode);
   return {
     status: 'ineligible',
     reasonCode,
-    reasonFa: formatCraftReasonForStudent(reasonCode),
+    reasonFa: guidance.summaryFa,
+    actionFa: guidance.actionFa,
+    tone: guidance.tone,
     requiresCraftForCrowns: row.require_verified_craft_for_crowns,
     scoringPreset: row.scoring_preset,
   };
@@ -1208,7 +1233,9 @@ export function computeCourseEfficiencyBundleFromRows(
           .filter((p) => p.user_id !== r.user_id)
           .map((p) => p.runtime_ms!);
         if (peerVals.length > 0) {
-          userMeta.get(r.user_id)?.percentiles.push(computeTieFairPercentile(r.runtime_ms!, peerVals));
+          userMeta
+            .get(r.user_id)
+            ?.percentiles.push(computeTieFairPercentile(r.runtime_ms!, peerVals));
         }
       }
     }
@@ -1264,10 +1291,7 @@ export function computeCourseEfficiencyBundleFromRows(
     // 3. Clean Code Crown (with anti-code-golf style_penalty)
     let cleanCrown: QuestionCrownWinner | null = null;
     const cleanEligible = aqRows.filter(
-      (r) =>
-        (r.sloc ?? 0) >= 3 &&
-        r.cyclomatic_complexity !== null &&
-        r.max_nesting_depth !== null,
+      (r) => (r.sloc ?? 0) >= 3 && r.cyclomatic_complexity !== null && r.max_nesting_depth !== null,
     );
     if (cleanEligible.length >= MIN_CROWN_COHORT) {
       const scoreFn = (r: z.infer<typeof CourseAcceptedMetricRowSchema>) =>
@@ -1309,8 +1333,9 @@ export function computeCourseEfficiencyBundleFromRows(
           : null;
       const avgComplexityScore =
         meta.complexities.length > 0
-          ? Math.round((meta.complexities.reduce((a, b) => a + b, 0) / meta.complexities.length) * 10) /
-            10
+          ? Math.round(
+              (meta.complexities.reduce((a, b) => a + b, 0) / meta.complexities.length) * 10,
+            ) / 10
           : null;
       return {
         userId,

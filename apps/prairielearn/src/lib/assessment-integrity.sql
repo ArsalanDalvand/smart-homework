@@ -11,7 +11,10 @@ SELECT
   COALESCE(ais.require_verified_craft_for_crowns, TRUE) AS require_verified_craft_for_crowns,
   COALESCE(ais.allowed_constructs_json, '[]'::jsonb) AS allowed_constructs_json,
   COALESCE(ais.disallowed_constructs_json, '[]'::jsonb) AS disallowed_constructs_json,
-  COALESCE(ais.question_construct_overrides_json, '{}'::jsonb) AS question_construct_overrides_json
+  COALESCE(
+    ais.question_construct_overrides_json,
+    '{}'::jsonb
+  ) AS question_construct_overrides_json
 FROM
   assessments AS a
   JOIN course_instances AS ci ON (ci.id = a.course_instance_id)
@@ -352,8 +355,19 @@ FROM
     $submission_ids::bigint[],
     $fp_hashes_list::jsonb[],
     $fp_counts::integer[]
-  ) AS t (question_id, user_id, submission_id, fp_hashes, fp_count)
-ON CONFLICT (course_instance_id, assessment_id, question_id, user_id) DO UPDATE
+  ) AS t (
+    question_id,
+    user_id,
+    submission_id,
+    fp_hashes,
+    fp_count
+  )
+ON CONFLICT (
+  course_instance_id,
+  assessment_id,
+  question_id,
+  user_id
+) DO UPDATE
 SET
   submission_id = EXCLUDED.submission_id,
   fp_hashes = EXCLUDED.fp_hashes,
@@ -547,6 +561,11 @@ SELECT
     SUM(te.pasted_chars) FILTER (
       WHERE
         te.event_type = 'paste'
+        AND te.source_area != 'terminal'
+        AND (
+          fp.first_pass_at IS NULL
+          OR te.created_at <= fp.first_pass_at + INTERVAL '5 seconds'
+        )
     ),
     0
   )::integer AS total_pasted_chars,
@@ -554,13 +573,39 @@ SELECT
     MAX(te.pasted_chars) FILTER (
       WHERE
         te.event_type = 'paste'
+        AND te.source_area != 'terminal'
+        AND (
+          fp.first_pass_at IS NULL
+          OR te.created_at <= fp.first_pass_at + INTERVAL '5 seconds'
+        )
     ),
     0
   )::integer AS max_single_paste_chars,
   COALESCE(
     SUM(te.pasted_chars) FILTER (
       WHERE
+        te.event_type = 'paste'
+        AND te.source_area != 'terminal'
+        AND fp.first_pass_at IS NOT NULL
+        AND te.created_at > fp.first_pass_at + INTERVAL '5 seconds'
+    ),
+    0
+  )::integer AS post_pass_pasted_chars,
+  COALESCE(
+    MAX(te.pasted_chars) FILTER (
+      WHERE
+        te.event_type = 'paste'
+        AND te.source_area != 'terminal'
+        AND fp.first_pass_at IS NOT NULL
+        AND te.created_at > fp.first_pass_at + INTERVAL '5 seconds'
+    ),
+    0
+  )::integer AS post_pass_max_single_paste,
+  COALESCE(
+    SUM(te.pasted_chars) FILTER (
+      WHERE
         te.event_type = 'internal_paste'
+        AND te.source_area != 'terminal'
     ),
     0
   )::integer AS internal_pasted_chars,
@@ -609,6 +654,15 @@ FROM
   JOIN assessment_instances AS ai ON (ai.assessment_id = a.id)
   JOIN instance_questions AS iq ON (iq.assessment_instance_id = ai.id)
   JOIN variants AS v ON (v.instance_question_id = iq.id)
+  LEFT JOIN LATERAL (
+    SELECT
+      MIN(s.date) AS first_pass_at
+    FROM
+      submissions AS s
+    WHERE
+      s.variant_id = v.id
+      AND COALESCE(s.score, 0) >= 0.9999
+  ) AS fp ON TRUE
   LEFT JOIN workspace_telemetry_events AS te ON (te.workspace_id = v.workspace_id)
   LEFT JOIN LATERAL (
     SELECT
@@ -675,6 +729,7 @@ FROM
 WHERE
   a.id = $assessment_id
   AND te.event_type = 'paste'
+  AND te.source_area != 'terminal'
   AND te.pasted_chars > 0
 ORDER BY
   v.id ASC,
@@ -710,11 +765,12 @@ WITH
 SELECT
   variant_id,
   file_name,
-  content_text
+  content_text,
+  created_at
 FROM
   ranked
 WHERE
-  rn_desc <= 25
+  rn_desc <= 60
 ORDER BY
   variant_id ASC,
   file_name ASC,
@@ -818,9 +874,15 @@ SELECT DISTINCT
   GREATEST(tu1.user_id, tu2.user_id)::text AS user_id_b
 FROM
   team_configs AS tc
-  JOIN teams AS t ON (t.team_config_id = tc.id AND t.deleted_at IS NULL)
+  JOIN teams AS t ON (
+    t.team_config_id = tc.id
+    AND t.deleted_at IS NULL
+  )
   JOIN team_users AS tu1 ON (tu1.team_id = t.id)
-  JOIN team_users AS tu2 ON (tu2.team_id = t.id AND tu1.user_id < tu2.user_id)
+  JOIN team_users AS tu2 ON (
+    tu2.team_id = t.id
+    AND tu1.user_id < tu2.user_id
+  )
 WHERE
   tc.assessment_id = $assessment_id
   AND tc.deleted_at IS NULL;
@@ -828,7 +890,10 @@ WHERE
 -- BLOCK acquire_assessment_integrity_lock
 SELECT
   pg_advisory_xact_lock(
-    hashtextextended('assessment-integrity-run:' || $assessment_id::text, 0)
+    hashtextextended (
+      'assessment-integrity-run:' || $assessment_id::text,
+      0
+    )
   );
 
 -- BLOCK fail_stale_running_integrity_runs
@@ -1303,7 +1368,10 @@ SELECT
   s.review_status,
   s.review_stale,
   s.reviewer_notes,
-  COALESCE(NULLIF(BTRIM(rev.name), ''), split_part(rev.uid, '@', 1)) AS reviewed_by_name,
+  COALESCE(
+    NULLIF(BTRIM(rev.name), ''),
+    split_part(rev.uid, '@', 1)
+  ) AS reviewed_by_name,
   s.reviewed_at
 FROM
   integrity_student_signals AS s
@@ -1363,11 +1431,17 @@ SELECT
   s.process_metrics_json,
   s.stylometry_json,
   s.review_status,
-  COALESCE(r.summary_json -> 'mass_convergence_alerts', '[]'::jsonb) AS mass_convergence_alerts,
+  COALESCE(
+    r.summary_json -> 'mass_convergence_alerts',
+    '[]'::jsonb
+  ) AS mass_convergence_alerts,
   COALESCE(ais.scoring_preset, 'standard_homework') AS scoring_preset,
   COALESCE(ais.allowed_constructs_json, '[]'::jsonb) AS allowed_constructs_json,
   COALESCE(ais.disallowed_constructs_json, '[]'::jsonb) AS disallowed_constructs_json,
-  COALESCE(ais.question_construct_overrides_json, '{}'::jsonb) AS question_construct_overrides_json
+  COALESCE(
+    ais.question_construct_overrides_json,
+    '{}'::jsonb
+  ) AS question_construct_overrides_json
 FROM
   integrity_student_signals AS s
   JOIN assessment_integrity_runs AS r ON r.id = s.run_id
@@ -1412,7 +1486,10 @@ SELECT
   p.review_status,
   p.review_stale,
   p.reviewer_notes,
-  COALESCE(NULLIF(BTRIM(rev.name), ''), split_part(rev.uid, '@', 1)) AS reviewed_by_name,
+  COALESCE(
+    NULLIF(BTRIM(rev.name), ''),
+    split_part(rev.uid, '@', 1)
+  ) AS reviewed_by_name,
   p.reviewed_at
 FROM
   integrity_similarity_pairs AS p
@@ -1490,7 +1567,11 @@ SELECT
   l.new_status,
   l.previous_notes,
   l.new_notes,
-  COALESCE(NULLIF(BTRIM(u.name), ''), split_part(u.uid, '@', 1), 'سیستم') AS changed_by_name,
+  COALESCE(
+    NULLIF(BTRIM(u.name), ''),
+    split_part(u.uid, '@', 1),
+    'سیستم'
+  ) AS changed_by_name,
   l.created_at
 FROM
   integrity_review_audit_logs AS l
@@ -1686,7 +1767,8 @@ WITH
     SELECT
       q.id AS question_id,
       CASE
-        WHEN gj.output ILIKE '%IndentationError%' OR gj.output ILIKE '%TabError%' THEN 'IndentationError'
+        WHEN gj.output ILIKE '%IndentationError%'
+        OR gj.output ILIKE '%TabError%' THEN 'IndentationError'
         WHEN gj.output ILIKE '%SyntaxError%' THEN 'SyntaxError'
         WHEN gj.output ILIKE '%EOFError%' THEN 'EOFError'
         WHEN gj.output ILIKE '%ValueError%' THEN 'ValueError'
@@ -1697,7 +1779,8 @@ WITH
         WHEN gj.output ILIKE '%AttributeError%' THEN 'AttributeError'
         WHEN gj.output ILIKE '%ZeroDivisionError%' THEN 'ZeroDivisionError'
         WHEN gj.output ILIKE '%RecursionError%' THEN 'RecursionError'
-        WHEN gj.output ILIKE '%ModuleNotFoundError%' OR gj.output ILIKE '%ImportError%' THEN 'ModuleNotFoundError'
+        WHEN gj.output ILIKE '%ModuleNotFoundError%'
+        OR gj.output ILIKE '%ImportError%' THEN 'ModuleNotFoundError'
         WHEN gj.output ILIKE '%MemoryError%' THEN 'MemoryError'
         WHEN gj.output ILIKE '%فایل کد ارسالی پیدا نشد%'
         OR gj.output ILIKE '%پیدا نشد%' THEN 'فایل خالی / ذخیره‌نشده'
@@ -1747,9 +1830,12 @@ SELECT
       SELECT
         JSONB_AGG(
           JSONB_BUILD_OBJECT(
-            'kind', ec.error_kind,
-            'count', ec.cnt,
-            'affected_students', ec.affected_students
+            'kind',
+            ec.error_kind,
+            'count',
+            ec.cnt,
+            'affected_students',
+            ec.affected_students
           )
           ORDER BY
             ec.cnt DESC
@@ -2007,7 +2093,9 @@ WHERE
 WITH
   hourly_counts AS (
     SELECT
-      (DATE_TRUNC('hour', s.date AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS hour_bucket,
+      (
+        DATE_TRUNC('hour', s.date AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+      ) AS hour_bucket,
       COUNT(*)::integer AS total_submissions,
       COUNT(*) FILTER (
         WHERE
@@ -2106,7 +2194,10 @@ SELECT
   k.kudos_type,
   k.note,
   k.created_at,
-  COALESCE(NULLIF(BTRIM(u.name), ''), split_part(u.uid, '@', 1)) AS awarded_by_name
+  COALESCE(
+    NULLIF(BTRIM(u.name), ''),
+    split_part(u.uid, '@', 1)
+  ) AS awarded_by_name
 FROM
   student_submission_kudos AS k
   JOIN submissions AS s ON (s.id = k.submission_id)
@@ -2191,7 +2282,10 @@ SELECT
     ELSE 'assessment'
   END AS scope,
   wp.reason,
-  COALESCE(NULLIF(BTRIM(cb.name), ''), split_part(cb.uid, '@', 1)) AS created_by_name,
+  COALESCE(
+    NULLIF(BTRIM(cb.name), ''),
+    split_part(cb.uid, '@', 1)
+  ) AS created_by_name,
   wp.created_at
 FROM
   integrity_whitelisted_pairs AS wp
@@ -2258,7 +2352,12 @@ FROM
   assessments AS a
 WHERE
   a.id = $assessment_id
-ON CONFLICT (course_instance_id, assessment_id, user_id_a, user_id_b)
+ON CONFLICT (
+  course_instance_id,
+  assessment_id,
+  user_id_a,
+  user_id_b
+)
 WHERE
   assessment_id IS NOT NULL DO UPDATE
 SET
