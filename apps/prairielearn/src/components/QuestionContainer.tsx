@@ -679,7 +679,7 @@ export function QuestionFooterContent({
     return html`
       <div class="row">
         <div class="col d-flex justify-content-between flex-wrap gap-2">
-          <span class="d-flex align-items-center">
+          <span class="d-flex align-items-center gap-2 flex-wrap">
             ${
               showSaveButton
                 ? html`
@@ -699,7 +699,7 @@ export function QuestionFooterContent({
                 ? html`
                     <button
                       type="submit"
-                      class="btn btn-primary question-grade disable-on-submit order-1 me-1"
+                      class="btn btn-primary question-grade disable-on-submit order-1"
                       ${disableGradeButton ? 'disabled' : ''}
                       ${question.type === 'Freeform' ? html`name="__action" value="grade"` : ''}
                     >
@@ -857,28 +857,9 @@ function SubmitRateFooter({
     </p>
   `;
   return html`
-    <div class="row">
-      <div class="col d-flex justify-content-between">
-        <span class="d-flex">
-          ${
-            allowGradeLeftMs > 0
-              ? html`
-                  <small class="fst-italic ms-2 mt-1 submission-suspended-msg">
-                    امکان تصحیح مجدد تا <span id="submission-suspended-display"></span>
-                    <div id="submission-suspended-progress" class="border border-info"></div>
-                  </small>
-                  ${EncodedData(
-                    {
-                      serverTimeLimitMS: assessment_question.grade_rate_minutes * 60 * 1000,
-                      serverRemainingMS: allowGradeLeftMs,
-                    },
-                    'submission-suspended-data',
-                  )}
-                `
-              : ''
-          }
-        </span>
-        <span class="d-flex align-self-center">
+    <div class="row mt-2">
+      <div class="col d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <span class="d-flex align-items-center">
           <small class="fst-italic sh-tabular">
             امکان تصحیح مجدد هر ${toPersianDigits(assessment_question.grade_rate_minutes)} دقیقه
           </small>
@@ -895,6 +876,25 @@ function SubmitRateFooter({
             <i class="fa fa-question-circle" aria-hidden="true"></i>
           </button>
         </span>
+        ${
+          allowGradeLeftMs > 0
+            ? html`
+                <span class="d-flex">
+                  <small class="fst-italic submission-suspended-msg">
+                    امکان تصحیح مجدد تا <span id="submission-suspended-display"></span>
+                    <div id="submission-suspended-progress" class="border border-info"></div>
+                  </small>
+                  ${EncodedData(
+                    {
+                      serverTimeLimitMS: assessment_question.grade_rate_minutes * 60 * 1000,
+                      serverRemainingMS: allowGradeLeftMs,
+                    },
+                    'submission-suspended-data',
+                  )}
+                </span>
+              `
+            : ''
+        }
       </div>
     </div>
   `;

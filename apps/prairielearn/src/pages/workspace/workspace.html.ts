@@ -108,7 +108,7 @@ export function Workspace({
             </span>
             <div class="ws-title-group">
               <h1 class="ws-title">
-                <a href="${navTitleHref}" target="pl-question-tab" class="ws-title-link" dir="ltr">
+                <a href="${navTitleHref}" target="pl-question-tab" class="ws-title-link" dir="auto">
                   ${navTitle}
                 </a>
               </h1>

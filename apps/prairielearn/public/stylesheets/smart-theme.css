@@ -61,6 +61,10 @@ samp,
   unicode-bidi: isolate;
 }
 
+bdi {
+  unicode-bidi: isolate;
+}
+
 .ace_editor,
 .ace_editor .ace_scroller,
 .ace_editor .ace_content,
@@ -875,8 +879,20 @@ html[data-surface='student'] .btn-primary:active {
   transform: translateY(0);
 }
 
-/* Info button (e.g., Save draft / Assessment overview) — readable in both modes */
+/* Info button (e.g., Save draft / Open cloud workspace / Assessment overview) — readable in both modes */
 .btn-info {
+  --bs-btn-bg: var(--sh-primary-soft);
+  --bs-btn-border-color: var(--sh-primary-border);
+  --bs-btn-color: var(--sh-primary);
+  --bs-btn-hover-bg: var(--sh-primary);
+  --bs-btn-hover-border-color: var(--sh-primary);
+  --bs-btn-hover-color: #ffffff;
+  --bs-btn-active-bg: var(--sh-primary-hover);
+  --bs-btn-active-border-color: var(--sh-primary-hover);
+  --bs-btn-active-color: #ffffff;
+  --bs-btn-disabled-bg: var(--sh-primary-soft);
+  --bs-btn-disabled-border-color: var(--sh-primary-border);
+  --bs-btn-disabled-color: var(--sh-primary);
   background-color: var(--sh-primary-soft) !important;
   border-color: var(--sh-primary-border) !important;
   color: var(--sh-primary) !important;
@@ -884,18 +900,31 @@ html[data-surface='student'] .btn-primary:active {
 }
 
 .btn-info:hover,
-.btn-info:focus {
+.btn-info:focus,
+.btn-info:active {
   background-color: var(--sh-primary) !important;
   border-color: var(--sh-primary) !important;
   color: #ffffff !important;
 }
 
-html[data-bs-theme='dark'] .btn-info {
-  color: #93c5fd !important;
+html[data-bs-theme='dark'] .btn-info,
+html[data-bs-theme='dark'] .btn-info:disabled {
+  --bs-btn-bg: rgba(59, 130, 246, 0.22);
+  --bs-btn-border-color: rgba(96, 165, 250, 0.52);
+  --bs-btn-color: #dbeafe;
+  --bs-btn-disabled-bg: rgba(59, 130, 246, 0.14);
+  --bs-btn-disabled-border-color: rgba(96, 165, 250, 0.35);
+  --bs-btn-disabled-color: #bfdbfe;
+  background-color: rgba(59, 130, 246, 0.22) !important;
+  border-color: rgba(96, 165, 250, 0.52) !important;
+  color: #dbeafe !important;
 }
 
 html[data-bs-theme='dark'] .btn-info:hover,
-html[data-bs-theme='dark'] .btn-info:focus {
+html[data-bs-theme='dark'] .btn-info:focus,
+html[data-bs-theme='dark'] .btn-info:active {
+  background-color: #2563eb !important;
+  border-color: #3b82f6 !important;
   color: #ffffff !important;
 }
 
@@ -1204,7 +1233,6 @@ html[data-surface='student'][data-bs-theme='dark'] .badge.bg-warning,
 html[data-surface='student'][data-bs-theme='dark'] .btn-warning,
 html[data-surface='student'][data-bs-theme='dark'] .text-bg-warning,
 html[data-surface='student'][data-bs-theme='dark'] .badge.bg-info,
-html[data-surface='student'][data-bs-theme='dark'] .btn-info,
 html[data-surface='student'][data-bs-theme='dark'] .text-bg-info {
   color: #111827 !important;
 }
@@ -1338,10 +1366,42 @@ html[data-bs-theme='dark'] .question-body p code,
 html[data-bs-theme='dark'] .question-body li code,
 html[data-bs-theme='dark'] .question-body td code,
 html[data-bs-theme='dark'] .question-body th code,
-html[data-bs-theme='dark'] .question-body span code {
+html[data-bs-theme='dark'] .question-body span code,
+html[data-bs-theme='dark'] .question-body small code,
+html[data-bs-theme='dark'] .question-body div code {
   background-color: #0d1422 !important;
   color: #7dd3fc !important;
   border-color: #2c3e5e !important;
+}
+
+.question-body small code,
+.question-body div code {
+  padding: 0.1em 0.42em;
+  border-radius: 5px;
+  border: 1px solid var(--sh-border-strong);
+  display: inline-block;
+  unicode-bidi: isolate;
+}
+
+html[dir='rtl'] .question-body .bp-table:not(.bp-ltr) {
+  direction: rtl !important;
+  text-align: right !important;
+}
+
+html[dir='rtl'] .question-body .bp-table:not(.bp-ltr) th {
+  direction: rtl !important;
+  text-align: right !important;
+  unicode-bidi: plaintext;
+}
+
+html[dir='rtl'] .question-body .bp-table:not(.bp-ltr) td {
+  text-align: right;
+}
+
+html[dir='rtl'] .question-body .bp-table:not(.bp-ltr) td pre,
+html[dir='rtl'] .question-body .bp-table:not(.bp-ltr) td code {
+  direction: ltr !important;
+  text-align: left !important;
 }
 
 html[data-bs-theme='dark'] .question-body .bp-table {
@@ -2325,6 +2385,45 @@ html[data-bs-theme='dark'] .btn-outline-info {
   --bs-btn-hover-bg: #176278;
   --bs-btn-hover-border-color: #3d91a9;
   --bs-btn-hover-color: #fff;
+}
+html[data-bs-theme='dark'] .btn-outline-dark {
+  --bs-btn-color: #e2e8f0;
+  --bs-btn-border-color: #475569;
+  --bs-btn-hover-color: #ffffff;
+  --bs-btn-hover-bg: #334155;
+  --bs-btn-hover-border-color: #64748b;
+  --bs-btn-active-color: #ffffff;
+  --bs-btn-active-bg: #1e293b;
+  --bs-btn-active-border-color: #64748b;
+}
+html[data-bs-theme='dark'] .btn-outline-secondary {
+  --bs-btn-color: #cbd5e1;
+  --bs-btn-border-color: #475569;
+  --bs-btn-hover-color: #ffffff;
+  --bs-btn-hover-bg: #334155;
+  --bs-btn-hover-border-color: #64748b;
+  --bs-btn-active-color: #ffffff;
+  --bs-btn-active-bg: #1e293b;
+  --bs-btn-active-border-color: #64748b;
+}
+html[data-bs-theme='dark'] .btn-outline-warning {
+  --bs-btn-color: #fcd34d;
+  --bs-btn-border-color: rgba(251, 191, 36, 0.55);
+  --bs-btn-hover-color: #111827;
+  --bs-btn-hover-bg: #f59e0b;
+  --bs-btn-hover-border-color: #f59e0b;
+}
+html[data-bs-theme='dark'] .btn-light {
+  --bs-btn-bg: var(--sh-bg-subtle);
+  --bs-btn-color: var(--sh-ink);
+  --bs-btn-border-color: var(--sh-border-strong);
+  --bs-btn-hover-bg: var(--sh-bg-hover);
+  --bs-btn-hover-color: #ffffff;
+  --bs-btn-hover-border-color: var(--sh-primary-border);
+}
+html[data-bs-theme='dark'] .btn-primary,
+html[data-bs-theme='dark'] .btn-primary:disabled {
+  color: #ffffff !important;
 }
 
 /* Staff previews stay visibly distinct from real student sessions. */

@@ -603,7 +603,6 @@ html:not([data-surface='student']) .badge.bg-warning,
 html:not([data-surface='student']) .btn-warning,
 html:not([data-surface='student']) .text-bg-warning,
 html:not([data-surface='student']) .badge.bg-info,
-html:not([data-surface='student']) .btn-info,
 html:not([data-surface='student']) .text-bg-info {
   color: #111827 !important;
 }

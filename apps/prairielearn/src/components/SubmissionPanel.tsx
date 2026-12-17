@@ -408,30 +408,34 @@ function SubmissionStatusBadge({
     } else if (submission.score === 1) {
       if (submission.v2_score != null && submission.v2_score < 1) {
         autoGradingBadge = html`
-          <span class="badge text-bg-success" dir="ltr">
-            ${autoStatusPrefix} 100% (گردشده به بالا از ${Math.floor(submission.v2_score * 100)}%)
+          <span class="badge text-bg-success">
+            ${autoStatusPrefix} <bdi dir="ltr">100%</bdi> (گردشده به بالا از
+            <bdi dir="ltr">${Math.floor(submission.v2_score * 100)}%</bdi>)
           </span>
         `;
       } else {
         autoGradingBadge = html`
-          <span class="badge text-bg-success" dir="ltr">${autoStatusPrefix} 100%</span>
+          <span class="badge text-bg-success"
+            >${autoStatusPrefix} <bdi dir="ltr">100%</bdi></span
+          >
         `;
       }
     } else if (submission.score != null && submission.score > 0) {
       autoGradingBadge = html`
-        <span class="badge text-bg-warning" dir="ltr">
-          ${autoStatusPrefix} ${Math.floor(submission.score * 100)}%
+        <span class="badge text-bg-warning">
+          ${autoStatusPrefix} <bdi dir="ltr">${Math.floor(submission.score * 100)}%</bdi>
         </span>
       `;
     } else if (submission.v2_score != null && submission.v2_score >= 0.01) {
       autoGradingBadge = html`
-        <span class="badge text-bg-danger" dir="ltr">
-          ${autoStatusPrefix} 0% (گردشده به پایین از ${Math.floor(submission.v2_score * 100)}%)
+        <span class="badge text-bg-danger">
+          ${autoStatusPrefix} <bdi dir="ltr">0%</bdi> (گردشده به پایین از
+          <bdi dir="ltr">${Math.floor(submission.v2_score * 100)}%</bdi>)
         </span>
       `;
     } else {
-      autoGradingBadge = html`<span class="badge text-bg-danger" dir="ltr"
-        >${autoStatusPrefix} 0%</span
+      autoGradingBadge = html`<span class="badge text-bg-danger"
+        >${autoStatusPrefix} <bdi dir="ltr">0%</bdi></span
       >`;
     }
   }

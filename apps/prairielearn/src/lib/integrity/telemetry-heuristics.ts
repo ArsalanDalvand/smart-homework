@@ -53,14 +53,53 @@ export function clampTelemetryBatch(
 }
 
 /**
- * Extracts trimmed non-comment code lines so trailing starter comments pushed down
+ * Strips any Python comment tail (`# ...`) outside balanced string literals, plus any unclosed
+ * trailing quote tail containing `#` (e.g. a student typing mid-line at offset 0 before `# ...`).
+ */
+export function stripPythonInlineComment(line: string): string {
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  let unclosedQuoteHashIdx = -1;
+
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote !== null) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (ch === '#' && unclosedQuoteHashIdx === -1) {
+        unclosedQuoteHashIdx = i;
+      } else if (ch === quote) {
+        quote = null;
+        unclosedQuoteHashIdx = -1;
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '#') {
+      return line.slice(0, i);
+    }
+  }
+
+  if (quote !== null && unclosedQuoteHashIdx !== -1) {
+    return line.slice(0, unclosedQuoteHashIdx);
+  }
+  return line;
+}
+
+/**
+ * Extracts trimmed non-comment code lines so inline or trailing starter comments pushed down
  * by top-of-file typing never break append-only monotonicity checks.
  */
 export function extractActiveCodeLines(content: string): string[] {
   return content
     .split(/\r\n|\r|\n/)
-    .map((ln) => ln.trim())
-    .filter((ln) => ln.length > 0 && !ln.startsWith('#'));
+    .map((ln) => stripPythonInlineComment(ln).trim())
+    .filter((ln) => ln.length > 0);
 }
 
 function longestCommonPrefixLen(a: string[], b: string[]): number {
@@ -143,8 +182,8 @@ export interface SnapshotEvolutionResult {
 function normalizeCodeLines(content: string): string[] {
   return content
     .split(/\r\n|\r|\n/)
-    .map((ln) => ln.trim())
-    .filter((ln) => ln.length >= 2 && !ln.startsWith('#'));
+    .map((ln) => stripPythonInlineComment(ln).trim())
+    .filter((ln) => ln.length >= 2);
 }
 
 function computePrefixSuffixOverlap(a: string, b: string): number {
