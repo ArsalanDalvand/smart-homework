@@ -4077,11 +4077,10 @@ export function InstructorAssessmentIntegrity({
                                                 : 'sh-int-chip-neutral'
                                         }`}
                                       >
-                                        {f.label} (
-                                        <span dir="ltr">
-                                          {f.delta > 0 ? `+${f.delta}` : f.delta}
+                                        {f.label}{' '}
+                                        <span className="text-nowrap" dir="ltr">
+                                          ({f.delta > 0 ? `+${f.delta}` : f.delta})
                                         </span>
-                                        )
                                       </span>
                                     ))
                                   ) : sig.reasons_json.length === 0 ? (
@@ -6732,8 +6731,10 @@ export function InstructorAssessmentIntegrity({
                                     : 'sh-int-chip-neutral'
                             }`}
                           >
-                            {f.label} (
-                            <span dir="ltr">{f.delta > 0 ? `+${f.delta}` : f.delta}</span>)
+                            {f.label}{' '}
+                            <span className="text-nowrap" dir="ltr">
+                              ({f.delta > 0 ? `+${f.delta}` : f.delta})
+                            </span>
                           </span>
                         ))}
                         {summary.telemetrySummary.postPassPaste > 0 && (

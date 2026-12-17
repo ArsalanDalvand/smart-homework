@@ -281,5 +281,61 @@ describe('staff-summary', () => {
     assert.isTrue(standaloneLinearSummary.headlineFa.includes('دو احتمال'));
     assert.isTrue(standaloneLinearSummary.whatToCheckSteps.some((s) => s.includes('روی کاغذ')));
     assert.equal(standaloneLinearSummary.telemetrySummary.linearTranscriptionTier, 'standalone_linear');
+
+    const cohortFastLinearSummary = buildStaffCaseSummary({
+      riskScore: 29,
+      submissionScore: 1,
+      craftVerified: false,
+      craftIneligibleReason: 'process_risk',
+      totalTypedChars: 163,
+      totalPastedChars: 0,
+      maxSinglePasteChars: 0,
+      snapshotCount: 10,
+      terminalRuns: 0,
+      terminalSuspiciousCmds: 0,
+      unexplainedChars: 0,
+      activeSolveSeconds: 190,
+      maxSimilarity: 0,
+      solutionSimilarity: 0,
+      aiCanarySimilarity: 0,
+      crossTermSimilarity: 0,
+      foreignWatermarkUids: [],
+      codeLines: 12,
+      factorCodes: ['cohort_linear_process_anomaly', 'ultra_fast_active'],
+      processMetrics: {
+        structural_backtracks: 0,
+        major_deletes: 0,
+      },
+    });
+    assert.isTrue(cohortFastLinearSummary.headlineFa.includes('سرعت حل بسیار بالاتر'));
+    assert.isFalse(cohortFastLinearSummary.headlineFa.includes('عادی و تدریجی'));
+    assert.isTrue(cohortFastLinearSummary.headlineFa.includes('دو احتمال'));
+
+    const selfReclassFastSummary = buildStaffCaseSummary({
+      riskScore: 30,
+      submissionScore: 1,
+      craftVerified: true,
+      craftIneligibleReason: null,
+      totalTypedChars: 77,
+      totalPastedChars: 0,
+      maxSinglePasteChars: 0,
+      snapshotCount: 8,
+      terminalRuns: 0,
+      terminalSuspiciousCmds: 0,
+      unexplainedChars: 0,
+      activeSolveSeconds: 67,
+      maxSimilarity: 100,
+      solutionSimilarity: 0,
+      aiCanarySimilarity: 0,
+      crossTermSimilarity: 0,
+      foreignWatermarkUids: [],
+      codeLines: 4,
+      factorCodes: ['ast_similarity_very_high', 'ultra_fast_active'],
+      processMetrics: {
+        reclassified_self_paste_chars: 56,
+      },
+    });
+    assert.isTrue(selfReclassFastSummary.headlineFa.includes('تکرار/جابه‌جایی کد خود دانشجو'));
+    assert.isTrue(selfReclassFastSummary.headlineFa.includes('سریع‌تر از میانه کلاس'));
   });
 });

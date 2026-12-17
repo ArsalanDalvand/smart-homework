@@ -523,11 +523,29 @@ export function buildStaffCaseSummary(input: StaffCaseSummaryInput): StaffCaseSu
     );
     verdictGuideFa =
       'هیچ شباهتی با کلاس یا خروج مکرر پنجره ثبت نشده است؛ فقط در دفاع شفاهی تسلط دانشجو را بسنجید و اگر مسلط بود حتماً «تبرئه» بزنید.';
+  } else if (factorCodes.has('cohort_linear_process_anomaly')) {
+    if (factorCodes.has('ultra_fast_active')) {
+      headlineFa = `سرعت حل بسیار بالاتر از میانه کلاس (${toPersianNum(input.activeSolveSeconds ?? 0)} ثانیه) همراه با نگارش خطی بدون عقب‌گرد ساختاری و بدون اجرای ترمینال (${toPersianNum(input.totalTypedChars)} حرف تایپ، ${toPersianNum(input.snapshotCount)} اسنپ‌شات) — دو احتمال دارد.`;
+    } else {
+      headlineFa = `نگارش کاملاً خطی و کم‌دیباگ نسبت به کلاس ثبت شده (${toPersianNum(input.totalTypedChars)} حرف تایپ، ${toPersianNum(structuralBacktracks)} عقب‌گرد ساختاری، بدون اجرای ترمینال) — دو احتمال دارد.`;
+    }
+    whatToCheckSteps.push(
+      '۱. احتمال اول: دانشجو راه‌حل را از قبل روی کاغذ یا ادیتور دیگری آماده کرده یا تسلط بالا داشته و یک‌ضرب وارد کرده است (کاملاً مجاز).',
+      '۲. احتمال دوم: رونویسی دستی خط‌به‌خط از منبع دیگر بدون استفاده از کپی/Paste.',
+      '۳. با «بازپخش» مکث‌ها و ترتیب نگارش را ببینید و در صورت تردید در یک گفت‌وگوی کوتاه منطق کد را بپرسید.',
+    );
+    verdictGuideFa =
+      'بدون ثبت Paste یا شباهت کلاسی، این الگو به تنهایی مدرک تخلف نیست؛ اگر در بازپخش یا توضیح شفاهی مسلط بود، «تبرئه» بزنید تا نشان VS Code فعال شود.';
   } else if (reclassifiedSelfPasteChars >= 40 && input.totalPastedChars === 0) {
-    headlineFa = `روند کدنویسی سالم است (${toPersianNum(input.totalTypedChars)} حرف تایپ، ${toPersianNum(input.snapshotCount)} اسنپ‌شات)؛ Paste کلاینت (${toPersianNum(reclassifiedSelfPasteChars)} کاراکتر) با اسنپ‌شات سرور مطابقت داشت و جابه‌جایی کد خود دانشجو تشخیص داده شد.`;
+    const fastNote = factorCodes.has('ultra_fast_active')
+      ? ` (توجه: زمان حل فعال ${toPersianNum(input.activeSolveSeconds ?? 0)} ثانیه و سریع‌تر از میانه کلاس بوده است).`
+      : '';
+    headlineFa = `روند کدنویسی سالم است (${toPersianNum(input.totalTypedChars)} حرف تایپ، ${toPersianNum(input.snapshotCount)} اسنپ‌شات)؛ Paste کلاینت (${toPersianNum(reclassifiedSelfPasteChars)} کاراکتر) در تطبیق با اسنپ‌شات سرور تکرار/جابه‌جایی کد خود دانشجو تشخیص داده شد.${fastNote}`;
     whatToCheckSteps.push(
       '۱. بررسی خودکار سرور نشان داد هیچ کد جدید غریبه‌ای هنگام Paste وارد فایل نشده است.',
-      '۲. پرونده عادی است و نیاز به پیگیری ندارد.',
+      factorCodes.has('ultra_fast_active')
+        ? '۲. چون حل سریع‌تر از میانه کلاس بوده، در صورت تمایل «بازپخش» را هم ببینید.'
+        : '۲. پرونده عادی است و نیاز به پیگیری ندارد.',
     );
     verdictGuideFa = 'پرونده سالم است و نیازی به ثبت تخلف نیست.';
   } else if (selfCopyVerifiedClean) {
@@ -572,6 +590,13 @@ export function buildStaffCaseSummary(input: StaffCaseSummaryInput): StaffCaseSu
       '۱. با «بازپخش» و «دفاع شفاهی» بررسی کنید کد از ترم قبل کپی شده یا شباهت طبیعی است.',
     );
     verdictGuideFa = 'در صورت تکرار الگوی غیرمعمول مشابه ترم قبل، از دانشجو توضیح خط‌به‌خط بخواهید.';
+  } else if (factorCodes.has('ultra_fast_active')) {
+    headlineFa = `سرعت حل بسیار بالاتر از میانه کلاس (${toPersianNum(input.activeSolveSeconds ?? 0)} ثانیه؛ ${toPersianNum(input.totalTypedChars)} حرف تایپ، ${toPersianNum(input.snapshotCount)} اسنپ‌شات) — نیازمند بررسی کوتاه.`;
+    whatToCheckSteps.push(
+      '۱. «بازپخش» را باز کنید و ببینید کد تدریجی نوشته شده یا یک‌ضرب با سرعت بالا وارد شده است.',
+      '۲. با توجه به نبود Paste یا کلون، اگر دانشجو تسلط شفاهی دارد پرونده سالم است.',
+    );
+    verdictGuideFa = 'اگر در بازپخش یا توضیح کوتاه تسلط داشت «تبرئه» بزنید.';
   } else {
     const minText =
       input.activeSolveSeconds != null && input.activeSolveSeconds > 0

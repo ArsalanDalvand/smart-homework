@@ -671,7 +671,7 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
     addFactor(
       'process',
       'cohort_linear_process_anomaly',
-      `فرآیند نگارش کاملاً خطی و کم‌دیباگ نسبت به کلاس (تایپ ${input.totalTyped}${medText}، بدون ترمینال و بدون عقب‌گرد — دو احتمال: رونویسی دستی یا نوشتن قبلی روی کاغذ/محیط دیگر)`,
+      `نگارش خطی و کم‌دیباگ نسبت به کلاس (تایپ ${input.totalTyped}${medText}، بدون ترمینال و عقب‌گرد)`,
       (fastRelative ? 14 : 10) * mult.processPaste,
       'medium',
     );
@@ -1130,6 +1130,12 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
     nextAction = { code: 'ref_diff', label: 'مقایسه با مرجع/قناری AI', variant: 'warning' };
   } else if (linearEval.tier === 'corroborated_transcription' && input.workspaceId) {
     nextAction = { code: 'replay', label: 'بازپخش رونویسی خطی + دفاع شفاهی', variant: 'warning' };
+  } else if (
+    cohortLinearAnomalyFlagged &&
+    (riskScore >= 20 || familyScores.process + familyScores.timing >= 20) &&
+    input.workspaceId
+  ) {
+    nextAction = { code: 'replay', label: 'بررسی بازپخش / دفاع شفاهی', variant: 'warning' };
   } else if (riskScore >= 35 || linearEval.tier === 'standalone_linear') {
     nextAction = { code: 'oral_defense', label: 'دفاع شفاهی ۲دقیقه‌ای', variant: 'info' };
   } else if (
