@@ -111,10 +111,10 @@ export function evaluateVerifiedCraftEligibility(
 
     const maxPaste = Math.max(40, Math.round(Math.max(authoredLen, input.totalTyped) * 0.3));
     const trivialCleanPaste =
-      input.maxSinglePaste < 45 &&
+      input.maxSinglePaste < 35 &&
       (input.prePassMaxNovelJump ?? 0) < 60 &&
       (input.familyScores?.process ?? 0) === 0 &&
-      input.totalPasted <= 65;
+      input.totalPasted < 45;
     const pasteFlagged =
       input.postPassNovelDump === true ||
       (!input.selfCopyVerifiedClean &&
