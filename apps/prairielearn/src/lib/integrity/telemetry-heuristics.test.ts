@@ -391,4 +391,29 @@ describe('telemetry-heuristics', () => {
     assert.equal(res.reclassifiedSelfPasteChars, 56);
     assert.equal(res.verdicts[0]?.status, 'self_move_or_duplicate');
   });
+
+  it('captures delayed auto-save snapshots after an initial unchanged heartbeat following a blind paste', () => {
+    const t0 = 1_765_895_000_000;
+    const snaps: SnapshotEntry[] = [
+      { content: '# راهنمای اولیه', createdAtMs: t0, isSubmit: false },
+      { content: '# راهنمای اولیه\n ', createdAtMs: t0 + 11_200, isSubmit: false },
+      {
+        content: [
+          'first = input().capitalize()',
+          'last = input().capitalize()',
+          'major = input().capitalize()',
+          'print(f"{last},{first[0]}:{major}")',
+        ].join('\n'),
+        createdAtMs: t0 + 30_700,
+        isSubmit: false,
+      },
+    ];
+    const res = verifyPasteEventsAgainstSnapshots(
+      snaps,
+      [{ id: 'p1', pastedChars: 163, createdAtMs: t0 + 10_000, sourceArea: 'editor' }],
+      t0 + 60_000,
+    );
+    assert.equal(res.verifiedPrePassTotalPasted, 163);
+    assert.equal(res.verdicts[0]?.status, 'verified_external');
+  });
 });

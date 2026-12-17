@@ -476,31 +476,24 @@ export function verifyPasteEventsAgainstSnapshots(
     }
 
     const searchStart = beforeIdx !== null ? beforeIdx + 1 : 0;
-    // Compare against the immediate post-cluster snapshot so normal typing 30-45s later is not blamed on an earlier paste.
-    let targetAfterIdx: number | null = null;
+    const candidateIndices: number[] = [];
     for (let k = searchStart; k < orderedSnapshots.length; k += 1) {
       const ts = orderedSnapshots[k].createdAtMs;
-      if (ts >= endMs && ts <= endMs + 45_000) {
-        targetAfterIdx = k;
+      if (ts >= startMs - 2_000 && ts <= endMs + 45_000) {
+        candidateIndices.push(k);
+      } else if (ts > endMs + 45_000) {
         break;
       }
-      if (ts > endMs + 45_000) break;
     }
 
-    if (targetAfterIdx === null) {
+    if (candidateIndices.length === 0) {
       for (let k = searchStart; k < orderedSnapshots.length; k += 1) {
         if (orderedSnapshots[k].createdAtMs <= endMs + 120_000) {
-          if (orderedSnapshots[k].createdAtMs >= startMs - 2_000) {
-            targetAfterIdx = k;
-          }
-          if (orderedSnapshots[k].createdAtMs >= endMs) break;
-        } else {
+          candidateIndices.push(k);
           break;
         }
       }
     }
-
-    const candidateIndices = targetAfterIdx !== null ? [targetAfterIdx] : [];
 
     if (candidateIndices.length === 0) {
       for (const ev of cluster) {
@@ -545,19 +538,37 @@ export function verifyPasteEventsAgainstSnapshots(
     let bestPreview: string | null = null;
 
     for (const afterIdx of candidateIndices) {
-      const nextArr = normalizeCodeLines(orderedSnapshots[afterIdx].content);
+      const snap = orderedSnapshots[afterIdx];
+      const nextArr = normalizeCodeLines(snap.content);
       const cmp = compareSnapshotNovelty(beforeArr, beforeSet, seenArr, seenSet, nextArr);
-      const netDelta = orderedSnapshots[afterIdx].content.length - beforeRawLen;
+      const netDelta = snap.content.length - beforeRawLen;
+      const preview =
+        cmp.novelPreviewLines.length > 0 ? cmp.novelPreviewLines.join(' | ').slice(0, 140) : null;
+
       if (cmp.novelChars > bestNovelChars) {
         bestNovelChars = cmp.novelChars;
         bestMatchedExisting = cmp.matchedExistingChars;
         bestSelfChars = cmp.selfChars;
         bestNetDelta = netDelta;
         bestSnapIdx = afterIdx;
-        bestPreview =
-          cmp.novelPreviewLines.length > 0
-            ? cmp.novelPreviewLines.join(' | ').slice(0, 140)
-            : null;
+        bestPreview = preview;
+      }
+
+      // Stop at the first materialized post-cluster snapshot so delayed auto-saves are captured
+      // while subsequent normal typing 30-45s later is never blamed on an earlier tiny self-paste.
+      const isMaterializedChange =
+        Math.abs(netDelta) >= 15 ||
+        cmp.novelChars >= 12 ||
+        cmp.selfChars >= 15 ||
+        Boolean(snap.isSubmit);
+      if (snap.createdAtMs >= endMs && isMaterializedChange) {
+        bestNovelChars = cmp.novelChars;
+        bestMatchedExisting = cmp.matchedExistingChars;
+        bestSelfChars = cmp.selfChars;
+        bestNetDelta = netDelta;
+        bestSnapIdx = afterIdx;
+        bestPreview = preview;
+        break;
       }
     }
 
