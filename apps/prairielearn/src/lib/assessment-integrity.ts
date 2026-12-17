@@ -14,6 +14,7 @@ import { config } from './config.js';
 import { buildDeterministicBlindMap, escapeCsvCellSafe } from './integrity-blind.shared.js';
 import {
   type CollusionRoleEvidence,
+  type PairRenameEvidence,
   type PatientZeroResult,
   computePatientZeroByCluster,
   detectCanaryFreeAiClusters,
@@ -28,7 +29,12 @@ import {
   computeStudentIntegrityScore,
   computeUnexplainedChars,
 } from './integrity/scoring.js';
-import { aggregateBaselineProfiles, computeStylometryDrift } from './integrity/stylometry-drift.js';
+import {
+  type ProcessDriftSample,
+  aggregateBaselineProfiles,
+  computeStylometryDrift,
+  computeWithinStudentProcessDrift,
+} from './integrity/stylometry-drift.js';
 import {
   type QuestionConstructOverridesMap,
   QuestionConstructOverridesMapSchema,
@@ -36,9 +42,12 @@ import {
   resolveEffectiveDisallowedConstructs,
 } from './integrity/syllabus-constructs.js';
 import {
+  type PasteEventVerdict,
   analyzeSnapshotEvolution,
+  analyzeStructuralProcess,
   computeAppendOnlyRatio,
-  computeMaxBurstPaste60s,
+  evaluateLinearTranscription,
+  verifyPasteEventsAgainstSnapshots,
 } from './integrity/telemetry-heuristics.js';
 import { decodeUserWatermarks } from './integrity/watermark.js';
 import { invalidateStudentGamificationCache } from './student-gamification.js';
@@ -133,6 +142,8 @@ const TelemetrySummaryRowSchema = z.object({
   total_undos: z.number().int().default(0),
   total_cursor_navs: z.number().int().default(0),
   total_pauses_5s: z.number().int().default(0),
+  total_focus_losses: z.number().int().default(0),
+  total_blur_typing_cycles: z.number().int().default(0),
   total_active_seconds: z.number().int().default(0),
   snapshot_count: z.number().int(),
   snapshot_max_chars: z.number().int().default(0),
@@ -218,6 +229,16 @@ const MassConvergenceAlertSchema = z.object({
 });
 export type MassConvergenceAlert = z.infer<typeof MassConvergenceAlertSchema>;
 
+const PairRenameEvidenceSchema = z.object({
+  bijection_consistency: z.number(),
+  aligned_stmts: z.number().int(),
+  renamed_var_count: z.number().int(),
+  rename_map_sample: z.array(z.tuple([z.string(), z.string()])),
+  preserved_rare_vars: z.array(z.string()),
+  shared_fossil_count: z.number().int(),
+  fossil_labels_fa: z.array(z.string()),
+});
+
 const PythonAnalyzerOutputSchema = z.object({
   algo_version: z.number().int().default(2),
   pairs: z.array(
@@ -243,6 +264,7 @@ const PythonAnalyzerOutputSchema = z.object({
             b: z.record(z.string(), z.array(z.number().int())),
           })
           .optional(),
+        rename_evidence: PairRenameEvidenceSchema.optional(),
       }),
     }),
   ),
@@ -395,6 +417,7 @@ const SimilarityPairDbRowSchema = z.object({
         b: z.record(z.string(), z.array(z.number().int())),
       })
       .optional(),
+    rename_evidence: PairRenameEvidenceSchema.optional(),
   }),
   review_status: z.enum(['unreviewed', 'suspicious', 'confirmed', 'cleared']),
   review_stale: z.boolean().default(false),
@@ -429,6 +452,7 @@ export interface SimilarityPairRow {
     a: number[];
     b: number[];
     by_file?: { a: Record<string, number[]>; b: Record<string, number[]> };
+    rename_evidence?: PairRenameEvidence;
   };
   review_status: 'unreviewed' | 'suspicious' | 'confirmed' | 'cleared';
   review_stale: boolean;
@@ -989,7 +1013,9 @@ async function executeAssessmentIntegrityRun({
       sql.select_assessment_external_paste_events,
       { assessment_id: assessmentId },
       z.object({
+        id: IdSchema,
         variant_id: IdSchema,
+        source_area: z.string().default('editor'),
         pasted_chars: z.number().int(),
         created_at: DateFromISOString,
       }),
@@ -1001,6 +1027,7 @@ async function executeAssessmentIntegrityRun({
         variant_id: IdSchema,
         file_name: z.string(),
         content_text: z.string(),
+        is_submit: z.boolean().default(false),
         created_at: DateFromISOString,
       }),
     ),
@@ -1008,17 +1035,22 @@ async function executeAssessmentIntegrityRun({
 
   const externalPastesByVariant = new Map<
     string,
-    { pasted_chars: number; created_at_ms: number }[]
+    { id: string; source_area: string; pasted_chars: number; created_at_ms: number }[]
   >();
   for (const row of externalPasteRows) {
     const arr = externalPastesByVariant.get(row.variant_id) ?? [];
-    arr.push({ pasted_chars: row.pasted_chars, created_at_ms: row.created_at.getTime() });
+    arr.push({
+      id: row.id,
+      source_area: row.source_area,
+      pasted_chars: row.pasted_chars,
+      created_at_ms: row.created_at.getTime(),
+    });
     externalPastesByVariant.set(row.variant_id, arr);
   }
 
   const snapshotsByVariantFile = new Map<
     string,
-    Map<string, { content: string; createdAtMs: number }[]>
+    Map<string, { content: string; createdAtMs: number; isSubmit: boolean }[]>
   >();
   for (const row of snapshotTextRows) {
     let byFile = snapshotsByVariantFile.get(row.variant_id);
@@ -1027,7 +1059,11 @@ async function executeAssessmentIntegrityRun({
       snapshotsByVariantFile.set(row.variant_id, byFile);
     }
     const arr = byFile.get(row.file_name) ?? [];
-    arr.push({ content: row.content_text, createdAtMs: row.created_at.getTime() });
+    arr.push({
+      content: row.content_text,
+      createdAtMs: row.created_at.getTime(),
+      isSubmit: row.is_submit,
+    });
     byFile.set(row.file_name, arr);
   }
 
@@ -1431,38 +1467,91 @@ async function executeAssessmentIntegrityRun({
     );
   }
 
-  const preparedSignals = submissions.map((sub, idx) => {
+  // Map best oriented rename & fossil evidence per (question_id, user_id) from non-suppressed pairs
+  const renameEvidenceByKey = new Map<string, PairRenameEvidence>();
+  const orientRenameEvidence = (
+    raw: PairRenameEvidence,
+    selfIsA: boolean,
+  ): PairRenameEvidence => ({
+    ...raw,
+    // Orient rename pairs as [peerVar, selfVar]
+    rename_map_sample: selfIsA
+      ? raw.rename_map_sample.map(([va, vb]) => [vb, va] as [string, string])
+      : raw.rename_map_sample,
+  });
+
+  for (const pair of analysis.pairs) {
+    if (pair.is_suppressed || !pair.matched_lines.rename_evidence) continue;
+    const evRaw = pair.matched_lines.rename_evidence;
+    const entries: [string, boolean][] = [
+      [`${pair.question_id}:${pair.user_id_a}`, true],
+      [`${pair.question_id}:${pair.user_id_b}`, false],
+    ];
+    for (const [key, selfIsA] of entries) {
+      const oriented = orientRenameEvidence(evRaw, selfIsA);
+      const prev = renameEvidenceByKey.get(key);
+      if (
+        !prev ||
+        oriented.shared_fossil_count > prev.shared_fossil_count ||
+        (oriented.shared_fossil_count === prev.shared_fossil_count &&
+          oriented.bijection_consistency > prev.bijection_consistency)
+      ) {
+        renameEvidenceByKey.set(key, oriented);
+      }
+    }
+  }
+
+  const basePrepared = submissions.map((sub, idx) => {
     const key = `${sub.question_id}:${sub.user_id}`;
     const simInfo = maxSimByKey.get(key);
     const maxSimilarity = simInfo?.sim ?? 0;
     const telemetry = telemetryByVariant.get(sub.variant_id);
-    const totalPasted = telemetry?.total_pasted_chars ?? 0;
-    const maxSinglePaste = telemetry?.max_single_paste_chars ?? 0;
-    const postPassPasted = telemetry?.post_pass_pasted_chars ?? 0;
-    const postPassMaxSinglePaste = telemetry?.post_pass_max_single_paste ?? 0;
+    const rawTotalPasted = telemetry?.total_pasted_chars ?? 0;
+    const rawMaxSinglePaste = telemetry?.max_single_paste_chars ?? 0;
     const internalPasted = telemetry?.internal_pasted_chars ?? 0;
     const totalTyped = telemetry?.total_typed_chars ?? 0;
     const totalBackspaces = telemetry?.total_backspaces ?? 0;
     const totalUndos = telemetry?.total_undos ?? 0;
     const totalCursorNavs = telemetry?.total_cursor_navs ?? 0;
     const totalPauses5s = telemetry?.total_pauses_5s ?? 0;
+    const totalFocusLosses = telemetry?.total_focus_losses ?? 0;
+    const totalBlurTypingCycles = telemetry?.total_blur_typing_cycles ?? 0;
     const snapshotCount = telemetry?.snapshot_count ?? 0;
     const snapshotMaxChars = telemetry?.snapshot_max_chars ?? 0;
     const maxSnapshotJump = telemetry?.max_snapshot_jump ?? 0;
     const isPassed = (sub.score ?? 0) >= 0.9999;
     const firstBestMs = sub.first_best_submitted_at.getTime();
     const rawPasteEvents = externalPastesByVariant.get(sub.variant_id) ?? [];
-    const prePassPasteEvents = isPassed
-      ? rawPasteEvents.filter((ev) => ev.created_at_ms <= firstBestMs + 5_000)
-      : rawPasteEvents;
-    const maxBurstPaste60s = computeMaxBurstPaste60s(prePassPasteEvents);
 
     const byFile = snapshotsByVariantFile.get(sub.variant_id);
     const primarySnapEntries =
       byFile?.get('vscode_solution.py') ??
       (byFile ? [...byFile.values()].sort((a, b) => b.length - a.length)[0] : undefined) ??
       [];
+
+    const pasteVerification = verifyPasteEventsAgainstSnapshots(
+      primarySnapEntries,
+      rawPasteEvents.map((ev) => ({
+        id: ev.id,
+        pastedChars: ev.pasted_chars,
+        createdAtMs: ev.created_at_ms,
+        sourceArea: ev.source_area,
+      })),
+      isPassed ? firstBestMs : null,
+    );
+
+    const totalPasted = pasteVerification.verifiedPrePassTotalPasted;
+    const maxSinglePaste = pasteVerification.verifiedPrePassMaxSinglePaste;
+    const postPassPasted = pasteVerification.verifiedPostPassTotalPasted;
+    const postPassMaxSinglePaste = pasteVerification.verifiedPostPassMaxSinglePaste;
+    const maxBurstPaste60s = pasteVerification.verifiedPrePassBurst60s;
+    const reclassifiedSelfPasteChars = pasteVerification.reclassifiedSelfPasteChars;
+
     const appendOnly = computeAppendOnlyRatio(primarySnapEntries.map((s) => s.content));
+    const structuralProcess = analyzeStructuralProcess(
+      primarySnapEntries,
+      isPassed ? firstBestMs : null,
+    );
     const snapEvolution = analyzeSnapshotEvolution(
       primarySnapEntries,
       isPassed ? firstBestMs : null,
@@ -1530,7 +1619,6 @@ async function executeAssessmentIntegrityRun({
       qCrossTerm && Object.hasOwn(qCrossTerm, sub.user_id) ? qCrossTerm[sub.user_id] : null;
     const crossTermSimilarity = crossTermMatch ? crossTermMatch.similarity : 0;
 
-    // Baseline or Cold-Start Stylometry Drift
     const inClassBaseline = baselineByUser.get(sub.user_id);
     const cleanHistoryBaseline = cleanHistoryByUser.get(sub.user_id);
     const useInClass = Boolean(inClassBaseline && inClassBaseline.samples >= 2);
@@ -1563,10 +1651,12 @@ async function executeAssessmentIntegrityRun({
     );
 
     const selfCopyVerifiedClean =
-      totalPasted >= 60 &&
+      rawTotalPasted >= 60 &&
       snapEvolution.prePassMaxNovelJump < 145 &&
       totalTyped >= 350 &&
-      (terminalRuns >= 15 || snapEvolution.selfCopiedJumpChars >= 80);
+      (terminalRuns >= 15 || snapEvolution.selfCopiedJumpChars >= 80 || totalPasted === 0);
+
+    const renameEvidence = renameEvidenceByKey.get(key) ?? null;
 
     return {
       key,
@@ -1577,16 +1667,22 @@ async function executeAssessmentIntegrityRun({
       maxSinglePaste,
       postPassPasted,
       postPassMaxSinglePaste,
+      rawTotalPasted,
+      rawMaxSinglePaste,
+      reclassifiedSelfPasteChars,
       internalPasted,
       totalTyped,
       totalBackspaces,
       totalUndos,
       totalCursorNavs,
       totalPauses5s,
+      totalFocusLosses,
+      totalBlurTypingCycles,
       snapshotCount,
       maxSnapshotJump,
       maxBurstPaste60s,
       appendOnly,
+      structuralProcess,
       snapEvolution,
       postPassNovelDump,
       terminalRuns,
@@ -1608,6 +1704,87 @@ async function executeAssessmentIntegrityRun({
       cohortSolveStats,
       syllabusViolations,
       selfCopyVerifiedClean,
+      renameEvidence,
+    };
+  });
+
+  // Collect clean per-student process samples from current run + prior clean history
+  const cleanProcessSamplesByUser = new Map<string, ProcessDriftSample[]>();
+  for (const row of [...baselineRows, ...cleanHistoryRows]) {
+    const pm = row.process_metrics_json;
+    const typed = Number(pm.total_typed_chars ?? 0);
+    if (typed < 100) continue;
+    const arr = cleanProcessSamplesByUser.get(row.user_id) ?? [];
+    arr.push({
+      questionId: `hist:${arr.length}`,
+      codeLines: row.stylometry_json.code_lines,
+      totalTyped: typed,
+      totalBackspaces: Number(pm.total_backspaces ?? 0),
+      majorDeletes: Number(pm.major_deletes ?? 0),
+      structuralBacktracks: Number(pm.structural_backtracks ?? 0),
+      numberAttempts: Number(pm.number_attempts ?? 1),
+    });
+    cleanProcessSamplesByUser.set(row.user_id, arr);
+  }
+  for (const p of basePrepared) {
+    if (p.totalPasted < 40 && p.maxSimilarity < 70 && p.totalTyped >= 100) {
+      const arr = cleanProcessSamplesByUser.get(p.sub.user_id) ?? [];
+      arr.push({
+        questionId: p.sub.question_id,
+        codeLines: p.stylometry.code_lines,
+        totalTyped: p.totalTyped,
+        totalBackspaces: p.totalBackspaces,
+        majorDeletes: p.structuralProcess.majorDeletes,
+        structuralBacktracks: p.structuralProcess.structuralBacktracks,
+        numberAttempts: p.sub.number_attempts,
+      });
+      cleanProcessSamplesByUser.set(p.sub.user_id, arr);
+    }
+  }
+
+  const preparedSignals = basePrepared.map((p) => {
+    const processDrift = computeWithinStudentProcessDrift({
+      current: {
+        questionId: p.sub.question_id,
+        codeLines: p.stylometry.code_lines,
+        totalTyped: p.totalTyped,
+        totalBackspaces: p.totalBackspaces,
+        majorDeletes: p.structuralProcess.majorDeletes,
+        structuralBacktracks: p.structuralProcess.structuralBacktracks,
+        numberAttempts: p.sub.number_attempts,
+      },
+      cleanSamples: cleanProcessSamplesByUser.get(p.sub.user_id) ?? [],
+    });
+
+    const linearEval = evaluateLinearTranscription({
+      editorTypedChars: p.totalTyped,
+      editorBackspaces: p.totalBackspaces,
+      editorUndos: p.totalUndos,
+      editorCursorNavs: p.totalCursorNavs,
+      editorPauses5s: p.totalPauses5s,
+      focusLosses: p.totalFocusLosses,
+      blurTypingCycles: p.totalBlurTypingCycles,
+      appendOnlyRatio: p.appendOnly.ratio,
+      appendOnlyTransitions: p.appendOnly.transitions,
+      structuralBacktracks: p.structuralProcess.structuralBacktracks,
+      majorDeletes: p.structuralProcess.majorDeletes,
+      syntaxDebugMismatch: p.structuralProcess.syntaxDebugMismatch,
+      syntaxRepairSeconds: p.structuralProcess.syntaxRepairSeconds,
+      maxSimilarity: p.maxSimilarity,
+      maxSharedFpCount: p.simInfo?.maxSharedFpCount ?? 0,
+      bijectionConsistency: p.renameEvidence?.bijection_consistency ?? 0,
+      sharedFossilCount: p.renameEvidence?.shared_fossil_count ?? 0,
+      processDriftFlagged: processDrift.flagged,
+      codeLines: p.stylometry.code_lines,
+      terminalRuns: p.terminalRuns,
+      numberAttempts: p.sub.number_attempts,
+      passed: (p.sub.score ?? 0) >= 1,
+    });
+
+    return {
+      ...p,
+      processDrift,
+      linearEval,
     };
   });
 
@@ -1653,6 +1830,12 @@ async function executeAssessmentIntegrityRun({
       solution_similarity: p.canarySim.solution_similarity,
       foreign_watermark_uids: p.foreignWatermarkUids,
       self_copy_verified_clean: p.selfCopyVerifiedClean,
+      linear_transcription_tier: p.linearEval.tier,
+      structural_backtracks: p.structuralProcess.structuralBacktracks,
+      major_deletes: p.structuralProcess.majorDeletes,
+      syntax_debug_mismatch: p.structuralProcess.syntaxDebugMismatch,
+      rename_bijection_consistency: p.renameEvidence?.bijection_consistency ?? 0,
+      shared_fossil_count: p.renameEvidence?.shared_fossil_count ?? 0,
     })),
     medianAstTokensByQuestion,
     medianCodeLinesByQuestion,
@@ -1671,16 +1854,21 @@ async function executeAssessmentIntegrityRun({
       maxSinglePaste,
       postPassPasted,
       postPassMaxSinglePaste,
+      rawTotalPasted,
+      reclassifiedSelfPasteChars,
       internalPasted,
       totalTyped,
       totalBackspaces,
       totalUndos,
       totalCursorNavs,
       totalPauses5s,
+      totalFocusLosses,
+      totalBlurTypingCycles,
       snapshotCount,
       maxSnapshotJump,
       maxBurstPaste60s,
       appendOnly,
+      structuralProcess,
       snapEvolution,
       postPassNovelDump,
       terminalRuns,
@@ -1702,6 +1890,9 @@ async function executeAssessmentIntegrityRun({
       cohortSolveStats,
       syllabusViolations,
       selfCopyVerifiedClean,
+      renameEvidence,
+      processDrift,
+      linearEval,
     } = p;
 
     const collusionRole: CollusionRoleEvidence | null = collusionRoleByKey.get(key) ?? null;
@@ -1734,9 +1925,19 @@ async function executeAssessmentIntegrityRun({
       totalUndos,
       totalCursorNavs,
       totalPauses5s,
+      totalFocusLosses,
+      totalBlurTypingCycles,
+      reclassifiedSelfPasteChars,
       snapshotCount,
       appendOnlyRatio: appendOnly.ratio,
       appendOnlyTransitions: appendOnly.transitions,
+      structuralBacktracks: structuralProcess.structuralBacktracks,
+      majorDeletes: structuralProcess.majorDeletes,
+      syntaxDebugMismatch: structuralProcess.syntaxDebugMismatch,
+      syntaxRepairSeconds: structuralProcess.syntaxRepairSeconds,
+      bijectionConsistency: renameEvidence?.bijection_consistency ?? 0,
+      sharedFossilCount: renameEvidence?.shared_fossil_count ?? 0,
+      processDriftFlagged: processDrift.flagged,
       terminalRuns,
       suspiciousCmds,
       activeSolveSeconds,
@@ -1805,6 +2006,7 @@ async function executeAssessmentIntegrityRun({
       collusionRole: collusionRole?.role,
       collusionConfidence: collusionRole?.confidence,
       isHighConfidenceClone,
+      linearTranscriptionTier: linearEval.tier,
     });
 
     if (sigReviewStatus !== 'cleared') {
@@ -1837,11 +2039,26 @@ async function executeAssessmentIntegrityRun({
         starter_char_count: starterCharCount,
         number_attempts: sub.number_attempts,
         first_best_submitted_at: sub.first_best_submitted_at.toISOString(),
+        total_typed_chars: totalTyped,
         total_backspaces: totalBackspaces,
         total_undos: totalUndos,
         total_cursor_navs: totalCursorNavs,
         total_pauses_5s: totalPauses5s,
+        total_focus_losses: totalFocusLosses,
+        total_blur_typing_cycles: totalBlurTypingCycles,
+        raw_total_pasted_chars: rawTotalPasted,
+        reclassified_self_paste_chars: reclassifiedSelfPasteChars,
         append_only_ratio: appendOnly.ratio,
+        structural_backtracks: structuralProcess.structuralBacktracks,
+        major_deletes: structuralProcess.majorDeletes,
+        syntax_debug_mismatch: structuralProcess.syntaxDebugMismatch,
+        syntax_repair_seconds: structuralProcess.syntaxRepairSeconds,
+        pause_density_per_100: linearEval.pauseDensityPer100,
+        linear_transcription_tier: linearEval.tier,
+        linear_corroborators: linearEval.corroborators,
+        process_drift_flagged: processDrift.flagged,
+        process_drift_summary: processDrift.summaryFa,
+        pair_rename_evidence: renameEvidence,
         max_burst_paste_60s: maxBurstPaste60s,
         post_pass_pasted_chars: postPassPasted,
         post_pass_max_single_paste: postPassMaxSinglePaste,
@@ -2484,6 +2701,9 @@ export async function updateStudentSignalReview({
           post_pass_novel_dump: z.boolean().optional(),
           self_copy_verified_clean: z.boolean().optional(),
           max_shared_fp_count: z.number().optional(),
+          linear_transcription_tier: z
+            .enum(['none', 'corroborated_transcription', 'standalone_linear'])
+            .optional(),
           collusion_role: z
             .object({
               role: z.enum([
@@ -2556,6 +2776,7 @@ export async function updateStudentSignalReview({
           recalcRow.max_similarity >= 90 &&
           (pm.max_shared_fp_count ?? 0) >= 25 &&
           recalcRow.stylometry_json.code_lines >= 15,
+        linearTranscriptionTier: pm.linear_transcription_tier,
       });
       recalcCraft = craftEval;
       await sqldb.execute(sql.update_signal_craft_status, {
@@ -2914,6 +3135,7 @@ export async function loadPairDiffData(pairId: string, assessmentId: string) {
             b: z.record(z.string(), z.array(z.number().int())),
           })
           .optional(),
+        rename_evidence: PairRenameEvidenceSchema.optional(),
       }),
       review_status: z.enum(['unreviewed', 'suspicious', 'confirmed', 'cleared']),
       review_stale: z.boolean().default(false),
@@ -3040,7 +3262,7 @@ export async function loadWorkspaceReplayData(workspaceId: string, assessmentId:
   );
   if (!ownership.allowed) return null;
 
-  const [snapshots, telemetry] = await Promise.all([
+  const [snapshots, telemetry, rawSubmissions] = await Promise.all([
     sqldb.queryRows(
       sql.select_workspace_snapshots,
       { workspace_id: workspaceId },
@@ -3051,11 +3273,273 @@ export async function loadWorkspaceReplayData(workspaceId: string, assessmentId:
       { workspace_id: workspaceId },
       WorkspaceTelemetryRowSchema,
     ),
+    sqldb.queryRows(
+      sql.select_workspace_submissions_timeline,
+      { workspace_id: workspaceId },
+      z.object({
+        id: IdSchema,
+        score: z.number().nullable(),
+        gradable: z.boolean(),
+        submitted_at: DateFromISOString,
+        error_summary: z.string().default(''),
+      }),
+    ),
   ]);
+
+  let firstPassAtMs: number | null = null;
+  for (const s of rawSubmissions) {
+    if (s.gradable && (s.score ?? 0) >= 0.9999) {
+      const ts = s.submitted_at.getTime();
+      if (firstPassAtMs === null || ts < firstPassAtMs) {
+        firstPassAtMs = ts;
+      }
+    }
+  }
+
+  // Group snapshots by file and pick primary file for process verification
+  const byFile = new Map<string, WorkspaceSnapshotRow[]>();
+  for (const s of snapshots) {
+    const arr = byFile.get(s.file_name) ?? [];
+    arr.push(s);
+    byFile.set(s.file_name, arr);
+  }
+  const primaryFileName = byFile.has('vscode_solution.py')
+    ? 'vscode_solution.py'
+    : ([...byFile.entries()].sort((a, b) => b[1].length - a[1].length)[0]?.[0] ??
+      'vscode_solution.py');
+  const primarySnaps = byFile.get(primaryFileName) ?? [];
+
+  const primarySnapEntries = primarySnaps.map((s) => ({
+    content: s.content_text,
+    createdAtMs: s.created_at.getTime(),
+    isSubmit: s.is_submit,
+  }));
+
+  const externalPasteInputs = telemetry
+    .filter((t) => t.event_type === 'paste')
+    .map((t) => ({
+      id: t.id,
+      pastedChars: t.pasted_chars,
+      createdAtMs: t.created_at.getTime(),
+      sourceArea: t.source_area,
+    }));
+
+  const pasteVerification = verifyPasteEventsAgainstSnapshots(
+    primarySnapEntries,
+    externalPasteInputs,
+    firstPassAtMs,
+  );
+  const structuralProcess = analyzeStructuralProcess(primarySnapEntries, firstPassAtMs);
+
+  const pasteVerdicts = pasteVerification.verdicts.map((v: PasteEventVerdict) => ({
+    id: v.id,
+    pasted_chars: v.pastedChars,
+    effective_external_chars: v.effectiveExternalChars,
+    created_at: new Date(v.createdAtMs).toISOString(),
+    source_area: v.sourceArea,
+    status: v.status,
+    window_novel_chars: v.windowNovelChars,
+    window_net_char_delta: v.windowNetCharDelta,
+    matched_snapshot_id:
+      v.matchedSnapshotIndex != null ? (primarySnaps[v.matchedSnapshotIndex]?.id ?? null) : null,
+    added_preview: v.addedPreview,
+  }));
+
+  // Map each submission to its nearest snapshot on the primary file
+  let markedFirstPass = false;
+  const submissions = rawSubmissions.map((s) => {
+    const subMs = s.submitted_at.getTime();
+    let matchedSnapId: string | null = null;
+    if (primarySnaps.length > 0) {
+      let bestDist = Infinity;
+      for (const ps of primarySnaps) {
+        const d = Math.abs(ps.created_at.getTime() - subMs);
+        if (d < bestDist) {
+          bestDist = d;
+          matchedSnapId = ps.id;
+        }
+      }
+    }
+    const isPass = s.gradable && (s.score ?? 0) >= 0.9999;
+    const isFirstPass = isPass && !markedFirstPass;
+    if (isFirstPass) markedFirstPass = true;
+    return {
+      id: s.id,
+      score: s.score,
+      gradable: s.gradable,
+      submitted_at: s.submitted_at.toISOString(),
+      error_summary: s.error_summary,
+      matched_snapshot_id: matchedSnapId,
+      is_first_pass: isFirstPass,
+    };
+  });
+
+  // Partition workspace timeline into distinct coding sessions when gap >= 30 minutes
+  const SESSION_GAP_MS = 30 * 60_000;
+  interface ReplaySessionRaw {
+    session_index: number;
+    startMs: number;
+    endMs: number;
+    snapshot_count: number;
+    verified_paste_count: number;
+    verified_paste_chars: number;
+    reclassified_paste_count: number;
+    submit_count: number;
+    best_score: number | null;
+  }
+  const sessionsRaw: ReplaySessionRaw[] = [];
+  for (const snap of primarySnaps) {
+    const ts = snap.created_at.getTime();
+    const last = sessionsRaw[sessionsRaw.length - 1];
+    if (!last || ts - last.endMs >= SESSION_GAP_MS) {
+      sessionsRaw.push({
+        session_index: sessionsRaw.length + 1,
+        startMs: ts,
+        endMs: ts,
+        snapshot_count: 1,
+        verified_paste_count: 0,
+        verified_paste_chars: 0,
+        reclassified_paste_count: 0,
+        submit_count: 0,
+        best_score: null,
+      });
+    } else {
+      last.endMs = ts;
+      last.snapshot_count += 1;
+    }
+  }
+  for (const v of pasteVerification.verdicts) {
+    const target = sessionsRaw.find(
+      (s) => v.createdAtMs >= s.startMs - 120_000 && v.createdAtMs <= s.endMs + 120_000,
+    );
+    if (!target) continue;
+    if (v.effectiveExternalChars > 0) {
+      target.verified_paste_count += 1;
+      target.verified_paste_chars += v.effectiveExternalChars;
+    } else {
+      target.reclassified_paste_count += 1;
+    }
+  }
+  for (const sub of rawSubmissions) {
+    const subMs = sub.submitted_at.getTime();
+    const target =
+      sessionsRaw.find((s) => subMs >= s.startMs - 120_000 && subMs <= s.endMs + 120_000) ??
+      sessionsRaw[sessionsRaw.length - 1];
+    if (!target) continue;
+    target.submit_count += 1;
+    if (sub.score != null && (target.best_score == null || sub.score > target.best_score)) {
+      target.best_score = sub.score;
+    }
+  }
+  const sessions = sessionsRaw.map((s) => ({
+    session_index: s.session_index,
+    start_at: new Date(s.startMs).toISOString(),
+    end_at: new Date(s.endMs).toISOString(),
+    duration_sec: Math.max(0, Math.round((s.endMs - s.startMs) / 1000)),
+    snapshot_count: s.snapshot_count,
+    verified_paste_count: s.verified_paste_count,
+    verified_paste_chars: s.verified_paste_chars,
+    reclassified_paste_count: s.reclassified_paste_count,
+    submit_count: s.submit_count,
+    best_score: s.best_score,
+  }));
+
+  // Detect undefined/foreign variable names pasted from another snippet or causing NameError
+  const hintMap = new Map<string, { identifier: string; kind: string; detail_fa: string }>();
+  const assignedVars = new Set<string>();
+  const finalCode = primarySnaps[primarySnaps.length - 1]?.content_text ?? '';
+  for (const line of finalCode.split(/\r\n|\r|\n/)) {
+    const m = /^\s*([A-Za-z_]\w*)\s*=[^=]/.exec(line);
+    if (m) assignedVars.add(m[1]);
+  }
+  for (const sub of rawSubmissions) {
+    const ne = /NameError:\s*name\s+'([A-Za-z_]\w*)'\s+is not defined/i.exec(sub.error_summary);
+    if (ne && !hintMap.has(ne[1])) {
+      hintMap.set(ne[1], {
+        identifier: ne[1],
+        kind: 'name_error',
+        detail_fa: `در ارسال دانشجو خطای متغیر تعریف‌نشده «${ne[1]}» رخ داده است`,
+      });
+    }
+  }
+  const PY_SAFE_ATTR_ROOTS = new Set([
+    'sys',
+    'math',
+    're',
+    'random',
+    'json',
+    'str',
+    'int',
+    'list',
+    'dict',
+    'set',
+    'self',
+  ]);
+  for (const pv of pasteVerdicts) {
+    if (pv.effective_external_chars <= 0 || !pv.added_preview) continue;
+    for (const m of pv.added_preview.matchAll(/\b([A-Za-z_]\w*)\.(find|strip|split|replace|startswith|endswith|isdigit)\(/g)) {
+      const id = m[1];
+      if (!assignedVars.has(id) && !PY_SAFE_ATTR_ROOTS.has(id) && !hintMap.has(id)) {
+        hintMap.set(id, {
+          identifier: id,
+          kind: 'undefined_pasted_var',
+          detail_fa: `در Paste تاییدشده متغیر تعریف‌نشده «${id}» آمده است (احتمال کپی از کد با نام متغیر متفاوت)`,
+        });
+      }
+    }
+  }
+
+  const verifiedExternalPastes = pasteVerdicts.filter((v) => v.effective_external_chars > 0);
+  const reclassifiedPastes = pasteVerdicts.filter((v) => v.effective_external_chars === 0);
+  const storyLinesFa: string[] = [];
+  storyLinesFa.push(
+    sessions.length >= 2
+      ? `این فایل در ${sessions.length} جلسه جداگانه (${primarySnaps.length} اسنپ‌شات و ${submissions.length} ارسال) نوشته شده است.`
+      : `این فایل در یک جلسه پیوسته (${primarySnaps.length} اسنپ‌شات و ${submissions.length} ارسال) شکل گرفته است.`,
+  );
+  if (structuralProcess.monotonicTransitions >= 3) {
+    const monoPct = Math.round(structuralProcess.monotonicRatio * 100);
+    storyLinesFa.push(
+      `نسبت نگارش خطی (از بالا به پایین) پیش از ارسال اول ${monoPct}٪ با ${structuralProcess.structuralBacktracks} عقب‌گرد ساختاری و ${structuralProcess.majorDeletes} حذف بزرگ بوده است${structuralProcess.syntaxDebugMismatch ? ` و پس از ارسال اول ${Math.max(1, Math.round(structuralProcess.syntaxRepairSeconds / 60))} دقیقه صرف اصلاح خطای سینتکسی شده` : ''}.`,
+    );
+  }
+  if (verifiedExternalPastes.length > 0 && reclassifiedPastes.length > 0) {
+    storyLinesFa.push(
+      `از میان رویدادهای Paste کلاینت، ${verifiedExternalPastes.length} مورد کد جدید واقعی (${pasteVerification.verifiedPrePassTotalPasted + pasteVerification.verifiedPostPassTotalPasted} کاراکتر) روی سرور تایید شد و ${reclassifiedPastes.length} مورد جابه‌جایی/تکرار کد خود دانشجو بود.`,
+    );
+  } else if (verifiedExternalPastes.length > 0) {
+    storyLinesFa.push(
+      `تعداد ${verifiedExternalPastes.length} رویداد Paste خارجی واقعی (${pasteVerification.verifiedPrePassTotalPasted + pasteVerification.verifiedPostPassTotalPasted} کاراکتر کد جدید) با تغییر اسنپ‌شات روی سرور تطبیق و تایید شد.`,
+    );
+  } else if (reclassifiedPastes.length > 0) {
+    storyLinesFa.push(
+      `تمامی ${reclassifiedPastes.length} رویداد Paste ثبت‌شده در مرورگر پس از تطبیق با اسنپ‌شات سرور جابه‌جایی یا تکرار کد خود دانشجو بودند (۰ کاراکتر کد جدید غریبه).`,
+    );
+  } else {
+    storyLinesFa.push('هیچ رویداد Paste خارجی در این Workspace ثبت نشده است.');
+  }
 
   return {
     snapshots: snapshots.map((s) => ({ ...s, created_at: s.created_at.toISOString() })),
     telemetry: telemetry.map((t) => ({ ...t, created_at: t.created_at.toISOString() })),
+    submissions,
+    paste_verdicts: pasteVerdicts,
+    sessions,
+    foreign_identifier_hints: [...hintMap.values()],
+    process_summary: {
+      primary_file: primaryFileName,
+      first_pass_at: firstPassAtMs != null ? new Date(firstPassAtMs).toISOString() : null,
+      monotonic_ratio: structuralProcess.monotonicRatio,
+      monotonic_transitions: structuralProcess.monotonicTransitions,
+      structural_backtracks: structuralProcess.structuralBacktracks,
+      major_deletes: structuralProcess.majorDeletes,
+      syntax_debug_mismatch: structuralProcess.syntaxDebugMismatch,
+      syntax_repair_seconds: structuralProcess.syntaxRepairSeconds,
+      verified_pre_pass_paste: pasteVerification.verifiedPrePassTotalPasted,
+      verified_post_pass_paste: pasteVerification.verifiedPostPassTotalPasted,
+      reclassified_self_paste: pasteVerification.reclassifiedSelfPasteChars,
+      story_lines_fa: storyLinesFa,
+    },
   };
 }
 

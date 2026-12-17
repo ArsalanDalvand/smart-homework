@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { aggregateBaselineProfiles, computeStylometryDrift } from './stylometry-drift.js';
+import {
+  aggregateBaselineProfiles,
+  computeStylometryDrift,
+  computeWithinStudentProcessDrift,
+} from './stylometry-drift.js';
 
 describe('stylometry-drift', () => {
   it('treats lowercase_word and snake_case as compatible and requires >= 2 baseline samples', () => {
@@ -106,5 +110,32 @@ describe('stylometry-drift', () => {
     expect(res.driftScore).toBeGreaterThanOrEqual(75);
     expect(res.capabilityJump).toBe(true);
     expect(res.details.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('flags within-student process drift when a student shows real struggle elsewhere but zero backtracks on a long question', () => {
+    const drift = computeWithinStudentProcessDrift({
+      current: {
+        questionId: 'q_hard',
+        codeLines: 34,
+        totalTyped: 587,
+        totalBackspaces: 59,
+        majorDeletes: 0,
+        structuralBacktracks: 0,
+        numberAttempts: 3,
+      },
+      cleanSamples: [
+        {
+          questionId: 'q_easy',
+          codeLines: 13,
+          totalTyped: 322,
+          totalBackspaces: 79,
+          majorDeletes: 3,
+          structuralBacktracks: 4,
+          numberAttempts: 8,
+        },
+      ],
+    });
+    expect(drift.flagged).toBe(true);
+    expect(drift.summaryFa).toContain('بک‌اسپیس');
   });
 });

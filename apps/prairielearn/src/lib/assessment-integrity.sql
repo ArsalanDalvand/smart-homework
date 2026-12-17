@@ -644,6 +644,20 @@ SELECT
     ),
     0
   )::integer AS total_pauses_5s,
+  COALESCE(
+    SUM(te.focus_loss_count) FILTER (
+      WHERE
+        te.source_area IN ('editor', 'other')
+    ),
+    0
+  )::integer AS total_focus_losses,
+  COALESCE(
+    SUM(te.blur_typing_cycles) FILTER (
+      WHERE
+        te.source_area IN ('editor', 'other')
+    ),
+    0
+  )::integer AS total_blur_typing_cycles,
   COALESCE(SUM(te.active_seconds), 0)::integer AS total_active_seconds,
   COALESCE(snap.snapshot_count, 0)::integer AS snapshot_count,
   COALESCE(snap.snapshot_max_chars, 0)::integer AS snapshot_max_chars,
@@ -717,7 +731,9 @@ GROUP BY
 
 -- BLOCK select_assessment_external_paste_events
 SELECT
+  te.id,
   v.id AS variant_id,
+  te.source_area,
   te.pasted_chars,
   te.created_at
 FROM
@@ -733,7 +749,8 @@ WHERE
   AND te.pasted_chars > 0
 ORDER BY
   v.id ASC,
-  te.created_at ASC;
+  te.created_at ASC,
+  te.id ASC;
 
 -- BLOCK select_assessment_snapshot_texts_for_append_check
 WITH
@@ -742,8 +759,17 @@ WITH
       v.id AS variant_id,
       wcs.file_name,
       wcs.content_text,
+      wcs.is_submit,
       wcs.created_at,
       wcs.id AS snap_id,
+      ROW_NUMBER() OVER (
+        PARTITION BY
+          v.id,
+          wcs.file_name
+        ORDER BY
+          wcs.created_at ASC,
+          wcs.id ASC
+      ) AS rn_first,
       ROW_NUMBER() OVER (
         PARTITION BY
           v.id,
@@ -766,11 +792,14 @@ SELECT
   variant_id,
   file_name,
   content_text,
+  is_submit,
   created_at
 FROM
   ranked
 WHERE
-  rn_desc <= 60
+  rn_first = 1
+  OR is_submit = TRUE
+  OR rn_desc <= 250
 ORDER BY
   variant_id ASC,
   file_name ASC,
@@ -1735,6 +1764,29 @@ FROM
 ORDER BY
   created_at ASC,
   id ASC;
+
+-- BLOCK select_workspace_submissions_timeline
+SELECT
+  s.id,
+  s.score,
+  s.gradable,
+  s.date AS submitted_at,
+  LEFT(
+    COALESCE(
+      s.feedback -> 'results' ->> 'message',
+      s.feedback ->> 'message',
+      ''
+    ),
+    220
+  ) AS error_summary
+FROM
+  variants AS v
+  JOIN submissions AS s ON (s.variant_id = v.id)
+WHERE
+  v.workspace_id = $workspace_id
+ORDER BY
+  s.date ASC,
+  s.id ASC;
 
 -- BLOCK select_class_error_heatmap
 WITH

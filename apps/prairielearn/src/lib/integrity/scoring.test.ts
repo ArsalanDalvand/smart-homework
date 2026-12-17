@@ -344,4 +344,65 @@ describe('computeStudentIntegrityScore', () => {
     expect(sharedExt.factors.some((f) => f.code === 'collusion_shared_external_source')).toBe(true);
     expect(sharedExt.nextAction.label).toBe('بررسی منبع خارجی مشترک / AI');
   });
+
+  it('scores corroborated linear transcription higher than standalone linear and surfaces reclassified self-paste cleanly', () => {
+    const standalone = computeStudentIntegrityScore(
+      makeBaseInput({
+        codeLines: 36,
+        totalTyped: 650,
+        totalBackspaces: 111,
+        totalUndos: 0,
+        appendOnlyRatio: 0.96,
+        appendOnlyTransitions: 12,
+        structuralBacktracks: 0,
+        majorDeletes: 0,
+        terminalRuns: 2,
+        numberAttempts: 3,
+        maxSimilarity: 0,
+      }),
+    );
+    expect(standalone.factors.some((f) => f.code === 'linear_transcription_standalone')).toBe(
+      true,
+    );
+    expect(standalone.nextAction.code).toBe('oral_defense');
+
+    const corroborated = computeStudentIntegrityScore(
+      makeBaseInput({
+        codeLines: 34,
+        totalTyped: 587,
+        totalBackspaces: 59,
+        totalUndos: 0,
+        totalPauses5s: 112,
+        appendOnlyRatio: 0.98,
+        appendOnlyTransitions: 25,
+        structuralBacktracks: 0,
+        majorDeletes: 0,
+        syntaxDebugMismatch: true,
+        syntaxRepairSeconds: 1380,
+        bijectionConsistency: 0.95,
+        sharedFossilCount: 3,
+        processDriftFlagged: true,
+        maxSimilarity: 97.9,
+        maxSharedFpCount: 57,
+        questionMedianCodeLines: 35,
+        terminalRuns: 0,
+        numberAttempts: 3,
+      }),
+    );
+    expect(corroborated.factors.some((f) => f.code === 'linear_transcription')).toBe(true);
+    expect(corroborated.riskScore).toBeGreaterThanOrEqual(65);
+
+    const selfReclassified = computeStudentIntegrityScore(
+      makeBaseInput({
+        totalTyped: 378,
+        totalPasted: 0,
+        reclassifiedSelfPasteChars: 78,
+        snapshotCount: 40,
+      }),
+    );
+    expect(selfReclassified.factors.some((f) => f.code === 'server_reclassified_self_paste')).toBe(
+      true,
+    );
+    expect(selfReclassified.axes.find((a) => a.key === 'telemetry_align')?.score).toBe(100);
+  });
 });

@@ -400,6 +400,8 @@ onDocumentReady(function () {
     undos: number;
     cursorNavs: number;
     pauses5s: number;
+    focusLosses: number;
+    blurTypingCycles: number;
     activeSeconds: number;
   }
 
@@ -409,6 +411,8 @@ onDocumentReady(function () {
     undos: 0,
     cursorNavs: 0,
     pauses5s: 0,
+    focusLosses: 0,
+    blurTypingCycles: 0,
     activeSeconds: 0,
   });
 
@@ -425,6 +429,73 @@ onDocumentReady(function () {
   let lastBeforeInputTypedAt = 0;
   let lastLineSnapshotScanAt = 0;
   let lastPasteRecordedAt = 0;
+  let externalBlurAtMs = 0;
+  let pendingReturnCycleDeadlineMs = 0;
+  let typedSinceReturn = 0;
+
+  const isWorkspaceFocused = (): boolean => {
+    try {
+      if (document.visibilityState !== 'visible') return false;
+      return document.hasFocus() || (workspaceFrame.contentDocument?.hasFocus() ?? false);
+    } catch {
+      return document.visibilityState === 'visible' && document.hasFocus();
+    }
+  };
+
+  const handleExternalBlur = () => {
+    if (externalBlurAtMs === 0) {
+      externalBlurAtMs = Date.now();
+      pendingByArea.editor.focusLosses += 1;
+    }
+  };
+
+  const handleExternalFocusReturn = () => {
+    if (externalBlurAtMs === 0) return;
+    const now = Date.now();
+    const awayMs = now - externalBlurAtMs;
+    externalBlurAtMs = 0;
+    if (awayMs >= 2_000 && awayMs <= 60_000) {
+      pendingReturnCycleDeadlineMs = now + 20_000;
+      typedSinceReturn = 0;
+    }
+  };
+
+  const recordEditorTypedForBlurCycle = (addedChars: number) => {
+    if (addedChars <= 0 || pendingReturnCycleDeadlineMs === 0) return;
+    const now = Date.now();
+    if (now > pendingReturnCycleDeadlineMs) {
+      pendingReturnCycleDeadlineMs = 0;
+      typedSinceReturn = 0;
+      return;
+    }
+    typedSinceReturn += addedChars;
+    if (typedSinceReturn >= 4) {
+      pendingByArea.editor.blurTypingCycles += 1;
+      pendingReturnCycleDeadlineMs = 0;
+      typedSinceReturn = 0;
+    }
+  };
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      handleExternalBlur();
+    } else if (document.visibilityState === 'visible') {
+      handleExternalFocusReturn();
+    }
+  });
+
+  window.addEventListener('blur', () => {
+    // Delay check so focusing inside the code-server iframe never registers as leaving the workspace.
+    window.setTimeout(() => {
+      if (!isWorkspaceFocused()) {
+        handleExternalBlur();
+      }
+    }, 120);
+  });
+
+  window.addEventListener('focus', () => {
+    handleExternalFocusReturn();
+  });
 
   // In-memory FNV-1a hashes of recent internal copy/cut snippets & seen editor lines (never leaves browser).
   const recentInternalHashes: string[] = [];
@@ -511,6 +582,8 @@ onDocumentReady(function () {
       undo_count: number;
       cursor_nav_count: number;
       pause_count_5s: number;
+      focus_loss_count: number;
+      blur_typing_cycles: number;
       active_seconds: number;
     }[] = [];
 
@@ -522,6 +595,8 @@ onDocumentReady(function () {
         c.undos === 0 &&
         c.cursorNavs === 0 &&
         c.pauses5s === 0 &&
+        c.focusLosses === 0 &&
+        c.blurTypingCycles === 0 &&
         c.activeSeconds === 0
       ) {
         continue;
@@ -534,6 +609,8 @@ onDocumentReady(function () {
         undo_count: c.undos,
         cursor_nav_count: c.cursorNavs,
         pause_count_5s: c.pauses5s,
+        focus_loss_count: c.focusLosses,
+        blur_typing_cycles: c.blurTypingCycles,
         active_seconds: c.activeSeconds,
       });
       pendingByArea[area] = makeCounters();
@@ -688,10 +765,12 @@ onDocumentReady(function () {
       // Register in bubble phase so Monaco has already populated clipboardData/selection.
       iframeDoc.addEventListener('copy', handleCopyOrCut, false);
       iframeDoc.addEventListener('cut', handleCopyOrCut, false);
+      iframeDoc.addEventListener('focusin', handleExternalFocusReturn, true);
 
       iframeDoc.addEventListener(
         'paste',
         (event) => {
+          handleExternalFocusReturn();
           const text = event.clipboardData?.getData('text') ?? '';
           recordInsertedText(text, classifyTargetArea(event.target));
         },
@@ -701,6 +780,7 @@ onDocumentReady(function () {
       iframeDoc.addEventListener(
         'beforeinput',
         (event) => {
+          handleExternalFocusReturn();
           const area = classifyTargetArea(event.target);
           if (event.inputType === 'insertFromPaste' || event.inputType === 'insertFromDrop') {
             const text = event.data ?? event.dataTransfer?.getData('text') ?? '';
@@ -718,6 +798,9 @@ onDocumentReady(function () {
                 event.inputType === 'insertLineBreak' ? 1 : Math.min(20, (event.data ?? '').length);
               if (addedChars > 0) {
                 pendingByArea[area].typed += addedChars;
+                if (area === 'editor') {
+                  recordEditorTypedForBlurCycle(addedChars);
+                }
                 lastActivityAt = now;
                 lastActivityArea = area;
                 lastBeforeInputTypedAt = now;
@@ -737,6 +820,9 @@ onDocumentReady(function () {
           if (text.length > 0 && text.length <= 20) {
             const area = classifyTargetArea(event.target);
             pendingByArea[area].typed += text.length;
+            if (area === 'editor') {
+              recordEditorTypedForBlurCycle(text.length);
+            }
             lastActivityAt = now;
             lastActivityArea = area;
           }
@@ -757,6 +843,7 @@ onDocumentReady(function () {
         'keydown',
         (event) => {
           if (event.repeat) return;
+          handleExternalFocusReturn();
           const now = Date.now();
           const area = classifyTargetArea(event.target);
           const counters = pendingByArea[area];
@@ -796,6 +883,9 @@ onDocumentReady(function () {
           } else if (!event.altKey && event.key.length === 1) {
             lastKeydownTypedAt = now;
             counters.typed += 1;
+            if (area === 'editor') {
+              recordEditorTypedForBlurCycle(1);
+            }
           }
         },
         true,

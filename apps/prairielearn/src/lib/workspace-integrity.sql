@@ -105,6 +105,8 @@ INSERT INTO
     undo_count,
     cursor_nav_count,
     pause_count_5s,
+    focus_loss_count,
+    blur_typing_cycles,
     active_seconds
   )
 VALUES
@@ -122,6 +124,8 @@ VALUES
     $undo_count,
     $cursor_nav_count,
     $pause_count_5s,
+    $focus_loss_count,
+    $blur_typing_cycles,
     $active_seconds
   );
 

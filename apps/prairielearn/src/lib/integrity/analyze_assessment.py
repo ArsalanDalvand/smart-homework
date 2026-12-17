@@ -7,6 +7,7 @@ reference/AI canary diffing, and personalized oral defense question generator fo
 from __future__ import annotations
 
 import ast
+import difflib
 import hashlib
 import io
 import json
@@ -1595,6 +1596,333 @@ def _canonical_user_key(uid: str) -> tuple[int, str]:
         return (0, uid)
 
 
+COMMON_PRESERVED_VAR_STOPLIST = frozenset(
+    {
+        "result",
+        "answer",
+        "output",
+        "number",
+        "string",
+        "length",
+        "letter",
+        "amount",
+        "status",
+        "format",
+        "values",
+        "total",
+        "count",
+        "index",
+        "value",
+        "input",
+        "phone",
+        "email",
+        "score",
+        "grade",
+        "first",
+        "second",
+        "middle",
+        "valid",
+        "invalid",
+        "python",
+        "solution",
+    }
+)
+
+
+def _walk_stmt_skeleton_and_vars(node: ast.AST, skel: list[str], vars_out: list[str]) -> None:
+    if isinstance(node, ast.Name):
+        if node.id in BUILTINS_KEEP or node.id in {"True", "False", "None"}:
+            skel.append(f"B:{node.id}")
+        else:
+            skel.append("V")
+            vars_out.append(node.id)
+        return
+    if isinstance(node, ast.arg):
+        skel.append("ARG")
+        vars_out.append(node.arg)
+        return
+    if isinstance(node, ast.Attribute):
+        skel.append("Attr(")
+        _walk_stmt_skeleton_and_vars(node.value, skel, vars_out)
+        skel.append(f".{node.attr})")
+        return
+    if isinstance(node, ast.Call):
+        skel.append("Call(")
+        if isinstance(node.func, ast.Name) and node.func.id in BUILTINS_KEEP:
+            skel.append(f"BFN:{node.func.id}")
+        else:
+            _walk_stmt_skeleton_and_vars(node.func, skel, vars_out)
+        for arg in node.args:
+            _walk_stmt_skeleton_and_vars(arg, skel, vars_out)
+        for kw in node.keywords:
+            skel.append(f"KW:{kw.arg}")
+            _walk_stmt_skeleton_and_vars(kw.value, skel, vars_out)
+        skel.append(")")
+        return
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool):
+            skel.append(f"BOOL:{node.value}")
+        elif isinstance(node.value, (int, float)):
+            skel.append(f"NUM:{node.value}" if node.value in (-1, 0, 1, 2) else "NUM")
+        elif isinstance(node.value, str):
+            skel.append(f"STR:{node.value}" if len(node.value) <= 3 else "STR")
+        else:
+            skel.append("CONST")
+        return
+
+    skel.append(type(node).__name__)
+    for field, value in ast.iter_fields(node):
+        if field in ("body", "orelse", "finalbody", "handlers", "ctx", "type_ignores"):
+            continue
+        if isinstance(value, ast.AST):
+            _walk_stmt_skeleton_and_vars(value, skel, vars_out)
+        elif isinstance(value, list):
+            for item in value:
+                if isinstance(item, ast.AST):
+                    _walk_stmt_skeleton_and_vars(item, skel, vars_out)
+
+
+def _flatten_ast_statements(tree: ast.AST, limit: int = 250) -> list[tuple[str, list[str]]]:
+    items: list[tuple[str, list[str]]] = []
+
+    def visit_block(stmts: list[ast.stmt]) -> None:
+        for st in stmts:
+            if len(items) >= limit:
+                return
+            skel: list[str] = []
+            vars_out: list[str] = []
+            _walk_stmt_skeleton_and_vars(st, skel, vars_out)
+            items.append(("".join(skel), vars_out))
+            for attr in ("body", "orelse", "finalbody"):
+                child = getattr(st, attr, None)
+                if isinstance(child, list) and child and isinstance(child[0], ast.stmt):
+                    visit_block(child)
+            handlers = getattr(st, "handlers", None)
+            if isinstance(handlers, list):
+                for h in handlers:
+                    if isinstance(h, ast.ExceptHandler):
+                        visit_block(h.body)
+
+    if isinstance(tree, ast.Module):
+        visit_block(tree.body)
+    return items
+
+
+def _extract_code_fossils(tree: ast.AST) -> dict[str, str]:
+    fossils: dict[str, str] = {}
+    if not isinstance(tree, ast.Module):
+        return fossils
+
+    # 1. Early dummy scalar/empty-string initializations later overwritten inside if-branches
+    early_dummies: set[str] = set()
+    find_vars: set[str] = set()
+    for st in tree.body[:12]:
+        if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name):
+            tgt = st.targets[0].id
+            if isinstance(st.value, ast.Constant) and st.value.value in ("", 0, None):
+                early_dummies.add(tgt)
+            if (
+                isinstance(st.value, ast.Call)
+                and isinstance(st.value.func, ast.Attribute)
+                and st.value.func.attr == "find"
+            ):
+                find_vars.add(tgt)
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Attribute)
+            and node.value.func.attr == "find"
+        ):
+            find_vars.add(node.targets[0].id)
+
+    reassigned_in_if: set[str] = set()
+    if len(early_dummies) >= 2:
+        for st in tree.body:
+            if isinstance(st, ast.If):
+                for subnode in ast.walk(st):
+                    if (
+                        isinstance(subnode, ast.Assign)
+                        and len(subnode.targets) == 1
+                        and isinstance(subnode.targets[0], ast.Name)
+                        and subnode.targets[0].id in early_dummies
+                    ):
+                        reassigned_in_if.add(subnode.targets[0].id)
+        if len(reassigned_in_if) >= 2:
+            fossils["early_dummy_inits"] = "مقداردهی اولیه متغیرهای خالی/صفر پیش از شرط‌ها"
+
+    # 2. Redundant empty-string check alongside len(var) > N in the same boolean expression
+    # 3. Boolean sum of >= 3 `!= -1` comparisons
+    # 4. max(...) on >= 3 `.find(...)` variables
+    # 5. .removeprefix(...).isdigit()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.BoolOp):
+            empty_vars: set[str] = set()
+            len_vars: set[str] = set()
+            for val in node.values:
+                if (
+                    isinstance(val, ast.Compare)
+                    and len(val.ops) == 1
+                    and len(val.comparators) == 1
+                    and isinstance(val.ops[0], (ast.Eq, ast.NotEq))
+                    and isinstance(val.left, ast.Name)
+                    and isinstance(val.comparators[0], ast.Constant)
+                    and val.comparators[0].value == ""
+                ):
+                    empty_vars.add(val.left.id)
+                elif (
+                    isinstance(val, ast.Compare)
+                    and len(val.ops) == 1
+                    and len(val.comparators) == 1
+                    and isinstance(val.left, ast.Call)
+                    and isinstance(val.left.func, ast.Name)
+                    and val.left.func.id == "len"
+                    and len(val.left.args) == 1
+                    and isinstance(val.left.args[0], ast.Name)
+                    and isinstance(val.comparators[0], ast.Constant)
+                    and isinstance(val.comparators[0].value, int)
+                    and val.comparators[0].value >= 1
+                ):
+                    len_vars.add(val.left.args[0].id)
+            if empty_vars & len_vars:
+                fossils["redundant_empty_with_len"] = "شرط زاید بررسی رشته خالی هم‌زمان با len(s) > N"
+
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            # Flatten Add chain
+            terms: list[ast.AST] = []
+            stack: list[ast.AST] = [node]
+            while stack:
+                cur = stack.pop()
+                if isinstance(cur, ast.BinOp) and isinstance(cur.op, ast.Add):
+                    stack.append(cur.left)
+                    stack.append(cur.right)
+                else:
+                    terms.append(cur)
+            find_cmps = sum(
+                1
+                for t in terms
+                if isinstance(t, ast.Compare)
+                and len(t.ops) == 1
+                and isinstance(t.ops[0], (ast.NotEq, ast.GtE))
+                and len(t.comparators) == 1
+                and isinstance(t.comparators[0], ast.UnaryOp)
+                and isinstance(t.comparators[0].op, ast.USub)
+            )
+            if find_cmps >= 3:
+                fossils["bool_sum_find_count"] = "الگوی خاص شمارش بولی با جمع چند مقایسه != -1"
+
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "max"
+            and len(node.args) >= 3
+        ):
+            find_arg_cnt = sum(
+                1 for a in node.args if isinstance(a, ast.Name) and a.id in find_vars
+            )
+            if find_arg_cnt >= 3:
+                fossils["max_of_finds"] = "یافتن جایگاه با max(...) روی چند خروجی find"
+
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "isdigit"
+            and isinstance(node.func.value, ast.Call)
+            and isinstance(node.func.value.func, ast.Attribute)
+            and node.func.value.func.attr == "removeprefix"
+        ):
+            fossils["removeprefix_isdigit"] = "اعتبارسنجی عدد منفی با ترکیب removeprefix().isdigit()"
+
+    return fossils
+
+
+def _analyze_pair_rename_and_fossils(code_a: str, code_b: str) -> dict[str, Any] | None:
+    try:
+        tree_a = ast.parse(code_a)
+        tree_b = ast.parse(code_b)
+    except SyntaxError:
+        return None
+
+    seq_a = _flatten_ast_statements(tree_a)
+    seq_b = _flatten_ast_statements(tree_b)
+    if len(seq_a) < 3 or len(seq_b) < 3:
+        return None
+
+    skels_a = [s[0] for s in seq_a]
+    skels_b = [s[0] for s in seq_b]
+    sm = difflib.SequenceMatcher(None, skels_a, skels_b, autojunk=False)
+
+    pair_counts: Counter[tuple[str, str]] = Counter()
+    aligned_stmts = 0
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag != "equal":
+            continue
+        for offset in range(i2 - i1):
+            va_list = seq_a[i1 + offset][1]
+            vb_list = seq_b[j1 + offset][1]
+            if len(va_list) != len(vb_list):
+                continue
+            aligned_stmts += 1
+            for va, vb in zip(va_list, vb_list):
+                pair_counts[(va, vb)] += 1
+
+    if aligned_stmts == 0 or sum(pair_counts.values()) < 4:
+        return None
+
+    # Determine dominant forward (va -> vb) and reverse (vb -> va) bijective mappings
+    by_a: dict[str, Counter[str]] = defaultdict(Counter)
+    by_b: dict[str, Counter[str]] = defaultdict(Counter)
+    for (va, vb), cnt in pair_counts.items():
+        by_a[va][vb] += cnt
+        by_b[vb][va] += cnt
+
+    best_target_for_a = {va: ctr.most_common(1)[0][0] for va, ctr in by_a.items()}
+    best_source_for_b = {vb: ctr.most_common(1)[0][0] for vb, ctr in by_b.items()}
+
+    total_occ = sum(pair_counts.values())
+    bijective_occ = 0
+    for (va, vb), cnt in pair_counts.items():
+        if best_target_for_a.get(va) == vb and best_source_for_b.get(vb) == va:
+            bijective_occ += cnt
+
+    bijection_consistency = round(bijective_occ / total_occ, 3) if total_occ > 0 else 0.0
+
+    # Extract bijective renamed pairs sorted by frequency, plus preserved rare identifiers
+    rename_pairs: list[tuple[int, str, str]] = []
+    preserved_rare: list[tuple[int, str]] = []
+    for va, vb in ((va, best_target_for_a[va]) for va in best_target_for_a):
+        if best_source_for_b.get(vb) != va:
+            continue
+        cnt = pair_counts[(va, vb)]
+        if va != vb:
+            rename_pairs.append((cnt, va, vb))
+        elif len(va) >= 6 and va.lower() not in COMMON_PRESERVED_VAR_STOPLIST:
+            preserved_rare.append((cnt, va))
+
+    rename_pairs.sort(key=lambda t: (-t[0], t[1]))
+    preserved_rare.sort(key=lambda t: (-t[0], t[1]))
+
+    fossils_a = _extract_code_fossils(tree_a)
+    fossils_b = _extract_code_fossils(tree_b)
+    shared_fossil_keys = [k for k in fossils_a if k in fossils_b]
+    fossil_labels_fa = [fossils_a[k] for k in shared_fossil_keys]
+
+    if len(rename_pairs) == 0 and len(fossil_labels_fa) == 0:
+        return None
+
+    return {
+        "bijection_consistency": bijection_consistency,
+        "aligned_stmts": aligned_stmts,
+        "renamed_var_count": len(rename_pairs),
+        "rename_map_sample": [[va, vb] for _, va, vb in rename_pairs[:8]],
+        "preserved_rare_vars": [va for _, va in preserved_rare[:5]],
+        "shared_fossil_count": len(fossil_labels_fa),
+        "fossil_labels_fa": fossil_labels_fa[:5],
+    }
+
+
 def _canonical_pair_key(a: str, b: str) -> str:
     if _canonical_user_key(a) <= _canonical_user_key(b):
         return f"{a}:{b}"
@@ -1846,6 +2174,7 @@ def analyze(payload: dict[str, Any]) -> dict[str, Any]:
             user_uid_str = str(sub.get("uid") or "").strip().lower()
             files = _extract_submission_files(sub)
             primary_file_name = files[0]["name"] if files else "vscode_solution.py"
+            primary_file_code = files[0]["code"] if files else ""
             combined_code = "\n\n".join(f["code"] for f in files)
             score = sub.get("score") or 0
 
@@ -2004,6 +2333,7 @@ def analyze(payload: dict[str, Any]) -> dict[str, Any]:
                     "submitted_at_ts": sub.get("submitted_at_ts"),
                     "first_best_ts": sub.get("first_best_submitted_at_ts") or sub.get("submitted_at_ts"),
                     "primary_file": primary_file_name,
+                    "primary_code": primary_file_code,
                     "token_count": token_count,
                     "exact_norm_hash": exact_norm_hash,
                     "fps": fps_by_hash,
@@ -2155,6 +2485,26 @@ def analyze(payload: dict[str, Any]) -> dict[str, Any]:
                 else:
                     uf.union(first["user_id"], second["user_id"])
 
+                rename_evidence = (
+                    _analyze_pair_rename_and_fossils(
+                        first.get("primary_code") or "",
+                        second.get("primary_code") or "",
+                    )
+                    if not is_suppressed and (jaccard >= 0.70 or containment >= 0.85)
+                    else None
+                )
+
+                matched_lines_obj: dict[str, Any] = {
+                    "a": lines_a,
+                    "b": lines_b,
+                    "by_file": {
+                        "a": {fn: sorted(lns) for fn, lns in by_file_a.items()},
+                        "b": {fn: sorted(lns) for fn, lns in by_file_b.items()},
+                    },
+                }
+                if rename_evidence is not None:
+                    matched_lines_obj["rename_evidence"] = rename_evidence
+
                 q_pairs.append(
                     {
                         "question_id": qid,
@@ -2168,14 +2518,7 @@ def analyze(payload: dict[str, Any]) -> dict[str, Any]:
                         "is_suppressed": is_suppressed,
                         "shared_bug_signal": shared_bug,
                         "time_gap_seconds": time_gap,
-                        "matched_lines": {
-                            "a": lines_a,
-                            "b": lines_b,
-                            "by_file": {
-                                "a": {fn: sorted(lns) for fn, lns in by_file_a.items()},
-                                "b": {fn: sorted(lns) for fn, lns in by_file_b.items()},
-                            },
-                        },
+                        "matched_lines": matched_lines_obj,
                     }
                 )
 

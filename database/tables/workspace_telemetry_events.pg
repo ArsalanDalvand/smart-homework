@@ -1,9 +1,11 @@
 columns
     active_seconds: integer not null default 0
     backspace_count: integer not null default 0
+    blur_typing_cycles: integer not null default 0
     created_at: timestamp with time zone not null default CURRENT_TIMESTAMP
     cursor_nav_count: integer not null default 0
     event_type: text not null
+    focus_loss_count: integer not null default 0
     id: bigint not null default nextval('workspace_telemetry_events_id_seq'::regclass)
     pasted_chars: integer not null default 0
     pasted_lines: integer not null default 0

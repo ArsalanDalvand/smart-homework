@@ -2,11 +2,13 @@ import { assert, describe, it } from 'vitest';
 
 import {
   analyzeSnapshotEvolution,
+  analyzeStructuralProcess,
   clampTelemetryBatch,
   computeAppendOnlyRatio,
   computeMaxBurstPaste60s,
   evaluateLinearTranscription,
   normalizeSnapshotFileName,
+  verifyPasteEventsAgainstSnapshots,
 } from './telemetry-heuristics.js';
 
 describe('telemetry-heuristics', () => {
@@ -144,5 +146,168 @@ describe('telemetry-heuristics', () => {
       passMs,
     );
     assert.isAbove(resDump.postPassMaxNovelJump, 180);
+  });
+
+  it('computes true in-line novelty instead of full-line jump when adding prefixes to existing lines', () => {
+    const passMs = 1_700_000_200_000;
+    const before = [
+      'phone_number = input().strip()',
+      'valid = True',
+      'if phone_number.startswith("+98"):',
+      '    phone_number = "0" + phone_number[3:]',
+      'elif phone_number.startswith("098"):',
+      '    phone_number = "0" + phone_number[3:]',
+      'elif phone_number.startswith("98"):',
+      '    phone_number = "0" + phone_number[2:]',
+      'elif phone_number.startswith("0098"):',
+      '    phone_number = "0" + phone_number[4:]',
+    ].join('\n');
+    const after = [
+      'phone_number = input().strip()',
+      'valid = True',
+      'if valid and phone_number.startswith("+98"):',
+      '    phone_number = "0" + phone_number[3:]',
+      'elif valid and phone_number.startswith("098"):',
+      '    phone_number = "0" + phone_number[3:]',
+      'elif valid and phone_number.startswith("98"):',
+      '    phone_number = "0" + phone_number[2:]',
+      'elif valid and phone_number.startswith("0098"):',
+      '    phone_number = "0" + phone_number[4:]',
+    ].join('\n');
+
+    const evo = analyzeSnapshotEvolution(
+      [
+        { content: before, createdAtMs: passMs - 10_000 },
+        { content: after, createdAtMs: passMs + 30_000 },
+      ],
+      passMs,
+    );
+    assert.isBelow(evo.postPassMaxNovelJump, 80);
+  });
+
+  it('handles trailing starter comments in computeAppendOnlyRatio and detects structural backtracks and syntax debug mismatch', () => {
+    const trailingStarter = '# اینجا بنویسید\n# ورودی را بخوانید\n';
+    const snaps = [
+      { content: `e = input()\n${trailingStarter}`, createdAtMs: 1000, isSubmit: false },
+      { content: `e = input()\np = e.find("+")\n${trailingStarter}`, createdAtMs: 10_000, isSubmit: false },
+      { content: `e = input()\np = e.find("+")\nm = e.find("-", 1)\n${trailingStarter}`, createdAtMs: 20_000, isSubmit: false },
+      {
+        content: [
+          'e = input()',
+          'p = e.find("+")',
+          'm = e.find("-", 1)',
+          ...Array.from({ length: 18 }, (_, i) => `v${i} = ${i}`),
+          'b = [d:]',
+          trailingStarter,
+        ].join('\n'),
+        createdAtMs: 30_000,
+        isSubmit: true,
+      },
+      {
+        content: [
+          'e = input()',
+          'p = e.find("+")',
+          'm = e.find("-", 1)',
+          ...Array.from({ length: 18 }, (_, i) => `v${i} = ${i}`),
+          'b = e[d+1:]',
+          trailingStarter,
+        ].join('\n'),
+        createdAtMs: 240_000,
+        isSubmit: true,
+      },
+    ];
+
+    const app = computeAppendOnlyRatio(snaps.map((s) => s.content));
+    assert.equal(app.ratio, 1);
+    assert.isAtLeast(app.transitions, 3);
+
+    const proc = analyzeStructuralProcess(snaps, 240_000);
+    assert.equal(proc.monotonicRatio, 1);
+    assert.equal(proc.structuralBacktracks, 0);
+    assert.equal(proc.majorDeletes, 0);
+    assert.isTrue(proc.syntaxDebugMismatch);
+    assert.isAtLeast(proc.syntaxRepairSeconds, 200);
+  });
+
+  it('verifies pastes against snapshots: clears self moves/duplicates while preserving genuine chunked external pastes', () => {
+    const t0 = 1_700_000_000_000;
+    // 1. Internal move / self-duplicate (like adding indentation/moving elif lines)
+    const moveRes = verifyPasteEventsAgainstSnapshots(
+      [
+        { content: 'a = 1\nif a == 1:\n    print("X")\n', createdAtMs: t0 },
+        { content: 'a = 1\nb = 2\nif a == 1:\n    print("X")\n', createdAtMs: t0 + 20_000 },
+      ],
+      [{ id: 'p1', pastedChars: 62, createdAtMs: t0 + 15_000, sourceArea: 'editor' }],
+      null,
+    );
+    assert.equal(moveRes.verifiedPrePassTotalPasted, 0);
+    assert.equal(moveRes.verdicts[0].status, 'self_move_or_duplicate');
+
+    // 2. Genuine external chunked paste inside 45s cluster
+    const extRes = verifyPasteEventsAgainstSnapshots(
+      [
+        { content: 'x = input()\n', createdAtMs: t0 },
+        {
+          content:
+            'x = input()\nplus = x.find("+")\nminus = x.find("-", 1)\nmultiply = x.find("*")\ndivide = x.find("/")\noperator_count = (plus != -1) + (minus != -1)\n',
+          createdAtMs: t0 + 25_000,
+        },
+      ],
+      [
+        { id: 'p2', pastedChars: 75, createdAtMs: t0 + 10_000, sourceArea: 'editor' },
+        { id: 'p3', pastedChars: 80, createdAtMs: t0 + 20_000, sourceArea: 'editor' },
+      ],
+      null,
+    );
+    assert.equal(extRes.verifiedPrePassTotalPasted, 155);
+    assert.equal(extRes.verdicts[0].status, 'verified_external');
+    assert.isNotNull(extRes.verdicts[0].addedPreview);
+  });
+
+  it('distinguishes corroborated linear transcription from standalone linear authoring transparently', () => {
+    const standalone = evaluateLinearTranscription({
+      editorTypedChars: 560,
+      editorBackspaces: 40,
+      editorUndos: 0,
+      editorCursorNavs: 0,
+      editorPauses5s: 30,
+      appendOnlyRatio: 0.98,
+      appendOnlyTransitions: 20,
+      structuralBacktracks: 0,
+      majorDeletes: 0,
+      syntaxDebugMismatch: false,
+      maxSimilarity: 0,
+      codeLines: 30,
+      terminalRuns: 1,
+      numberAttempts: 2,
+      passed: true,
+    });
+    assert.equal(standalone.tier, 'standalone_linear');
+    assert.isTrue(standalone.reason?.includes('دو احتمال') ?? false);
+
+    const corroborated = evaluateLinearTranscription({
+      editorTypedChars: 587,
+      editorBackspaces: 59,
+      editorUndos: 0,
+      editorCursorNavs: 0,
+      editorPauses5s: 112,
+      appendOnlyRatio: 0.98,
+      appendOnlyTransitions: 30,
+      structuralBacktracks: 0,
+      majorDeletes: 0,
+      syntaxDebugMismatch: true,
+      syntaxRepairSeconds: 1380,
+      maxSimilarity: 97.9,
+      maxSharedFpCount: 57,
+      bijectionConsistency: 0.95,
+      sharedFossilCount: 2,
+      processDriftFlagged: true,
+      codeLines: 34,
+      terminalRuns: 0,
+      numberAttempts: 3,
+      passed: true,
+    });
+    assert.equal(corroborated.tier, 'corroborated_transcription');
+    assert.isAtLeast(corroborated.corroborators.length, 3);
   });
 });

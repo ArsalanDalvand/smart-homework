@@ -393,6 +393,16 @@ export interface CollusionPairInput {
   review_status?: string;
 }
 
+export interface PairRenameEvidence {
+  bijection_consistency: number;
+  aligned_stmts: number;
+  renamed_var_count: number;
+  rename_map_sample: [string, string][];
+  preserved_rare_vars: string[];
+  shared_fossil_count: number;
+  fossil_labels_fa: string[];
+}
+
 export interface CollusionSignalInput {
   question_id: string;
   user_id: string;
@@ -416,6 +426,12 @@ export interface CollusionSignalInput {
   solution_similarity: number;
   foreign_watermark_uids: string[];
   self_copy_verified_clean: boolean;
+  linear_transcription_tier?: 'none' | 'corroborated_transcription' | 'standalone_linear';
+  structural_backtracks?: number;
+  major_deletes?: number;
+  syntax_debug_mismatch?: boolean;
+  rename_bijection_consistency?: number;
+  shared_fossil_count?: number;
 }
 
 function toFaInt(n: number): string {
@@ -498,7 +514,12 @@ function computePairAuthorshipScore(
     else if (sig.pre_pass_max_novel_jump >= 120) penalty += 15;
   }
   penalty += Math.min(25, Math.round(sig.unexplained_chars / 18));
-  if (
+  if (sig.linear_transcription_tier === 'corroborated_transcription') {
+    penalty += 14;
+  } else if (sig.linear_transcription_tier === 'standalone_linear') {
+    penalty += 6;
+  } else if (
+    sig.linear_transcription_tier == null &&
     sig.append_only_ratio >= 0.92 &&
     sig.total_backspaces + sig.total_undos < 5 &&
     sig.total_typed_chars >= 150
@@ -542,6 +563,20 @@ function buildCopierEvidenceReasons(
   }
   if (!sig.self_copy_verified_clean && sig.max_single_paste_chars >= 80) {
     reasons.push(`Paste خارجی (${toFaInt(sig.max_single_paste_chars)} کاراکتر)`);
+  }
+  if (sig.linear_transcription_tier === 'corroborated_transcription') {
+    reasons.push('نگارش خطی یک‌طرفه بدون عقب‌گرد ساختاری');
+  }
+  if (sig.syntax_debug_mismatch) {
+    reasons.push('تناقض دیباگ طولانی روی خطای سینتکسی چشمی');
+  }
+  if ((sig.rename_bijection_consistency ?? 0) >= 0.8) {
+    reasons.push(
+      `تغییر نام یک‌به‌یک متغیرها (${toFaInt((sig.rename_bijection_consistency ?? 0) * 100)}٪ ثبات)`,
+    );
+  }
+  if ((sig.shared_fossil_count ?? 0) >= 1) {
+    reasons.push(`اشتراک فسیل ساختاری با منبع (${toFaInt(sig.shared_fossil_count ?? 0)} مورد)`);
   }
   if (sig.unexplained_chars >= 160) {
     reasons.push(`رشد بدون توضیح (${toFaInt(sig.unexplained_chars)} کاراکتر)`);

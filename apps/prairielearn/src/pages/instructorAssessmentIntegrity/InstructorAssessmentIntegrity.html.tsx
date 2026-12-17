@@ -26,10 +26,11 @@ import type {
 import { buildDeterministicBlindMap } from '../../lib/integrity-blind.shared.js';
 import {
   type CollusionRoleEvidence,
+  type PairRenameEvidence,
   formatCollusionTimeGapFa,
 } from '../../lib/integrity/collusion-heuristics.js';
 import { formatCraftReasonForStaff } from '../../lib/integrity/craft-eligibility.js';
-import { computeLineDiff } from '../../lib/integrity/line-diff.js';
+import { computeInlineCharDiff, computeLineDiff } from '../../lib/integrity/line-diff.js';
 import type {
   AuthenticityAxis,
   NextBestAction,
@@ -189,6 +190,7 @@ interface PairDiffResponse {
     a: number[];
     b: number[];
     by_file?: { a: Record<string, number[]>; b: Record<string, number[]> };
+    rename_evidence?: PairRenameEvidence;
   };
   review_status: 'unreviewed' | 'suspicious' | 'confirmed' | 'cleared';
   review_stale: boolean;
@@ -207,6 +209,42 @@ interface PairDiffResponse {
   code_b: string;
   files_a?: { name: string; code: string }[];
   files_b?: { name: string; code: string }[];
+}
+
+interface ReplaySubmissionItem {
+  id: string;
+  score: number | null;
+  gradable: boolean;
+  submitted_at: string;
+  error_summary: string;
+  matched_snapshot_id: string | null;
+  is_first_pass: boolean;
+}
+
+interface ReplayPasteVerdictItem {
+  id: string;
+  pasted_chars: number;
+  effective_external_chars: number;
+  created_at: string;
+  source_area: string;
+  status: 'verified_external' | 'self_move_or_duplicate' | 'no_file_effect' | 'unverified_partial';
+  window_novel_chars: number;
+  window_net_char_delta: number;
+  matched_snapshot_id: string | null;
+  added_preview: string | null;
+}
+
+interface ReplaySessionItem {
+  session_index: number;
+  start_at: string;
+  end_at: string;
+  duration_sec: number;
+  snapshot_count: number;
+  verified_paste_count: number;
+  verified_paste_chars: number;
+  reclassified_paste_count: number;
+  submit_count: number;
+  best_score: number | null;
 }
 
 interface ReplayResponse {
@@ -233,6 +271,24 @@ interface ReplayResponse {
     active_seconds: number;
     created_at: string;
   }[];
+  submissions?: ReplaySubmissionItem[];
+  paste_verdicts?: ReplayPasteVerdictItem[];
+  sessions?: ReplaySessionItem[];
+  foreign_identifier_hints?: { identifier: string; kind: string; detail_fa: string }[];
+  process_summary?: {
+    primary_file: string;
+    first_pass_at: string | null;
+    monotonic_ratio: number;
+    monotonic_transitions: number;
+    structural_backtracks: number;
+    major_deletes: number;
+    syntax_debug_mismatch: boolean;
+    syntax_repair_seconds: number;
+    verified_pre_pass_paste: number;
+    verified_post_pass_paste: number;
+    reclassified_self_paste: number;
+    story_lines_fa: string[];
+  };
 }
 
 const REVIEW_LABELS: Record<
@@ -280,27 +336,61 @@ function CodeLinesView({
 }) {
   if (prevCode != null) {
     const diffLines = computeLineDiff(prevCode, code);
+    // Pair 1-to-1 removed+added hunks of identical length to show inline character modifications.
+    const inlineByIdx = run(() => {
+      const map = new Map<number, { segs: { text: string; changed: boolean }[] }>();
+      let idx = 0;
+      while (idx < diffLines.length) {
+        if (diffLines[idx].kind !== 'removed') {
+          idx += 1;
+          continue;
+        }
+        const remStart = idx;
+        while (idx < diffLines.length && diffLines[idx].kind === 'removed') idx += 1;
+        const addStart = idx;
+        while (idx < diffLines.length && diffLines[idx].kind === 'added') idx += 1;
+        const pairCount = Math.min(addStart - remStart, idx - addStart);
+        for (let k = 0; k < pairCount; k += 1) {
+          const inline = computeInlineCharDiff(
+            diffLines[remStart + k].text,
+            diffLines[addStart + k].text,
+          );
+          if (inline) {
+            map.set(remStart + k, { segs: inline.oldSegs });
+            map.set(addStart + k, { segs: inline.newSegs });
+          }
+        }
+      }
+      return map;
+    });
+
     return (
       <pre
         ref={scrollRef}
         className="border rounded p-2 mb-0 bg-body-tertiary font-monospace small overflow-auto"
         dir="ltr"
-        style={{ maxHeight: '420px', textAlign: 'left' }}
+        style={{ maxHeight: '440px', textAlign: 'left' }}
         onScroll={onScroll}
       >
-        {diffLines.map((d) => {
+        {diffLines.map((d, dIdx) => {
+          const isMoved = d.kind === 'moved_from' || d.kind === 'moved_to';
           const bgColor =
             d.kind === 'added'
-              ? 'rgba(25, 135, 84, 0.22)'
+              ? 'rgba(25, 135, 84, 0.20)'
               : d.kind === 'removed'
-                ? 'rgba(220, 53, 69, 0.2)'
-                : undefined;
-          const prefix = d.kind === 'added' ? '+' : d.kind === 'removed' ? '-' : ' ';
+                ? 'rgba(220, 53, 69, 0.18)'
+                : isMoved
+                  ? 'rgba(111, 66, 193, 0.16)'
+                  : undefined;
+          const prefix =
+            d.kind === 'added' ? '+' : d.kind === 'removed' ? '-' : isMoved ? '↕' : ' ';
           const lineLabel = d.newLineNo ?? d.oldLineNo ?? '';
-          const rowKey = `${d.kind}-${d.oldLineNo ?? 'x'}-${d.newLineNo ?? 'x'}`;
+          const rowKey = `${d.kind}-${d.oldLineNo ?? 'x'}-${d.newLineNo ?? 'x'}-${dIdx}`;
+          const inlineInfo = inlineByIdx.get(dIdx);
           return (
             <div
               key={rowKey}
+              title={isMoved ? 'جابه‌جایی خط (کد خود دانشجو)' : undefined}
               style={{
                 backgroundColor: bgColor,
                 padding: '0 4px',
@@ -318,12 +408,38 @@ function CodeLinesView({
                     ? 'text-success fw-bold me-1 user-select-none'
                     : d.kind === 'removed'
                       ? 'text-danger fw-bold me-1 user-select-none'
-                      : 'text-muted me-1 user-select-none'
+                      : isMoved
+                        ? 'fw-bold me-1 user-select-none'
+                        : 'text-muted me-1 user-select-none'
                 }
+                style={isMoved ? { color: '#a370f7' } : undefined}
               >
                 {prefix}
               </span>
-              <span>{d.text || ' '}</span>
+              {inlineInfo ? (
+                <span>
+                  {inlineInfo.segs.map((seg, sIdx) =>
+                    seg.changed ? (
+                      <span
+                        key={`${rowKey}-s-${sIdx}`}
+                        style={{
+                          backgroundColor:
+                            d.kind === 'added'
+                              ? 'rgba(25, 135, 84, 0.45)'
+                              : 'rgba(220, 53, 69, 0.42)',
+                          borderRadius: '2px',
+                        }}
+                      >
+                        {seg.text}
+                      </span>
+                    ) : (
+                      <span key={`${rowKey}-s-${sIdx}`}>{seg.text}</span>
+                    ),
+                  )}
+                </span>
+              ) : (
+                <span>{d.text || ' '}</span>
+              )}
             </div>
           );
         })}
@@ -348,7 +464,7 @@ function CodeLinesView({
       ref={scrollRef}
       className="border rounded p-2 mb-0 bg-body-tertiary font-monospace small overflow-auto"
       dir="ltr"
-      style={{ maxHeight: '420px', textAlign: 'left' }}
+      style={{ maxHeight: '440px', textAlign: 'left' }}
       onScroll={onScroll}
     >
       {lines.map((line, idx) => {
@@ -397,6 +513,8 @@ function CodeLinesView({
 function ReplaySparkline({
   snapshots,
   pasteEvents,
+  pasteVerdicts,
+  submissions,
   activeIndex,
   scaleMode,
   onToggleScale,
@@ -404,6 +522,8 @@ function ReplaySparkline({
 }: {
   snapshots: ReplayResponse['snapshots'];
   pasteEvents: ReplayResponse['telemetry'];
+  pasteVerdicts?: ReplayPasteVerdictItem[];
+  submissions?: ReplaySubmissionItem[];
   activeIndex: number;
   scaleMode: 'step' | 'time';
   onToggleScale: (next: 'step' | 'time') => void;
@@ -411,22 +531,51 @@ function ReplaySparkline({
 }) {
   if (snapshots.length === 0) return null;
   const width = 640;
-  const height = 92;
+  const height = 100;
   const padX = 16;
-  const padY = 14;
+  const padY = 16;
   const maxChars = Math.max(1, ...snapshots.map((s) => s.char_count));
+  const GAP_COMPRESS_MS = 15 * 60_000;
 
   const times = snapshots.map((s) => new Date(s.created_at).getTime());
-  const minT = Math.min(...times);
-  const maxT = Math.max(...times);
-  const spanT = Math.max(1000, maxT - minT);
+
+  // In 'time' mode, compress long multi-hour/multi-day idle breaks so coding sessions stay readable.
+  const compressedTimes = run(() => {
+    const out: number[] = [0];
+    const gapBreaks: { prevIdx: number; nextIdx: number; gapLabel: string }[] = [];
+    for (let i = 1; i < times.length; i += 1) {
+      const rawDt = Math.max(0, times[i] - times[i - 1]);
+      if (rawDt > GAP_COMPRESS_MS) {
+        out.push(out[i - 1] + 90_000);
+        gapBreaks.push({
+          prevIdx: i - 1,
+          nextIdx: i,
+          gapLabel: formatCollusionTimeGapFa(Math.round(rawDt / 1000)),
+        });
+      } else {
+        out.push(out[i - 1] + Math.max(1000, rawDt));
+      }
+    }
+    return { values: out, gapBreaks };
+  });
+
+  const totalCompSpan = Math.max(
+    1000,
+    compressedTimes.values[compressedTimes.values.length - 1] - compressedTimes.values[0],
+  );
+
+  const firstPassSnapId = submissions?.find((s) => s.is_first_pass)?.matched_snapshot_id ?? null;
+  const subBySnapId = new Map<string, ReplaySubmissionItem>();
+  for (const s of submissions ?? []) {
+    if (s.matched_snapshot_id) subBySnapId.set(s.matched_snapshot_id, s);
+  }
 
   const points = snapshots.map((s, idx) => {
     const x =
       snapshots.length === 1
         ? width / 2
         : scaleMode === 'time'
-          ? padX + ((times[idx] - minT) / spanT) * (width - padX * 2)
+          ? padX + (compressedTimes.values[idx] / totalCompSpan) * (width - padX * 2)
           : padX + (idx / (snapshots.length - 1)) * (width - padX * 2);
     const y = height - padY - (s.char_count / maxChars) * (height - padY * 2);
     return { x, y, snap: s, idx };
@@ -434,44 +583,69 @@ function ReplaySparkline({
 
   const polyline = points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
 
+  const verdictById = new Map((pasteVerdicts ?? []).map((v) => [v.id, v]));
+  const snapIdxById = new Map(snapshots.map((s, idx) => [s.id, idx]));
+
+  const minSnapTs = times[0];
+  const maxSnapTs = times[times.length - 1];
+
   const pasteMarkers = pasteEvents
-    .filter((t) => t.event_type === 'paste')
-    .map((t) => {
+    .filter((t) => {
+      if (t.event_type !== 'paste') return false;
       const ts = new Date(t.created_at).getTime();
-      let x = width / 2;
-      if (snapshots.length > 1) {
-        if (scaleMode === 'time') {
-          const clamped = Math.min(maxT, Math.max(minT, ts));
-          x = padX + ((clamped - minT) / spanT) * (width - padX * 2);
-        } else {
-          let nearestIdx = 0;
-          let bestDist = Math.abs(times[0] - ts);
-          for (let i = 1; i < times.length; i += 1) {
-            const dist = Math.abs(times[i] - ts);
-            if (dist < bestDist) {
-              bestDist = dist;
-              nearestIdx = i;
-            }
+      return ts >= minSnapTs - 120_000 && ts <= maxSnapTs + 120_000;
+    })
+    .map((t) => {
+      const verdict = verdictById.get(t.id);
+      const ts = new Date(t.created_at).getTime();
+      let nearestIdx =
+        verdict?.matched_snapshot_id != null
+          ? (snapIdxById.get(verdict.matched_snapshot_id) ?? -1)
+          : -1;
+      if (nearestIdx < 0) {
+        nearestIdx = 0;
+        let bestDist = Math.abs(times[0] - ts);
+        for (let i = 1; i < times.length; i += 1) {
+          const dist = Math.abs(times[i] - ts);
+          if (dist < bestDist) {
+            bestDist = dist;
+            nearestIdx = i;
           }
-          x = points[nearestIdx].x;
         }
       }
-      return { id: t.id, x, chars: t.pasted_chars, createdAt: t.created_at };
+      const x = points[nearestIdx]?.x ?? width / 2;
+      const isVerified = !verdict || verdict.effective_external_chars > 0;
+      return {
+        id: t.id,
+        x,
+        targetIdx: nearestIdx,
+        chars: t.pasted_chars,
+        effChars: verdict?.effective_external_chars ?? t.pasted_chars,
+        isVerified,
+        status: verdict?.status ?? 'verified_external',
+        createdAt: t.created_at,
+      };
     });
 
   return (
     <div className="border rounded p-2 mb-2 bg-body-tertiary">
       <div className="d-flex flex-wrap justify-content-between align-items-center small text-muted mb-1 gap-2">
-        <span>نمودار «نبض کدنویسی» (کلیک برای پرش به فریم)</span>
+        <span>نمودار «نبض کدنویسی» (کلیک برای پرش به فریم یا Paste)</span>
         <div className="d-flex flex-wrap align-items-center gap-2">
           <span>
             <span className="text-danger">●</span> جهش ≥ {LARGE_JUMP_CHARS}
           </span>
           <span>
-            <span className="text-danger">▲</span> Paste
+            <span className="text-danger">▲</span> Paste خارجی
           </span>
           <span>
-            <span className="text-success">●</span> ارسال (Submit)
+            <span className="text-secondary">▲</span> Paste داخلی/کد خود
+          </span>
+          <span>
+            <span className="text-success">★</span> اولین قبولی ۱۰۰٪
+          </span>
+          <span>
+            <span className="text-warning">●</span> ارسال ناقص
           </span>
           <div className="btn-group btn-group-sm">
             <button
@@ -496,20 +670,53 @@ function ReplaySparkline({
       <svg
         viewBox={`0 0 ${width} ${height}`}
         className="w-100"
-        style={{ height: '92px', display: 'block' }}
+        style={{ height: '100px', display: 'block' }}
         role="img"
         aria-label="نمودار رشد کد در طول زمان"
       >
+        {scaleMode === 'time' &&
+          compressedTimes.gapBreaks.map((gb) => {
+            const x1 = points[gb.prevIdx].x;
+            const x2 = points[gb.nextIdx].x;
+            const xm = (x1 + x2) / 2;
+            return (
+              <g key={`gap-${gb.prevIdx}-${gb.nextIdx}`}>
+                <line
+                  x1={xm}
+                  y1={6}
+                  x2={xm}
+                  y2={height - 12}
+                  stroke="#6c757d"
+                  strokeDasharray="3 3"
+                  strokeWidth="1"
+                  opacity="0.6"
+                />
+                <text
+                  x={xm}
+                  y={12}
+                  textAnchor="middle"
+                  fill="#6c757d"
+                  fontSize="8.5"
+                >
+                  // {gb.gapLabel}
+                </text>
+              </g>
+            );
+          })}
         <polyline fill="none" stroke="#0d6efd" strokeWidth="2" points={polyline} />
         {pasteMarkers.map((pm) => (
           <polygon
             key={`pm-${pm.id}`}
-            points={`${pm.x},${height - 3} ${pm.x - 4},${height - 10} ${pm.x + 4},${height - 10}`}
-            fill="#dc3545"
+            points={`${pm.x},${height - 3} ${pm.x - 4.5},${height - 11} ${pm.x + 4.5},${height - 11}`}
+            fill={pm.isVerified ? '#dc3545' : '#6c757d'}
+            style={{ cursor: 'pointer' }}
+            onClick={() => onSelect(pm.targetIdx)}
           >
             <title>
-              رویداد Paste: {pm.chars} کاراکتر ({new Date(pm.createdAt).toLocaleTimeString('fa-IR')}
-              )
+              {pm.isVerified
+                ? `Paste خارجی تاییدشده: ${pm.chars} کاراکتر`
+                : `Paste جابه‌جایی/کد خود دانشجو (${pm.chars} کاراکتر، بدون کد جدید)`}{' '}
+              ({new Date(pm.createdAt).toLocaleTimeString('fa-IR')})
             </title>
           </polygon>
         ))}
@@ -518,30 +725,124 @@ function ReplaySparkline({
             p.idx > 0 &&
             p.snap.trigger_source !== 'initial' &&
             p.snap.char_delta >= LARGE_JUMP_CHARS;
+          const sub = subBySnapId.get(p.snap.id);
+          const isFirstPass = firstPassSnapId != null && p.snap.id === firstPassSnapId;
           const isSubmit = p.snap.is_submit || p.snap.trigger_source === 'submit';
-          const fill = isJump ? '#dc3545' : isSubmit ? '#198754' : '#0d6efd';
+          const isFailedSubmit = isSubmit && sub?.score != null && sub.score < 0.9999;
+          const fill = isFirstPass
+            ? '#198754'
+            : isJump
+              ? '#dc3545'
+              : isFailedSubmit
+                ? '#ffc107'
+                : isSubmit
+                  ? '#198754'
+                  : '#0d6efd';
           const isActive = p.idx === activeIndex;
           return (
-            <circle
+            <g
               key={p.snap.id}
-              cx={p.x}
-              cy={p.y}
-              r={isActive ? 6 : isJump || isSubmit ? 4.5 : 3}
-              fill={fill}
-              stroke={isActive ? '#212529' : '#ffffff'}
-              strokeWidth={isActive ? 2 : 1}
               style={{ cursor: 'pointer' }}
               onClick={() => onSelect(p.idx)}
             >
-              <title>
-                فریم {p.idx + 1}: {p.snap.char_count} کاراکتر (تغییر{' '}
-                {p.snap.char_delta >= 0 ? `+${p.snap.char_delta}` : p.snap.char_delta}) —{' '}
-                {new Date(p.snap.created_at).toLocaleTimeString('fa-IR')}
-              </title>
-            </circle>
+              <circle
+                cx={p.x}
+                cy={p.y}
+                r={isActive ? 6 : isFirstPass ? 6 : isJump || isSubmit ? 4.5 : 3}
+                fill={fill}
+                stroke={isFirstPass ? '#ffd43b' : isActive ? '#212529' : '#ffffff'}
+                strokeWidth={isFirstPass || isActive ? 2 : 1}
+              >
+                <title>
+                  فریم {p.idx + 1}: {p.snap.char_count} کاراکتر (تغییر{' '}
+                  {p.snap.char_delta >= 0 ? `+${p.snap.char_delta}` : p.snap.char_delta})
+                  {sub?.score != null ? ` — نمره ارسال: ${Math.round(sub.score * 100)}٪` : ''}
+                  {isFirstPass ? ' ★ اولین قبولی ۱۰۰٪' : ''} —{' '}
+                  {new Date(p.snap.created_at).toLocaleTimeString('fa-IR')}
+                </title>
+              </circle>
+              {isFirstPass && (
+                <text
+                  x={p.x}
+                  y={Math.max(10, p.y - 8)}
+                  textAnchor="middle"
+                  fill="#198754"
+                  fontSize="10"
+                  fontWeight="bold"
+                >
+                  ★
+                </text>
+              )}
+            </g>
           );
         })}
       </svg>
+    </div>
+  );
+}
+
+function RenameEvidenceCard({
+  evidence,
+  directionLabel,
+}: {
+  evidence: PairRenameEvidence | null | undefined;
+  directionLabel?: string;
+}) {
+  if (!evidence || (evidence.renamed_var_count === 0 && evidence.shared_fossil_count === 0)) {
+    return null;
+  }
+  const consistencyPct = Math.round(evidence.bijection_consistency * 100);
+  return (
+    <div className="border rounded p-2 mb-3 bg-body-tertiary">
+      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <div className="fw-semibold small d-flex align-items-center gap-2">
+          <i className="bi bi-arrow-left-right text-danger" aria-hidden="true" />
+          <span>شواهد تغییر نام متغیرها و الگوهای مشترک (AST)</span>
+          {directionLabel && <span className="text-muted fw-normal">({directionLabel})</span>}
+        </div>
+        <div className="d-flex flex-wrap gap-1">
+          {evidence.renamed_var_count > 0 && (
+            <Badge bg={consistencyPct >= 80 ? 'danger' : 'warning'} text={consistencyPct >= 80 ? undefined : 'dark'}>
+              ثبات نگاشت یک‌به‌یک: {consistencyPct}٪ ({evidence.renamed_var_count} متغیر)
+            </Badge>
+          )}
+          {evidence.shared_fossil_count > 0 && (
+            <Badge bg="dark">{evidence.shared_fossil_count} فسیل ساختاری مشترک</Badge>
+          )}
+        </div>
+      </div>
+      {evidence.rename_map_sample.length > 0 && (
+        <div className="d-flex flex-wrap align-items-center gap-1 mb-2 small" dir="ltr">
+          {evidence.rename_map_sample.map(([fromVar, toVar]) => (
+            <span
+              key={`${fromVar}->${toVar}`}
+              className="border rounded px-2 py-0 bg-body font-monospace"
+            >
+              {fromVar} <span className="text-muted">→</span>{' '}
+              <strong className="text-danger">{toVar}</strong>
+            </span>
+          ))}
+        </div>
+      )}
+      {evidence.preserved_rare_vars.length > 0 && (
+        <div className="small text-muted mb-1">
+          شناسه‌های غیرمعمول بدون تغییر:{' '}
+          {evidence.preserved_rare_vars.map((v) => (
+            <code key={v} className="me-1">
+              {v}
+            </code>
+          ))}
+        </div>
+      )}
+      {evidence.fossil_labels_fa.length > 0 && (
+        <div className="d-flex flex-wrap gap-1">
+          {evidence.fossil_labels_fa.map((lbl) => (
+            <span key={lbl} className="sh-int-chip sh-int-chip-neutral">
+              {lbl}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -1672,7 +1973,10 @@ export function InstructorAssessmentIntegrity({
   const [replayFile, setReplayFile] = useState<string>('');
   const [replayIndex, setReplayIndex] = useState(0);
   const [replaySpeedMs, setReplaySpeedMs] = useState(900);
-  const [replayScaleMode, setReplayScaleMode] = useState<'step' | 'time'>('step');
+  const [replayScaleMode, setReplayScaleMode] = useState<'step' | 'time'>('time');
+  const [replaySessionIdx, setReplaySessionIdx] = useState<number | null>(null);
+  const [replaySmartSkip, setReplaySmartSkip] = useState(false);
+  const [replayVerdictSaving, setReplayVerdictSaving] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
 
   const replayFiles = run(() => {
@@ -1687,8 +1991,29 @@ export function InstructorAssessmentIntegrity({
 
   const replayFileSnapshots = run(() => {
     if (!replayData) return [] as ReplayResponse['snapshots'];
-    if (!activeReplayFile) return replayData.snapshots;
-    return replayData.snapshots.filter((s) => s.file_name === activeReplayFile);
+    const byFile = !activeReplayFile
+      ? replayData.snapshots
+      : replayData.snapshots.filter((s) => s.file_name === activeReplayFile);
+    if (replaySessionIdx == null || !replayData.sessions) return byFile;
+    const targetSess = replayData.sessions.find((s) => s.session_index === replaySessionIdx);
+    if (!targetSess) return byFile;
+    const sStart = new Date(targetSess.start_at).getTime() - 1000;
+    const sEnd = new Date(targetSess.end_at).getTime() + 1000;
+    const scoped = byFile.filter((snap) => {
+      const ts = new Date(snap.created_at).getTime();
+      return ts >= sStart && ts <= sEnd;
+    });
+    return scoped.length > 0 ? scoped : byFile;
+  });
+
+  const replayVerifiedPasteSnapIds = run(() => {
+    const set = new Set<string>();
+    for (const pv of replayData?.paste_verdicts ?? []) {
+      if (pv.effective_external_chars > 0 && pv.matched_snapshot_id) {
+        set.add(pv.matched_snapshot_id);
+      }
+    }
+    return set;
   });
 
   // Reference / AI Canary Diff modal state
@@ -1749,7 +2074,7 @@ export function InstructorAssessmentIntegrity({
   const [watermarkLoading, setWatermarkLoading] = useState(false);
   const [watermarkError, setWatermarkError] = useState<string | null>(null);
 
-  // Advance code replay frame automatically while playing.
+  // Advance code replay frame automatically while playing (supports Smart-Skip for major edits).
   useEffect(() => {
     if (!isPlaying || replayFileSnapshots.length <= 1) return;
     const timer = window.setInterval(() => {
@@ -1758,13 +2083,34 @@ export function InstructorAssessmentIntegrity({
           setIsPlaying(false);
           return prev;
         }
-        return prev + 1;
+        if (!replaySmartSkip) {
+          return prev + 1;
+        }
+        for (let k = prev + 1; k < replayFileSnapshots.length; k += 1) {
+          const s = replayFileSnapshots[k];
+          const isImportant =
+            k === replayFileSnapshots.length - 1 ||
+            s.is_submit ||
+            s.trigger_source === 'submit' ||
+            Math.abs(s.char_delta) >= 18 ||
+            replayVerifiedPasteSnapIds.has(s.id);
+          if (isImportant) {
+            return k;
+          }
+        }
+        return replayFileSnapshots.length - 1;
       });
     }, replaySpeedMs);
     return () => window.clearInterval(timer);
-  }, [isPlaying, replayFileSnapshots.length, replaySpeedMs]);
+  }, [
+    isPlaying,
+    replayFileSnapshots,
+    replaySpeedMs,
+    replaySmartSkip,
+    replayVerifiedPasteSnapIds,
+  ]);
 
-  // Keyboard shortcuts (ArrowLeft, ArrowRight, Space) while the Code Replay modal is open.
+  // Keyboard shortcuts (ArrowLeft, ArrowRight, Space, J=next jump/paste, S=next submit) in Replay Studio.
   useEffect(() => {
     if (!replayData || replayFileSnapshots.length === 0) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -1781,11 +2127,36 @@ export function InstructorAssessmentIntegrity({
       } else if (e.key === ' ') {
         e.preventDefault();
         setIsPlaying((p) => !p);
+      } else if (e.key === 'j' || e.key === 'J') {
+        e.preventDefault();
+        setIsPlaying(false);
+        setReplayIndex((prev) => {
+          const jumps = replayFileSnapshots
+            .map((s, i) =>
+              (i > 0 && s.trigger_source !== 'initial' && s.char_delta >= LARGE_JUMP_CHARS) ||
+              replayVerifiedPasteSnapIds.has(s.id)
+                ? i
+                : -1,
+            )
+            .filter((i) => i >= 0);
+          if (jumps.length === 0) return prev;
+          return jumps.find((j) => j > prev) ?? jumps[0];
+        });
+      } else if (e.key === 's' || e.key === 'S') {
+        e.preventDefault();
+        setIsPlaying(false);
+        setReplayIndex((prev) => {
+          const submits = replayFileSnapshots
+            .map((s, i) => (s.is_submit || s.trigger_source === 'submit' ? i : -1))
+            .filter((i) => i >= 0);
+          if (submits.length === 0) return prev;
+          return submits.find((idxS) => idxS > prev) ?? submits[0];
+        });
       }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [replayData, replayFileSnapshots.length]);
+  }, [replayData, replayFileSnapshots, replayVerifiedPasteSnapIds]);
 
   const uniqueQuestions = run(() => {
     const map = new Map<string, string>();
@@ -2309,6 +2680,8 @@ export function InstructorAssessmentIntegrity({
           : null),
     );
     setReplaySignal(signal);
+    setReplaySessionIdx(null);
+    setReplaySmartSkip(false);
     setReplayLoading(true);
     setReplayError(null);
     setReplayData(null);
@@ -2332,6 +2705,53 @@ export function InstructorAssessmentIntegrity({
       setReplayError(err instanceof Error ? err.message : 'خطا در دریافت تاریخچه کدنویسی');
     } finally {
       setReplayLoading(false);
+    }
+  };
+
+  const submitQuickSignalVerdictFromReplay = async (status: SignalReviewStatus) => {
+    if (!replaySignal) return;
+    setReplayVerdictSaving(true);
+    try {
+      const res = await fetch(baseUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          __csrf_token: csrfToken,
+          __action: 'review_signal',
+          signal_id: replaySignal.id,
+          review_status: status,
+          reviewer_notes: replaySignal.reviewer_notes ?? '',
+        }),
+      });
+      if (res.ok) {
+        const resData: {
+          craft_verified?: boolean | null;
+          craft_ineligible_reason?: string | null;
+        } = await res.json().catch(() => ({}));
+        const patchSignal = (s: StudentSignalRow): StudentSignalRow =>
+          s.id === replaySignal.id
+            ? {
+                ...s,
+                review_status: status,
+                review_stale: false,
+                ...(resData.craft_verified != null
+                  ? {
+                      craft_verified: resData.craft_verified,
+                      craft_ineligible_reason: resData.craft_ineligible_reason ?? null,
+                    }
+                  : {}),
+              }
+            : s;
+        setSignals((prev) => prev.map(patchSignal));
+        setReplaySignal((prev) => (prev ? patchSignal(prev) : null));
+        setReviewingSignal((prev) => (prev && prev.id === replaySignal.id ? patchSignal(prev) : prev));
+        setActionToast({
+          variant: 'success',
+          text: `وضعیت پرونده به «${SIGNAL_REVIEW_LABELS[status].label}» به‌روزرسانی شد.`,
+        });
+      }
+    } finally {
+      setReplayVerdictSaving(false);
     }
   };
 
@@ -4718,6 +5138,12 @@ export function InstructorAssessmentIntegrity({
                   </div>
                 );
               })}
+              {diffData.matched_lines.rename_evidence && (
+                <RenameEvidenceCard
+                  evidence={diffData.matched_lines.rename_evidence}
+                  directionLabel={`${formatStudentName(diffData.user_id_a, diffData.name_a, diffData.uid_a)} ↔ ${formatStudentName(diffData.user_id_b, diffData.name_b, diffData.uid_b)}`}
+                />
+              )}
               <div className="d-flex flex-wrap gap-3 small text-muted mb-2">
                 <span>
                   <span
@@ -4947,26 +5373,63 @@ export function InstructorAssessmentIntegrity({
         </Modal.Body>
       </Modal>
 
-      {/* Code Replay Modal */}
+      {/* Code Replay Studio Modal */}
       <Modal
         show={replayLoading || replayData !== null || replayError !== null}
-        size="lg"
+        size="xl"
         onHide={() => {
           setReplayData(null);
           setReplayError(null);
           setIsPlaying(false);
+          setReplaySessionIdx(null);
         }}
       >
         <Modal.Header closeButton>
-          <Modal.Title as="h2" className="h5">
-            بازپخش روند نوشتن کد —{' '}
-            {replayUser
-              ? `${formatStudentName(replayUser.userId, replayUser.userName, replayUser.uid)} — ${replayUser.qid}`
-              : replayTitle}
+          <Modal.Title as="h2" className="h5 d-flex flex-wrap align-items-center gap-2">
+            <span>
+              بازپخش روند نوشتن کد —{' '}
+              {replayUser
+                ? `${formatStudentName(replayUser.userId, replayUser.userName, replayUser.uid)} — ${replayUser.qid}`
+                : replayTitle}
+            </span>
+            {replaySignal && (
+              <>
+                <RiskBadge score={replaySignal.risk_score} />
+                <Badge bg={SIGNAL_REVIEW_LABELS[replaySignal.review_status].bg}>
+                  {SIGNAL_REVIEW_LABELS[replaySignal.review_status].label}
+                </Badge>
+              </>
+            )}
           </Modal.Title>
         </Modal.Header>
         <Modal.Body>
           {replayError && <Alert variant="danger">{replayError}</Alert>}
+          {replayLoading && <div className="text-center py-4">در حال بارگذاری تاریخچه کد...</div>}
+
+          {replayData?.process_summary && replayData.process_summary.story_lines_fa.length > 0 && (
+            <div className="border rounded p-2 mb-2 bg-body-tertiary">
+              <div className="small fw-semibold mb-1">
+                <i className="bi bi-journal-text me-1 text-primary" aria-hidden="true" />
+                روایت خودکار فرآیند حل:
+              </div>
+              <div className="d-flex flex-column gap-1 small text-body-secondary">
+                {replayData.process_summary.story_lines_fa.map((line) => (
+                  <div key={line}>• {line}</div>
+                ))}
+              </div>
+              {replayData.foreign_identifier_hints &&
+                replayData.foreign_identifier_hints.length > 0 && (
+                  <div className="d-flex flex-wrap gap-1 mt-2 pt-2 border-top">
+                    {replayData.foreign_identifier_hints.map((h) => (
+                      <Badge key={`${h.kind}-${h.identifier}`} bg="danger">
+                        هشدار متغیر غریبه: {h.detail_fa}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+            </div>
+          )}
+
           {replaySignal && (
             <div className="border rounded p-2 mb-3 bg-body-tertiary">
               <div className="fw-semibold small mb-2">
@@ -5010,15 +5473,60 @@ export function InstructorAssessmentIntegrity({
               </div>
             </div>
           )}
-          {replayLoading && <div className="text-center py-4">در حال بارگذاری تاریخچه کد...</div>}
+
           {replayData && replayFileSnapshots.length === 0 && (
             <Alert variant="warning">
               هنوز اسنپ‌شاتی برای این Workspace ثبت نشده است (اسنپ‌شات‌ها روی ارسال‌ها، توقف و
               heartbeatها ذخیره می‌شوند).
             </Alert>
           )}
+
           {replayData && replayFileSnapshots.length > 0 && (
             <>
+              {(replayData.sessions?.length ?? 0) >= 2 && (
+                <div className="d-flex flex-wrap align-items-center gap-1 mb-2">
+                  <span className="small text-muted me-1">جلسه‌ها:</span>
+                  <Button
+                    size="sm"
+                    variant={replaySessionIdx === null ? 'primary' : 'outline-secondary'}
+                    className="py-0 px-2"
+                    onClick={() => {
+                      setIsPlaying(false);
+                      setReplaySessionIdx(null);
+                      const allSnaps = !activeReplayFile
+                        ? replayData.snapshots
+                        : replayData.snapshots.filter((s) => s.file_name === activeReplayFile);
+                      setReplayIndex(Math.max(0, allSnaps.length - 1));
+                    }}
+                  >
+                    همه جلسات ({replayData.sessions!.reduce((s, x) => s + x.snapshot_count, 0)})
+                  </Button>
+                  {replayData.sessions!.map((sess) => {
+                    const isActive = replaySessionIdx === sess.session_index;
+                    return (
+                      <Button
+                        key={sess.session_index}
+                        size="sm"
+                        variant={isActive ? 'primary' : 'outline-secondary'}
+                        className="py-0 px-2"
+                        onClick={() => {
+                          setIsPlaying(false);
+                          setReplaySessionIdx(sess.session_index);
+                          setReplayIndex(0);
+                        }}
+                      >
+                        جلسه {sess.session_index} ({formatDuration(sess.duration_sec)}
+                        {sess.verified_paste_count > 0
+                          ? ` · ${sess.verified_paste_count} Paste`
+                          : ''}
+                        {sess.best_score != null ? ` · ${Math.round(sess.best_score * 100)}٪` : ''}
+                        )
+                      </Button>
+                    );
+                  })}
+                </div>
+              )}
+
               {replayFiles.length > 1 && (
                 <div className="d-flex align-items-center gap-2 mb-2">
                   <Form.Label htmlFor="replay-file-select" className="mb-0 small text-muted">
@@ -5033,6 +5541,7 @@ export function InstructorAssessmentIntegrity({
                       const nextFile = e.target.value;
                       setIsPlaying(false);
                       setReplayFile(nextFile);
+                      setReplaySessionIdx(null);
                       const nextList = replayData.snapshots.filter((s) => s.file_name === nextFile);
                       setReplayIndex(Math.max(0, nextList.length - 1));
                     }}
@@ -5054,174 +5563,473 @@ export function InstructorAssessmentIntegrity({
                   replayFileSnapshots[idx - 1].workspace_version === snap.workspace_version
                     ? replayFileSnapshots[idx - 1]
                     : undefined;
+                const snapIdxById = new Map(replayFileSnapshots.map((s, i) => [s.id, i]));
                 const jumpIndices = replayFileSnapshots
                   .map((s, i) =>
-                    i > 0 && s.trigger_source !== 'initial' && s.char_delta >= LARGE_JUMP_CHARS
+                    (i > 0 && s.trigger_source !== 'initial' && s.char_delta >= LARGE_JUMP_CHARS) ||
+                    replayVerifiedPasteSnapIds.has(s.id)
                       ? i
                       : -1,
                   )
                   .filter((i) => i >= 0);
+                const submitIndices = replayFileSnapshots
+                  .map((s, i) => (s.is_submit || s.trigger_source === 'submit' ? i : -1))
+                  .filter((i) => i >= 0);
+                const subBySnapId = new Map<string, ReplaySubmissionItem>();
+                for (const s of replayData.submissions ?? []) {
+                  if (s.matched_snapshot_id) subBySnapId.set(s.matched_snapshot_id, s);
+                }
+                const currentSub = subBySnapId.get(snap.id);
+
+                // Unified chronological key moments for the right-hand inspector sidebar
+                interface ReplayMomentItem {
+                  key: string;
+                  tsMs: number;
+                  targetIdx: number;
+                  kind: 'submit' | 'paste_verified' | 'paste_self' | 'major_delete';
+                  title: string;
+                  detail: string | null;
+                  preview: string | null;
+                  badgeText: string;
+                  badgeBg: string;
+                }
+                const keyMoments: ReplayMomentItem[] = [];
+                const minTs = new Date(replayFileSnapshots[0].created_at).getTime() - 120_000;
+                const maxTs =
+                  new Date(replayFileSnapshots[replayFileSnapshots.length - 1].created_at).getTime() +
+                  120_000;
+
+                for (const s of replayData.submissions ?? []) {
+                  if (!s.matched_snapshot_id) continue;
+                  const tIdx = snapIdxById.get(s.matched_snapshot_id);
+                  if (tIdx == null) continue;
+                  const pct = s.score != null ? Math.round(s.score * 100) : null;
+                  keyMoments.push({
+                    key: `sub-${s.id}`,
+                    tsMs: new Date(s.submitted_at).getTime(),
+                    targetIdx: tIdx,
+                    kind: 'submit',
+                    title: s.is_first_pass
+                      ? '★ اولین قبولی ۱۰۰٪'
+                      : pct != null
+                        ? `ارسال کد (${pct}٪)`
+                        : 'ارسال کد',
+                    detail: s.error_summary ? s.error_summary : null,
+                    preview: null,
+                    badgeText: pct != null ? `${pct}٪` : 'ارسال',
+                    badgeBg: s.is_first_pass || (s.score ?? 0) >= 0.9999 ? 'success' : 'warning',
+                  });
+                }
+
+                for (const pv of replayData.paste_verdicts ?? []) {
+                  const tsMs = new Date(pv.created_at).getTime();
+                  if (tsMs < minTs || tsMs > maxTs) continue;
+                  let tIdx =
+                    pv.matched_snapshot_id != null
+                      ? (snapIdxById.get(pv.matched_snapshot_id) ?? -1)
+                      : -1;
+                  if (tIdx < 0) {
+                    tIdx = 0;
+                    let bestD = Infinity;
+                    for (let k = 0; k < replayFileSnapshots.length; k += 1) {
+                      const d = Math.abs(
+                        new Date(replayFileSnapshots[k].created_at).getTime() - tsMs,
+                      );
+                      if (d < bestD) {
+                        bestD = d;
+                        tIdx = k;
+                      }
+                    }
+                  }
+                  const isVerified = pv.effective_external_chars > 0;
+                  keyMoments.push({
+                    key: `pv-${pv.id}`,
+                    tsMs,
+                    targetIdx: tIdx,
+                    kind: isVerified ? 'paste_verified' : 'paste_self',
+                    title: isVerified
+                      ? `Paste خارجی (${pv.pasted_chars} کاراکتر)`
+                      : pv.status === 'self_move_or_duplicate'
+                        ? `جابه‌جایی/تکرار کد خود (${pv.pasted_chars} کاراکتر)`
+                        : `Paste بدون اثر روی فایل (${pv.pasted_chars} کاراکتر)`,
+                    detail: isVerified
+                      ? `+${pv.window_novel_chars} کاراکتر جدید تاییدشده روی سرور`
+                      : 'در تطبیق اسنپ‌شات سرور کد جدید غریبه اضافه نشده (بدون جریمه)',
+                    preview: pv.added_preview,
+                    badgeText: isVerified ? `+${pv.window_novel_chars}` : 'کد خود',
+                    badgeBg: isVerified ? 'danger' : 'secondary',
+                  });
+                }
+
+                for (let k = 1; k < replayFileSnapshots.length; k += 1) {
+                  const s = replayFileSnapshots[k];
+                  if (s.char_delta <= -15) {
+                    keyMoments.push({
+                      key: `del-${s.id}`,
+                      tsMs: new Date(s.created_at).getTime(),
+                      targetIdx: k,
+                      kind: 'major_delete',
+                      title: `حذف بزرگ/بازنویسی (${s.char_delta} کاراکتر)`,
+                      detail: `فریم ${k + 1}`,
+                      preview: null,
+                      badgeText: `${s.char_delta}`,
+                      badgeBg: 'info',
+                    });
+                  }
+                }
+                keyMoments.sort((a, b) => a.tsMs - b.tsMs);
+
+                const sigPm = replaySignal?.process_metrics_json;
+                const procSummary = replayData.process_summary;
+                const monoPct = procSummary
+                  ? Math.round(procSummary.monotonic_ratio * 100)
+                  : typeof sigPm?.append_only_ratio === 'number'
+                    ? Math.round(sigPm.append_only_ratio * 100)
+                    : null;
+                const backtracks =
+                  procSummary?.structural_backtracks ??
+                  (typeof sigPm?.structural_backtracks === 'number'
+                    ? sigPm.structural_backtracks
+                    : null);
+                const majDeletes =
+                  procSummary?.major_deletes ??
+                  (typeof sigPm?.major_deletes === 'number' ? sigPm.major_deletes : null);
+                const pauseDens =
+                  typeof sigPm?.pause_density_per_100 === 'number'
+                    ? sigPm.pause_density_per_100
+                    : null;
+                const focusLosses =
+                  typeof sigPm?.total_focus_losses === 'number' ? sigPm.total_focus_losses : null;
 
                 return (
-                  <>
-                    <ReplaySparkline
-                      snapshots={replayFileSnapshots}
-                      pasteEvents={replayData.telemetry}
-                      activeIndex={idx}
-                      scaleMode={replayScaleMode}
-                      onToggleScale={setReplayScaleMode}
-                      onSelect={(nextIdx) => {
-                        setIsPlaying(false);
-                        setReplayIndex(nextIdx);
-                      }}
-                    />
+                  <div className="row g-3">
+                    <div className="col-lg-8">
+                      <ReplaySparkline
+                        snapshots={replayFileSnapshots}
+                        pasteEvents={replayData.telemetry}
+                        pasteVerdicts={replayData.paste_verdicts}
+                        submissions={replayData.submissions}
+                        activeIndex={idx}
+                        scaleMode={replayScaleMode}
+                        onToggleScale={setReplayScaleMode}
+                        onSelect={(nextIdx) => {
+                          setIsPlaying(false);
+                          setReplayIndex(nextIdx);
+                        }}
+                      />
 
-                    <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                      <div className="d-flex flex-wrap align-items-center gap-1">
-                        <Button
-                          size="sm"
-                          variant="outline-secondary"
-                          disabled={idx <= 0}
-                          title="فریم قبلی (ArrowLeft)"
-                          onClick={() => {
-                            setIsPlaying(false);
-                            setReplayIndex((p) => Math.max(0, p - 1));
-                          }}
-                        >
-                          <i className="bi bi-skip-backward-fill" aria-hidden="true" />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant={isPlaying ? 'warning' : 'primary'}
-                          onClick={() => {
-                            if (!isPlaying && idx >= replayFileSnapshots.length - 1) {
-                              setReplayIndex(0);
-                            }
-                            setIsPlaying((p) => !p);
-                          }}
-                        >
-                          <i
-                            className={`bi ${isPlaying ? 'bi-pause-fill' : 'bi-play-fill'} me-1`}
-                            aria-hidden="true"
-                          />
-                          {isPlaying ? 'توقف' : 'پخش'}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline-secondary"
-                          disabled={idx >= replayFileSnapshots.length - 1}
-                          title="فریم بعدی (ArrowRight)"
-                          onClick={() => {
-                            setIsPlaying(false);
-                            setReplayIndex((p) => Math.min(replayFileSnapshots.length - 1, p + 1));
-                          }}
-                        >
-                          <i className="bi bi-skip-forward-fill" aria-hidden="true" />
-                        </Button>
-                        <Form.Select
-                          size="sm"
-                          aria-label="سرعت پخش"
-                          style={{ width: 'auto' }}
-                          value={replaySpeedMs}
-                          onChange={(e) => setReplaySpeedMs(Number(e.target.value))}
-                        >
-                          <option value={1800}>0.5x</option>
-                          <option value={900}>1x</option>
-                          <option value={450}>2x</option>
-                          <option value={220}>4x</option>
-                        </Form.Select>
-                        {jumpIndices.length > 0 && (
+                      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                        <div className="d-flex flex-wrap align-items-center gap-1">
                           <Button
                             size="sm"
-                            variant="outline-danger"
+                            variant="outline-secondary"
+                            disabled={idx <= 0}
+                            title="فریم قبلی (ArrowLeft)"
                             onClick={() => {
                               setIsPlaying(false);
-                              const nextJump = jumpIndices.find((j) => j > idx) ?? jumpIndices[0];
-                              setReplayIndex(nextJump);
+                              setReplayIndex((p) => Math.max(0, p - 1));
                             }}
                           >
-                            جهش بعدی ({jumpIndices.length})
+                            <i className="bi bi-skip-backward-fill" aria-hidden="true" />
                           </Button>
-                        )}
-                        <span className="small text-muted ms-1">
-                          فریم {idx + 1} / {replayFileSnapshots.length}
-                        </span>
+                          <Button
+                            size="sm"
+                            variant={isPlaying ? 'warning' : 'primary'}
+                            onClick={() => {
+                              if (!isPlaying && idx >= replayFileSnapshots.length - 1) {
+                                setReplayIndex(0);
+                              }
+                              setIsPlaying((p) => !p);
+                            }}
+                          >
+                            <i
+                              className={`bi ${isPlaying ? 'bi-pause-fill' : 'bi-play-fill'} me-1`}
+                              aria-hidden="true"
+                            />
+                            {isPlaying ? 'توقف' : 'پخش'}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline-secondary"
+                            disabled={idx >= replayFileSnapshots.length - 1}
+                            title="فریم بعدی (ArrowRight)"
+                            onClick={() => {
+                              setIsPlaying(false);
+                              setReplayIndex((p) => Math.min(replayFileSnapshots.length - 1, p + 1));
+                            }}
+                          >
+                            <i className="bi bi-skip-forward-fill" aria-hidden="true" />
+                          </Button>
+                          <Form.Select
+                            size="sm"
+                            aria-label="سرعت پخش"
+                            style={{ width: 'auto' }}
+                            value={replaySpeedMs}
+                            onChange={(e) => setReplaySpeedMs(Number(e.target.value))}
+                          >
+                            <option value={1800}>0.5x</option>
+                            <option value={900}>1x</option>
+                            <option value={450}>2x</option>
+                            <option value={220}>4x</option>
+                          </Form.Select>
+                          <Button
+                            size="sm"
+                            variant={replaySmartSkip ? 'info' : 'outline-secondary'}
+                            title="در هنگام پخش فقط از روی تغییرات مهم، ارسال‌ها و Pasteها بگذرد"
+                            onClick={() => setReplaySmartSkip((v) => !v)}
+                          >
+                            پخش هوشمند
+                          </Button>
+                          {jumpIndices.length > 0 && (
+                            <Button
+                              size="sm"
+                              variant="outline-danger"
+                              title="میانبر: J"
+                              onClick={() => {
+                                setIsPlaying(false);
+                                const nextJump =
+                                  jumpIndices.find((j) => j > idx) ?? jumpIndices[0];
+                                setReplayIndex(nextJump);
+                              }}
+                            >
+                              جهش بعدی ({jumpIndices.length})
+                            </Button>
+                          )}
+                          {submitIndices.length > 0 && (
+                            <Button
+                              size="sm"
+                              variant="outline-success"
+                              title="میانبر: S"
+                              onClick={() => {
+                                setIsPlaying(false);
+                                const nextSub =
+                                  submitIndices.find((j) => j > idx) ?? submitIndices[0];
+                                setReplayIndex(nextSub);
+                              }}
+                            >
+                              ارسال بعدی ({submitIndices.length})
+                            </Button>
+                          )}
+                          <span className="small text-muted ms-1">
+                            فریم {idx + 1} / {replayFileSnapshots.length}
+                          </span>
+                        </div>
+                        <div className="d-flex flex-wrap align-items-center gap-1 small">
+                          {snap.workspace_version > 1 && (
+                            <Badge bg="dark">نسخه بازنشانی #{snap.workspace_version}</Badge>
+                          )}
+                          <Badge bg={snap.is_submit ? 'success' : 'secondary'}>
+                            {snap.is_submit ? 'submit' : snap.trigger_source}
+                          </Badge>
+                          {currentSub && (
+                            <Badge
+                              bg={
+                                currentSub.is_first_pass || (currentSub.score ?? 0) >= 0.9999
+                                  ? 'success'
+                                  : 'warning'
+                              }
+                              text={
+                                currentSub.is_first_pass || (currentSub.score ?? 0) >= 0.9999
+                                  ? undefined
+                                  : 'dark'
+                              }
+                            >
+                              {currentSub.is_first_pass ? '★ اولین قبولی ۱۰۰٪' : ''}
+                              {currentSub.score != null
+                                ? ` نمره ${Math.round(currentSub.score * 100)}٪`
+                                : ''}
+                            </Badge>
+                          )}
+                          <Badge
+                            bg={
+                              idx > 0 &&
+                              snap.trigger_source !== 'initial' &&
+                              snap.char_delta >= LARGE_JUMP_CHARS
+                                ? 'danger'
+                                : 'info'
+                            }
+                            text={
+                              idx > 0 &&
+                              snap.trigger_source !== 'initial' &&
+                              snap.char_delta >= LARGE_JUMP_CHARS
+                                ? undefined
+                                : 'dark'
+                            }
+                          >
+                            تغییر: {snap.char_delta >= 0 ? `+${snap.char_delta}` : snap.char_delta}{' '}
+                            کاراکتر
+                          </Badge>
+                          <span className="text-muted">
+                            {new Date(snap.created_at).toLocaleString('fa-IR')}
+                          </span>
+                        </div>
                       </div>
-                      <div className="d-flex flex-wrap align-items-center gap-1 small">
-                        {snap.workspace_version > 1 && (
-                          <Badge bg="dark">نسخه بازنشانی #{snap.workspace_version}</Badge>
-                        )}
-                        <Badge bg={snap.is_submit ? 'success' : 'secondary'}>
-                          {snap.is_submit ? 'submit' : snap.trigger_source}
-                        </Badge>
-                        <Badge
-                          bg={
-                            idx > 0 &&
-                            snap.trigger_source !== 'initial' &&
-                            snap.char_delta >= LARGE_JUMP_CHARS
-                              ? 'danger'
-                              : 'info'
-                          }
-                          text={
-                            idx > 0 &&
-                            snap.trigger_source !== 'initial' &&
-                            snap.char_delta >= LARGE_JUMP_CHARS
-                              ? undefined
-                              : 'dark'
-                          }
-                        >
-                          تغییر: {snap.char_delta >= 0 ? `+${snap.char_delta}` : snap.char_delta}{' '}
-                          کاراکتر
-                        </Badge>
-                        <span className="text-muted">
-                          {new Date(snap.created_at).toLocaleString('fa-IR')}
+
+                      <div dir="ltr" className="mb-2">
+                        <Form.Range
+                          min={0}
+                          max={Math.max(0, replayFileSnapshots.length - 1)}
+                          value={idx}
+                          onChange={(e) => {
+                            setIsPlaying(false);
+                            setReplayIndex(Number(e.target.value));
+                          }}
+                        />
+                      </div>
+
+                      <CodeLinesView
+                        code={snap.content_text}
+                        highlightedLines={[]}
+                        prevCode={prevSnap?.content_text}
+                      />
+
+                      <div className="d-flex flex-wrap gap-3 small text-muted mt-2">
+                        <span>
+                          <strong className="text-success">+</strong> افزوده با هایلایت تغییرات
+                          کاراکتری
                         </span>
+                        <span>
+                          <strong className="text-danger">-</strong> حذف‌شده
+                        </span>
+                        <span>
+                          <strong style={{ color: '#a370f7' }}>↕</strong> جابه‌جایی خط (کد خود
+                          دانشجو)
+                        </span>
+                        <span className="ms-auto">میانبر: Space پخش · J جهش · S ارسال</span>
                       </div>
                     </div>
 
-                    <Form.Range
-                      min={0}
-                      max={Math.max(0, replayFileSnapshots.length - 1)}
-                      value={idx}
-                      onChange={(e) => {
-                        setIsPlaying(false);
-                        setReplayIndex(Number(e.target.value));
-                      }}
-                    />
+                    <div className="col-lg-4">
+                      {(monoPct != null || backtracks != null || majDeletes != null) && (
+                        <div className="border rounded p-2 mb-2 bg-body-tertiary">
+                          <div className="fw-semibold small mb-2">شاخص‌های فرآیند تایپ</div>
+                          <div className="row g-1 small text-center">
+                            {monoPct != null && (
+                              <div className="col-4">
+                                <div className="border rounded p-1 bg-body">
+                                  <div className="text-muted" style={{ fontSize: '0.7rem' }}>
+                                    خطی بودن
+                                  </div>
+                                  <div className="fw-bold">{monoPct}٪</div>
+                                </div>
+                              </div>
+                            )}
+                            {backtracks != null && (
+                              <div className="col-4">
+                                <div className="border rounded p-1 bg-body">
+                                  <div className="text-muted" style={{ fontSize: '0.7rem' }}>
+                                    عقب‌گرد
+                                  </div>
+                                  <div className="fw-bold">{backtracks}</div>
+                                </div>
+                              </div>
+                            )}
+                            {majDeletes != null && (
+                              <div className="col-4">
+                                <div className="border rounded p-1 bg-body">
+                                  <div className="text-muted" style={{ fontSize: '0.7rem' }}>
+                                    حذف بزرگ
+                                  </div>
+                                  <div className="fw-bold">{majDeletes}</div>
+                                </div>
+                              </div>
+                            )}
+                            {(pauseDens != null || focusLosses != null) && (
+                              <div className="col-12">
+                                <div className="border rounded p-1 bg-body d-flex justify-content-around">
+                                  {pauseDens != null && (
+                                    <span>مکث/۱۰۰ حرف: {pauseDens}</span>
+                                  )}
+                                  {focusLosses != null && (
+                                    <span>خروج پنجره: {focusLosses}</span>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )}
 
-                    <CodeLinesView
-                      code={snap.content_text}
-                      highlightedLines={[]}
-                      prevCode={prevSnap?.content_text}
-                    />
-                  </>
+                      <div className="border rounded p-2 bg-body-tertiary">
+                        <div className="fw-semibold small mb-2">
+                          لحظات کلیدی و بازرس Paste ({keyMoments.length})
+                        </div>
+                        {keyMoments.length === 0 ? (
+                          <div className="small text-muted">
+                            مورد غیرعادی، حذف بزرگ یا ارسال درج‌شده‌ای در این بازه ثبت نشده است.
+                          </div>
+                        ) : (
+                          <div
+                            className="d-flex flex-column gap-2 overflow-auto"
+                            style={{ maxHeight: '420px' }}
+                          >
+                            {keyMoments.map((m) => (
+                              <button
+                                key={m.key}
+                                type="button"
+                                className={`text-start btn btn-sm border rounded p-2 ${
+                                  m.kind === 'paste_verified'
+                                    ? 'border-danger bg-danger bg-opacity-10'
+                                    : m.targetIdx === idx
+                                      ? 'border-primary bg-primary bg-opacity-10'
+                                      : 'bg-body'
+                                }`}
+                                onClick={() => {
+                                  setIsPlaying(false);
+                                  setReplayIndex(m.targetIdx);
+                                }}
+                              >
+                                <div className="d-flex justify-content-between align-items-center gap-1 mb-1">
+                                  <span className="fw-semibold small text-body">{m.title}</span>
+                                  <Badge
+                                    bg={m.badgeBg}
+                                    text={
+                                      m.badgeBg === 'warning' || m.badgeBg === 'info'
+                                        ? 'dark'
+                                        : undefined
+                                    }
+                                  >
+                                    {m.badgeText}
+                                  </Badge>
+                                </div>
+                                {m.detail && (
+                                  <div className="small text-body-secondary">{m.detail}</div>
+                                )}
+                                {m.preview && (
+                                  <code
+                                    dir="ltr"
+                                    className="d-block mt-1 p-1 rounded bg-body-tertiary text-truncate small"
+                                    style={{ maxWidth: '100%' }}
+                                  >
+                                    {m.preview}
+                                  </code>
+                                )}
+                                <div
+                                  className="text-muted mt-1"
+                                  style={{ fontSize: '0.7rem' }}
+                                >
+                                  فریم {m.targetIdx + 1} ·{' '}
+                                  {new Date(m.tsMs).toLocaleTimeString('fa-IR')}
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 );
               })}
-
-              {replayData.telemetry.some((t) => t.event_type === 'paste') && (
-                <div className="mt-3">
-                  <div className="fw-semibold small mb-1">رویدادهای Paste خارجی ثبت‌شده:</div>
-                  <div className="d-flex flex-wrap gap-2">
-                    {replayData.telemetry
-                      .filter((t) => t.event_type === 'paste')
-                      .map((t) => (
-                        <Badge key={t.id} bg="danger">
-                          Paste ({t.source_area}): {t.pasted_chars} کاراکتر ({t.pasted_lines} خط) —{' '}
-                          {new Date(t.created_at).toLocaleTimeString('fa-IR')}
-                        </Badge>
-                      ))}
-                  </div>
-                </div>
-              )}
 
               {replayData.telemetry.some((t) => t.event_type === 'internal_paste') && (
                 <div className="mt-2">
                   <div className="text-muted small mb-1">
-                    جابه‌جایی داخلی کد (Internal Copy/Cut — بدون امتیاز ریسک):
+                    کپی/برش داخلی درون ویرایشگر (Internal Copy/Cut — بدون امتیاز ریسک):
                   </div>
                   <div className="d-flex flex-wrap gap-1">
                     {replayData.telemetry
                       .filter((t) => t.event_type === 'internal_paste')
+                      .slice(0, 12)
                       .map((t) => (
                         <Badge key={t.id} bg="light" text="dark" className="border">
                           داخلی: {t.pasted_chars} کاراکتر —{' '}
@@ -5234,6 +6042,108 @@ export function InstructorAssessmentIntegrity({
             </>
           )}
         </Modal.Body>
+        {replayData && (
+          <Modal.Footer className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div className="d-flex flex-wrap align-items-center gap-1">
+              {canEdit && replaySignal && (
+                <>
+                  <span className="small text-muted me-1">تصمیم سریع TA:</span>
+                  <Button
+                    size="sm"
+                    variant={replaySignal.review_status === 'cleared' ? 'success' : 'outline-success'}
+                    disabled={replayVerdictSaving}
+                    onClick={() => void submitQuickSignalVerdictFromReplay('cleared')}
+                  >
+                    تبرئه
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={
+                      replaySignal.review_status === 'oral_invited' ? 'info' : 'outline-info'
+                    }
+                    disabled={replayVerdictSaving}
+                    onClick={() => void submitQuickSignalVerdictFromReplay('oral_invited')}
+                  >
+                    دعوت به دفاع
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={
+                      replaySignal.review_status === 'suspicious' ? 'warning' : 'outline-warning'
+                    }
+                    disabled={replayVerdictSaving}
+                    onClick={() => void submitQuickSignalVerdictFromReplay('suspicious')}
+                  >
+                    مشکوک
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={
+                      replaySignal.review_status === 'confirmed' ? 'danger' : 'outline-danger'
+                    }
+                    disabled={replayVerdictSaving}
+                    onClick={() => void submitQuickSignalVerdictFromReplay('confirmed')}
+                  >
+                    تأیید تخلف
+                  </Button>
+                </>
+              )}
+            </div>
+            <div className="d-flex flex-wrap align-items-center gap-2">
+              {replaySignal &&
+                run(() => {
+                  const peers =
+                    pairsByQuestionUser.get(
+                      `${replaySignal.question_id}:${replaySignal.user_id}`,
+                    ) ?? [];
+                  const topPeer = peers[0];
+                  return (
+                    <>
+                      {topPeer && (
+                        <Button
+                          size="sm"
+                          variant="outline-danger"
+                          onClick={() => {
+                            setReplayData(null);
+                            setIsPlaying(false);
+                            void openPairDiff(topPeer.pairId);
+                          }}
+                        >
+                          مقایسه با {topPeer.peerName} ({topPeer.astSimilarity}٪)
+                        </Button>
+                      )}
+                      {replaySignal.submission_id && (
+                        <Button
+                          size="sm"
+                          variant="outline-secondary"
+                          onClick={() =>
+                            void openOralDefense(
+                              replaySignal.submission_id!,
+                              replaySignal.user_id,
+                            )
+                          }
+                        >
+                          سوالات دفاع شفاهی
+                        </Button>
+                      )}
+                    </>
+                  );
+                })}
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setReplayData(null);
+                  setReplayError(null);
+                  setIsPlaying(false);
+                  setReplaySessionIdx(null);
+                }}
+              >
+                بستن
+              </Button>
+            </div>
+          </Modal.Footer>
+        )}
       </Modal>
 
       {/* Oral Defense Questions Modal */}
@@ -5737,6 +6647,17 @@ export function InstructorAssessmentIntegrity({
                     </div>
                   </div>
 
+                  {summary.telemetrySummary.renameEvidence && (
+                    <RenameEvidenceCard
+                      evidence={summary.telemetrySummary.renameEvidence}
+                      directionLabel={
+                        summary.topPeer
+                          ? `${summary.topPeer.peerName} → دانشجو`
+                          : 'هم‌کلاسی → دانشجو'
+                      }
+                    />
+                  )}
+
                   {/* Key VS Code + Server Forensics Grid */}
                   <div className="border rounded p-3">
                     <h3 className="h6 fw-bold mb-2">خلاصه داده‌های VS Code و سرور</h3>
@@ -5795,7 +6716,8 @@ export function InstructorAssessmentIntegrity({
                       reviewingSignal.ai_signals_json.length > 0 ||
                       summary.telemetrySummary.syllabusViolations.length > 0 ||
                       summary.telemetrySummary.driftDetails.length > 0 ||
-                      summary.telemetrySummary.postPassPaste > 0) && (
+                      summary.telemetrySummary.postPassPaste > 0 ||
+                      summary.telemetrySummary.reclassifiedSelfPasteChars > 0) && (
                       <div className="mt-3 pt-2 border-top d-flex flex-wrap gap-1 small">
                         {factors.map((f) => (
                           <span
@@ -5824,6 +6746,15 @@ export function InstructorAssessmentIntegrity({
                           <span className="sh-int-chip sh-int-chip-neutral">
                             کپی خطوط قبلی خود دانشجو:{' '}
                             {summary.telemetrySummary.selfCopiedChars.toLocaleString('fa-IR')}{' '}
+                            کاراکتر
+                          </span>
+                        )}
+                        {summary.telemetrySummary.reclassifiedSelfPasteChars > 0 && (
+                          <span className="sh-int-chip sh-int-chip-success">
+                            جابه‌جایی/تکرار کد خود (تایید سرور بدون جریمه):{' '}
+                            {summary.telemetrySummary.reclassifiedSelfPasteChars.toLocaleString(
+                              'fa-IR',
+                            )}{' '}
                             کاراکتر
                           </span>
                         )}

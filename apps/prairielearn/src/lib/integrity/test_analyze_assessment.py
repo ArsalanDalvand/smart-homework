@@ -553,6 +553,78 @@ print(calculate_discounted_price(100, 12))
         self.assertIn("while_loop", q51_codes)
         self.assertIn("import_stmt", q51_codes)
 
+    def test_pair_rename_bijection_and_shared_fossils(self) -> None:
+        source_code = """
+x = input().replace(" ", "")
+a = ""
+b = ""
+op = ""
+plus = x.find("+")
+minus = x.find("-", 1)
+multiply = x.find("*")
+divide = x.find("/")
+if minus > 0 and x[minus - 1] in "+*/":
+    minus = x.find("-", minus + 1)
+operator_count = (plus != -1) + (minus != -1) + (multiply != -1) + (divide != -1)
+if operator_count == 1:
+    op_place = max(plus, minus, multiply, divide)
+    a = x[:op_place]
+    op = x[op_place]
+    b = x[op_place + 1:]
+    valid = x != "" and len(x) > 2 and operator_count == 1
+    ab_ok = a.removeprefix("-").isdigit() and b.removeprefix("-").isdigit()
+    if valid and ab_ok:
+        print(int(a) + int(b))
+    else:
+        print("INVALID")
+"""
+        copier_code = """
+e = input().replace(" ", "")
+a = ""
+b = ""
+op = ""
+p = e.find("+")
+m = e.find("-", 1)
+z = e.find("*")
+t = e.find("/")
+if m > 0 and e[m - 1] in "+*/":
+    m = e.find("-", m + 1)
+operator_count = (p != -1) + (m != -1) + (z != -1) + (t != -1)
+if operator_count == 1:
+    d = max(p, m, z, t)
+    a = e[:d]
+    op = e[d]
+    b = e[d + 1:]
+    valid = e != "" and len(e) > 2 and operator_count == 1
+    ab_ok = a.removeprefix("-").isdigit() and b.removeprefix("-").isdigit()
+    if valid and ab_ok:
+        print(int(a) + int(b))
+    else:
+        print("INVALID")
+"""
+        res = analyze(
+            {
+                "questions": [
+                    {
+                        "question_id": "99",
+                        "submissions": [
+                            {"user_id": "1", "submission_id": "10", "score": 1, "code": source_code},
+                            {"user_id": "2", "submission_id": "20", "score": 1, "code": copier_code},
+                        ],
+                    }
+                ]
+            }
+        )
+        self.assertGreaterEqual(len(res["pairs"]), 1)
+        pair = res["pairs"][0]
+        rev = pair["matched_lines"].get("rename_evidence")
+        self.assertIsNotNone(rev)
+        assert rev is not None
+        self.assertGreaterEqual(rev["bijection_consistency"], 0.9)
+        self.assertGreaterEqual(rev["renamed_var_count"], 5)
+        self.assertIn("operator_count", rev["preserved_rare_vars"])
+        self.assertGreaterEqual(rev["shared_fossil_count"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

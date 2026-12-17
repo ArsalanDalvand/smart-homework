@@ -136,9 +136,19 @@ export interface StudentScoringInput {
   totalUndos: number;
   totalCursorNavs: number;
   totalPauses5s: number;
+  totalFocusLosses?: number;
+  totalBlurTypingCycles?: number;
+  reclassifiedSelfPasteChars?: number;
   snapshotCount: number;
   appendOnlyRatio: number;
   appendOnlyTransitions: number;
+  structuralBacktracks?: number;
+  majorDeletes?: number;
+  syntaxDebugMismatch?: boolean;
+  syntaxRepairSeconds?: number;
+  bijectionConsistency?: number;
+  sharedFossilCount?: number;
+  processDriftFlagged?: boolean;
   terminalRuns: number;
   suspiciousCmds: number;
   activeSolveSeconds: number | null;
@@ -457,6 +467,15 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
         severity: 'advisory',
       });
     } else {
+      if ((input.reclassifiedSelfPasteChars ?? 0) >= 40 && input.totalPasted === 0) {
+        factors.push({
+          family: 'mitigating',
+          code: 'server_reclassified_self_paste',
+          label: `Paste کلاینت (${input.reclassifiedSelfPasteChars} کاراکتر) در تطبیق با اسنپ‌شات سرور جابه‌جایی/تکرار کد خود دانشجو تشخیص داده شد (بدون جریمه)`,
+          delta: 0,
+          severity: 'advisory',
+        });
+      }
       if (input.maxSinglePaste >= 120) {
         addFactor(
           'process',
@@ -579,18 +598,38 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
     editorUndos: input.totalUndos,
     editorCursorNavs: input.totalCursorNavs,
     editorPauses5s: input.totalPauses5s,
+    focusLosses: input.totalFocusLosses,
+    blurTypingCycles: input.totalBlurTypingCycles,
     appendOnlyRatio: input.appendOnlyRatio,
     appendOnlyTransitions: input.appendOnlyTransitions,
+    structuralBacktracks: input.structuralBacktracks,
+    majorDeletes: input.majorDeletes,
+    syntaxDebugMismatch: input.syntaxDebugMismatch,
+    syntaxRepairSeconds: input.syntaxRepairSeconds,
+    maxSimilarity: input.maxSimilarity,
+    maxSharedFpCount: input.maxSharedFpCount,
+    bijectionConsistency: input.bijectionConsistency,
+    sharedFossilCount: input.sharedFossilCount,
+    processDriftFlagged: input.processDriftFlagged,
+    codeLines: input.codeLines,
     terminalRuns: input.terminalRuns,
     numberAttempts: input.numberAttempts,
     passed: input.passed,
   });
-  if (linearEval.flagged && linearEval.reason && mult.processPaste > 0) {
+  if (linearEval.tier === 'corroborated_transcription' && linearEval.reason && mult.processPaste > 0) {
     addFactor(
       'process',
       'linear_transcription',
       linearEval.reason,
-      15 * mult.processPaste,
+      18 * mult.processPaste,
+      'high',
+    );
+  } else if (linearEval.tier === 'standalone_linear' && linearEval.reason && mult.processPaste > 0) {
+    addFactor(
+      'process',
+      'linear_transcription_standalone',
+      linearEval.reason,
+      10 * mult.processPaste,
       'medium',
     );
   }
@@ -601,7 +640,7 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
     input.totalPasted < 40 &&
     input.maxBurstPaste60s < 60 &&
     input.unexplainedChars === 0 &&
-    !linearEval.flagged &&
+    linearEval.tier === 'none' &&
     input.snapshotCount >= 4 &&
     (input.terminalRuns >= 2 || input.numberAttempts >= 2);
 
@@ -845,13 +884,20 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
           ? 95
           : input.snapshotCount * 25 + 15;
     details.push(`${input.snapshotCount} اسنپ‌شات`);
-    if (linearEval.flagged) {
+    if (linearEval.tier === 'corroborated_transcription') {
       base -= 35;
-      details.push('تایپ خطی بدون ویرایش (-۳۵)');
-    }
-    if (input.appendOnlyRatio >= 0.9 && input.appendOnlyTransitions >= 3) {
+      details.push('الگوی رونویسی خطی تاییدشده (-۳۵)');
+    } else if (linearEval.tier === 'standalone_linear') {
+      base -= 18;
+      details.push('نگارش خطی بدون حذف ساختاری — دو احتمال (-۱۸)');
+    } else if (input.appendOnlyRatio >= 0.9 && input.appendOnlyTransitions >= 3) {
       base -= 10;
       details.push(`نسبت Append-Only ${Math.round(input.appendOnlyRatio * 100)}٪ (-۱۰)`);
+    }
+    if (input.structuralBacktracks != null || input.majorDeletes != null) {
+      details.push(
+        `${input.structuralBacktracks ?? 0} عقب‌گرد ساختاری، ${input.majorDeletes ?? 0} حذف بزرگ`,
+      );
     }
     const score = Math.max(0, Math.min(100, base));
     axes.push({
@@ -912,6 +958,11 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
     if (gapDed > 0) details.push(`رشد بدون توضیح ${input.unexplainedChars} کاراکتر (-${gapDed})`);
     if (isHistoricalSelfCopyPaste && details.length === 0) {
       details.push('کپی کد خود/تست با جهش اسنپ‌شات کم تطابق دارد (بدون جریمه)');
+    }
+    if ((input.reclassifiedSelfPasteChars ?? 0) >= 40 && details.length === 0) {
+      details.push(
+        `کپی/جابه‌جایی داخلی (${input.reclassifiedSelfPasteChars} کاراکتر) با اسنپ‌شات سرور خنثی شد`,
+      );
     }
     if (details.length === 0) details.push('انطباق کامل تایپ و اسنپ‌شات‌ها');
     const score = Math.max(0, Math.min(100, 100 - pasteDed - burstDed - gapDed));
@@ -1009,7 +1060,9 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
     (input.solutionSimilarity >= 90 && riskScore >= 25)
   ) {
     nextAction = { code: 'ref_diff', label: 'مقایسه با مرجع/قناری AI', variant: 'warning' };
-  } else if (riskScore >= 35) {
+  } else if (linearEval.tier === 'corroborated_transcription' && input.workspaceId) {
+    nextAction = { code: 'replay', label: 'بازپخش رونویسی خطی + دفاع شفاهی', variant: 'warning' };
+  } else if (riskScore >= 35 || linearEval.tier === 'standalone_linear') {
     nextAction = { code: 'oral_defense', label: 'دفاع شفاهی ۲دقیقه‌ای', variant: 'info' };
   } else if (
     riskScore < 20 &&

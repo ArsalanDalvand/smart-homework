@@ -252,5 +252,34 @@ describe('staff-summary', () => {
     });
     assert.equal(sharedExtSummary.collusionRoleSummary?.role, 'shared_external_source');
     assert.isTrue(sharedExtSummary.headlineFa.includes('منبع خارجی یا AI مشترک'));
+
+    const standaloneLinearSummary = buildStaffCaseSummary({
+      riskScore: 12,
+      submissionScore: 1,
+      craftVerified: true,
+      craftIneligibleReason: null,
+      totalTypedChars: 650,
+      totalPastedChars: 0,
+      maxSinglePasteChars: 0,
+      snapshotCount: 75,
+      terminalRuns: 2,
+      terminalSuspiciousCmds: 0,
+      unexplainedChars: 0,
+      activeSolveSeconds: 1200,
+      maxSimilarity: 0,
+      solutionSimilarity: 0,
+      aiCanarySimilarity: 0,
+      crossTermSimilarity: 0,
+      foreignWatermarkUids: [],
+      codeLines: 36,
+      processMetrics: {
+        linear_transcription_tier: 'standalone_linear',
+        structural_backtracks: 0,
+        major_deletes: 0,
+      },
+    });
+    assert.isTrue(standaloneLinearSummary.headlineFa.includes('دو احتمال'));
+    assert.isTrue(standaloneLinearSummary.whatToCheckSteps.some((s) => s.includes('روی کاغذ')));
+    assert.equal(standaloneLinearSummary.telemetrySummary.linearTranscriptionTier, 'standalone_linear');
   });
 });

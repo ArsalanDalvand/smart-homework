@@ -246,6 +246,25 @@ describe('craft-eligibility', () => {
       ).craftVerified,
       true,
     );
+
+    assert.equal(
+      evaluateVerifiedCraftEligibility(
+        baseValidInput({
+          linearTranscriptionTier: 'corroborated_transcription',
+          familyScores: { process: 18, similarity: 0, ai_style: 0, timing: 0 },
+        }),
+      ).reasonCode,
+      'process_risk',
+    );
+    assert.equal(
+      evaluateVerifiedCraftEligibility(
+        baseValidInput({
+          linearTranscriptionTier: 'standalone_linear',
+          familyScores: { process: 10, similarity: 0, ai_style: 0, timing: 0 },
+        }),
+      ).craftVerified,
+      true,
+    );
   });
 
   it('skips VS Code telemetry requirements under local_ide_allowed preset while keeping syllabus and risk checks', () => {

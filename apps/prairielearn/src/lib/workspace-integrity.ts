@@ -67,6 +67,8 @@ export const WorkspaceTelemetryInputSchema = z.object({
   undo_count: z.number().int().min(0).max(10_000).default(0),
   cursor_nav_count: z.number().int().min(0).max(50_000).default(0),
   pause_count_5s: z.number().int().min(0).max(1_000).default(0),
+  focus_loss_count: z.number().int().min(0).max(500).default(0),
+  blur_typing_cycles: z.number().int().min(0).max(500).default(0),
   active_seconds: z.number().int().min(0).max(3600).default(0),
 });
 
@@ -344,6 +346,8 @@ export async function recordWorkspaceTelemetryEvent(
     undo_count,
     cursor_nav_count,
     pause_count_5s,
+    focus_loss_count,
+    blur_typing_cycles,
     active_seconds,
   } = parsed.data;
   const { event_type, source_area } = parsed.data;
@@ -358,6 +362,8 @@ export async function recordWorkspaceTelemetryEvent(
     undo_count = 0;
     cursor_nav_count = 0;
     pause_count_5s = 0;
+    focus_loss_count = 0;
+    blur_typing_cycles = 0;
     active_seconds = 0;
   } else {
     const elapsedSec = rate.lastBatchAtMs > 0 ? (now - rate.lastBatchAtMs) / 1000 : 45;
@@ -369,6 +375,8 @@ export async function recordWorkspaceTelemetryEvent(
         undo_count,
         cursor_nav_count,
         pause_count_5s,
+        focus_loss_count,
+        blur_typing_cycles,
         active_seconds,
       },
       elapsedSec,
@@ -378,6 +386,8 @@ export async function recordWorkspaceTelemetryEvent(
     undo_count = clamped.undo_count;
     cursor_nav_count = clamped.cursor_nav_count;
     pause_count_5s = clamped.pause_count_5s;
+    focus_loss_count = clamped.focus_loss_count ?? 0;
+    blur_typing_cycles = clamped.blur_typing_cycles ?? 0;
     active_seconds = clamped.active_seconds;
     pasted_chars = 0;
     pasted_lines = 0;
@@ -391,6 +401,8 @@ export async function recordWorkspaceTelemetryEvent(
     undo_count === 0 &&
     cursor_nav_count === 0 &&
     pause_count_5s === 0 &&
+    focus_loss_count === 0 &&
+    blur_typing_cycles === 0 &&
     active_seconds === 0
   ) {
     return;
@@ -418,6 +430,8 @@ export async function recordWorkspaceTelemetryEvent(
       undo_count,
       cursor_nav_count,
       pause_count_5s,
+      focus_loss_count,
+      blur_typing_cycles,
       active_seconds,
     });
   } catch (err) {

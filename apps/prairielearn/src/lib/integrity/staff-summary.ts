@@ -1,4 +1,8 @@
-import { type CollusionRoleEvidence, formatCollusionTimeGapFa } from './collusion-heuristics.js';
+import {
+  type CollusionRoleEvidence,
+  type PairRenameEvidence,
+  formatCollusionTimeGapFa,
+} from './collusion-heuristics.js';
 
 export interface StaffMatchedPeerInput {
   pairId: string;
@@ -77,10 +81,21 @@ export interface StaffCaseSummary {
     prePassNovelJump: number;
     postPassNovelJump: number;
     selfCopiedChars: number;
+    reclassifiedSelfPasteChars: number;
     syllabusViolations: StaffSyllabusViolationItem[];
     driftDetails: string[];
     selfCopyVerifiedClean: boolean;
     postPassNovelDump: boolean;
+    linearTranscriptionTier: 'none' | 'corroborated_transcription' | 'standalone_linear';
+    linearCorroborators: string[];
+    structuralBacktracks: number;
+    majorDeletes: number;
+    syntaxDebugMismatch: boolean;
+    syntaxRepairSeconds: number;
+    pauseDensityPer100: number;
+    focusLosses: number;
+    blurTypingCycles: number;
+    renameEvidence: PairRenameEvidence | null;
   };
 }
 
@@ -97,6 +112,37 @@ function readStringArray(obj: Record<string, unknown> | undefined, key: string):
   const val = obj?.[key];
   if (!Array.isArray(val)) return [];
   return val.filter((item): item is string => typeof item === 'string');
+}
+
+function readRenameEvidence(obj: Record<string, unknown> | undefined): PairRenameEvidence | null {
+  const raw = obj?.pair_rename_evidence;
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.bijection_consistency !== 'number') return null;
+  const mapSample: [string, string][] = Array.isArray(r.rename_map_sample)
+    ? r.rename_map_sample.filter(
+        (pair): pair is [string, string] =>
+          Array.isArray(pair) &&
+          pair.length === 2 &&
+          typeof pair[0] === 'string' &&
+          typeof pair[1] === 'string',
+      )
+    : [];
+  const preservedRare = Array.isArray(r.preserved_rare_vars)
+    ? r.preserved_rare_vars.filter((v): v is string => typeof v === 'string')
+    : [];
+  const fossilsFa = Array.isArray(r.fossil_labels_fa)
+    ? r.fossil_labels_fa.filter((v): v is string => typeof v === 'string')
+    : [];
+  return {
+    bijection_consistency: r.bijection_consistency,
+    aligned_stmts: typeof r.aligned_stmts === 'number' ? r.aligned_stmts : 0,
+    renamed_var_count: typeof r.renamed_var_count === 'number' ? r.renamed_var_count : 0,
+    rename_map_sample: mapSample,
+    preserved_rare_vars: preservedRare,
+    shared_fossil_count: typeof r.shared_fossil_count === 'number' ? r.shared_fossil_count : 0,
+    fossil_labels_fa: fossilsFa,
+  };
 }
 
 function readSyllabusViolations(
@@ -264,8 +310,21 @@ export function buildStaffCaseSummary(input: StaffCaseSummaryInput): StaffCaseSu
   const postPassNovelJump = readNum(pm, 'post_pass_max_novel_jump');
   const postPassMaxSinglePaste = readNum(pm, 'post_pass_max_single_paste');
   const selfCopiedChars = readNum(pm, 'self_copied_jump_chars');
+  const reclassifiedSelfPasteChars = readNum(pm, 'reclassified_self_paste_chars');
   const selfCopyVerifiedClean = readBool(pm, 'self_copy_verified_clean');
   const postPassNovelDump = readBool(pm, 'post_pass_novel_dump');
+  const structuralBacktracks = readNum(pm, 'structural_backtracks');
+  const majorDeletes = readNum(pm, 'major_deletes');
+  const syntaxDebugMismatch = readBool(pm, 'syntax_debug_mismatch');
+  const syntaxRepairSeconds = readNum(pm, 'syntax_repair_seconds');
+  const pauseDensityPer100 = readNum(pm, 'pause_density_per_100');
+  const focusLosses = readNum(pm, 'total_focus_losses');
+  const blurTypingCycles = readNum(pm, 'total_blur_typing_cycles');
+  const linearCorroborators = readStringArray(pm, 'linear_corroborators');
+  const rawTier = pm?.linear_transcription_tier;
+  const linearTranscriptionTier: 'none' | 'corroborated_transcription' | 'standalone_linear' =
+    rawTier === 'corroborated_transcription' || rawTier === 'standalone_linear' ? rawTier : 'none';
+  const renameEvidence = readRenameEvidence(pm);
   const syllabusViolations = readSyllabusViolations(pm);
   const driftDetails = readStringArray(pm, 'drift_details');
   const factorCodes = new Set(input.factorCodes ?? []);
@@ -347,9 +406,11 @@ export function buildStaffCaseSummary(input: StaffCaseSummaryInput): StaffCaseSu
     const sharedFp = rawRole?.shared_fp_count ?? topPeer?.sharedFpCount ?? 0;
     const extraProcess =
       input.totalPastedChars === 0
-        ? prePassNovelJump >= 120
-          ? ` — بدون Paste و با جهش ${toPersianNum(prePassNovelJump)} کاراکتری روی سرور`
-          : ' — احتمال رونویسی دستی و تغییر نام متغیرها'
+        ? linearTranscriptionTier === 'corroborated_transcription'
+          ? ' — با نگارش خطی بدون عقب‌گرد ساختاری و شواهد رونویسی دستی'
+          : prePassNovelJump >= 120
+            ? ` — بدون Paste و با جهش ${toPersianNum(prePassNovelJump)} کاراکتری روی سرور`
+            : ' — احتمال رونویسی دستی و تغییر نام متغیرها'
         : ` — همراه با ${toPersianNum(input.totalPastedChars)} کاراکتر Paste`;
     headlineFa = `احتمال کپی یا رونویسی از «${peerLabel}» (${timeNote}، ${simPct}٪ شباهت ساختاری / ${toPersianNum(sharedFp)} قطعه مشترک${extraProcess}).`;
     whatToCheckSteps.push(
@@ -438,6 +499,37 @@ export function buildStaffCaseSummary(input: StaffCaseSummaryInput): StaffCaseSu
     );
     verdictGuideFa =
       'Pasteهای متوسط همیشه تقلب نیستند (گاهی دانشجو از نوت‌پد یا کد خودش میانی می‌آورد)؛ با نگاه ۵ ثانیه‌ای به «بازپخش» به‌راحتی قابل تشخیص است.';
+  } else if (linearTranscriptionTier === 'corroborated_transcription') {
+    const corrList =
+      linearCorroborators.length > 0 ? ` (${linearCorroborators.join('؛ ')})` : '';
+    headlineFa = `الگوی قوی رونویسی دستی شناسایی شد: کد بدون عقب‌گرد ساختاری (${toPersianNum(structuralBacktracks)} عقب‌گرد، ${toPersianNum(majorDeletes)} حذف بزرگ) از بالا به پایین تایپ شده${corrList}.`;
+    whatToCheckSteps.push(
+      '۱. «بازپخش» را باز کنید و ببینید کد از خط اول تا آخر یک‌طرفه تایپ شده و پس از ارسال اول چه مدت صرف اصلاح خطای چشمی/سینتکسی شده است.',
+      ...(topPeer
+        ? [
+            `۲. «مقایسه با ${topPeer.peerName}» را باز کنید و جدول تغییر نام یک‌به‌یک متغیرها را ببینید.`,
+          ]
+        : ['۲. دکمه «مرجع/AI» و «سوالات دفاع شفاهی» را هم‌زمان بررسی کنید.']),
+      '۳. ۲ سوال از منطق کد بپرسید؛ ناتوانی در توضیح منطق خطی که بدون تست نوشته شده نشانگر رونویسی است.',
+    );
+    verdictGuideFa =
+      'وقتی نگارش یک‌طرفه بدون حذف ساختاری با شواهد مستقلی مثل نگاشت متغیرها، تناقض دیباگ سینتکسی یا خروج مکرر از پنجره همراه باشد، احتمال رونویسی دستی بالاست.';
+  } else if (linearTranscriptionTier === 'standalone_linear') {
+    headlineFa = `نگارش خطی یک‌طرفه بدون حذف ساختاری ثبت شده (${toPersianNum(structuralBacktracks)} عقب‌گرد، ${toPersianNum(majorDeletes)} حذف بزرگ، بدون مشابه در کلاس) — دو احتمال دارد.`;
+    whatToCheckSteps.push(
+      '۱. احتمال اول: دانشجو راه‌حل را روی کاغذ یا ادیتور دیگری طراحی کرده و بعد تمیز در VS Code وارد کرده است (کاملاً مجاز).',
+      '۲. احتمال دوم: رونویسی خط‌به‌خط از روی گوشی یا ابزار AI بدون Paste کردن.',
+      '۳. در یک گفت‌وگوی ۲ دقیقه‌ای منطق بخش‌های کلیدی کد را از دانشجو بپرسید و «بازپخش» را چک کنید.',
+    );
+    verdictGuideFa =
+      'هیچ شباهتی با کلاس یا خروج مکرر پنجره ثبت نشده است؛ فقط در دفاع شفاهی تسلط دانشجو را بسنجید و اگر مسلط بود حتماً «تبرئه» بزنید.';
+  } else if (reclassifiedSelfPasteChars >= 40 && input.totalPastedChars === 0) {
+    headlineFa = `روند کدنویسی سالم است (${toPersianNum(input.totalTypedChars)} حرف تایپ، ${toPersianNum(input.snapshotCount)} اسنپ‌شات)؛ Paste کلاینت (${toPersianNum(reclassifiedSelfPasteChars)} کاراکتر) با اسنپ‌شات سرور مطابقت داشت و جابه‌جایی کد خود دانشجو تشخیص داده شد.`;
+    whatToCheckSteps.push(
+      '۱. بررسی خودکار سرور نشان داد هیچ کد جدید غریبه‌ای هنگام Paste وارد فایل نشده است.',
+      '۲. پرونده عادی است و نیاز به پیگیری ندارد.',
+    );
+    verdictGuideFa = 'پرونده سالم است و نیازی به ثبت تخلف نیست.';
   } else if (selfCopyVerifiedClean) {
     headlineFa = `Paste ثبت‌شده توسط کلاینت با داده‌های سرور هم‌خوانی ندارد؛ دانشجو ${toPersianNum(input.totalTypedChars)} حرف تایپ واقعی و فقط ${toPersianNum(prePassNovelJump)} کاراکتر جهش جدید داشته (کپی کد خودش یا ورودی تست).`;
     whatToCheckSteps.push(
@@ -508,10 +600,21 @@ export function buildStaffCaseSummary(input: StaffCaseSummaryInput): StaffCaseSu
       prePassNovelJump,
       postPassNovelJump,
       selfCopiedChars,
+      reclassifiedSelfPasteChars,
       syllabusViolations,
       driftDetails,
       selfCopyVerifiedClean,
       postPassNovelDump,
+      linearTranscriptionTier,
+      linearCorroborators,
+      structuralBacktracks,
+      majorDeletes,
+      syntaxDebugMismatch,
+      syntaxRepairSeconds,
+      pauseDensityPer100,
+      focusLosses,
+      blurTypingCycles,
+      renameEvidence,
     },
   };
 }

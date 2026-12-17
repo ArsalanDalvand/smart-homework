@@ -1,6 +1,6 @@
 import { assert, describe, it } from 'vitest';
 
-import { computeLineDiff } from './line-diff.js';
+import { computeInlineCharDiff, computeLineDiff } from './line-diff.js';
 
 describe('computeLineDiff', () => {
   it('highlights only an inserted top line without marking shifted lines as changed', () => {
@@ -31,5 +31,20 @@ describe('computeLineDiff', () => {
     assert.deepEqual(context, ['a = 1']);
     assert.deepEqual(removed, ['b = 2', 'c = 3']);
     assert.deepEqual(added, ['b = 20', 'd = 4']);
+  });
+
+  it('marks relocated identical lines as moved_from and moved_to and computes inline char diff', () => {
+    const prev = ['a = 1', 'elif "@" in s:', '    print("INVALID")', 'b = [d:]'].join('\n');
+    const next = ['a = 1', 'b = e[d+1:]', 'elif "@" in s:', '    print("INVALID")'].join('\n');
+
+    const diff = computeLineDiff(prev, next);
+    assert.isTrue(diff.some((d) => d.kind === 'moved_from' && d.text.includes('elif')));
+    assert.isTrue(diff.some((d) => d.kind === 'moved_to' && d.text.includes('elif')));
+
+    const inline = computeInlineCharDiff('b = [d:]', 'b = e[d+1:]');
+    assert.isNotNull(inline);
+    assert.equal(inline!.oldSegs.map((s) => s.text).join(''), 'b = [d:]');
+    assert.equal(inline!.newSegs.map((s) => s.text).join(''), 'b = e[d+1:]');
+    assert.isTrue(inline!.newSegs.some((s) => s.changed && s.text.includes('e[d+1')));
   });
 });

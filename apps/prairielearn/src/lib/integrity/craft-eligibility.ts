@@ -57,6 +57,7 @@ export interface CraftEligibilityInput {
   collusionRole?: CollusionRole;
   collusionConfidence?: 'high' | 'medium' | 'low';
   isHighConfidenceClone?: boolean;
+  linearTranscriptionTier?: 'none' | 'corroborated_transcription' | 'standalone_linear';
 }
 
 export interface CraftStudentGuidance {
@@ -151,7 +152,11 @@ export function evaluateVerifiedCraftEligibility(
     const fAi = input.familyScores.ai_style ?? 0;
     const fTime = input.familyScores.timing ?? 0;
 
-    if (fProc >= 20 || fProc + fTime >= 25) {
+    if (
+      fProc >= 20 ||
+      fProc + fTime >= 25 ||
+      input.linearTranscriptionTier === 'corroborated_transcription'
+    ) {
       return { craftVerified: false, reasonCode: 'process_risk' };
     }
     if (fSim >= 30 && !input.inMassConvergence && (fProc >= 12 || fAi >= 15 || fTime >= 15)) {

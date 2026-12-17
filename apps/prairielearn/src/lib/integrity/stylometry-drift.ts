@@ -276,3 +276,89 @@ export function computeStylometryDrift({
     source,
   };
 }
+
+export interface ProcessDriftSample {
+  questionId: string;
+  codeLines: number;
+  totalTyped: number;
+  totalBackspaces: number;
+  majorDeletes: number;
+  structuralBacktracks: number;
+  numberAttempts: number;
+}
+
+export interface WithinStudentProcessDriftResult {
+  flagged: boolean;
+  summaryFa: string | null;
+  cleanSampleCount: number;
+  avgBackspaceRate: number;
+  avgMajorDeletes: number;
+}
+
+/**
+ * Compares a student's editing behavior on a suspected monotonic question against their OWN
+ * clean questions (from prior assessments or other clean questions in the same assessment).
+ */
+export function computeWithinStudentProcessDrift({
+  current,
+  cleanSamples,
+}: {
+  current: ProcessDriftSample;
+  cleanSamples: ProcessDriftSample[];
+}): WithinStudentProcessDriftResult {
+  const peerClean = cleanSamples.filter(
+    (s) => s.questionId !== current.questionId && s.totalTyped >= 100,
+  );
+  if (peerClean.length === 0) {
+    return {
+      flagged: false,
+      summaryFa: null,
+      cleanSampleCount: 0,
+      avgBackspaceRate: 0,
+      avgMajorDeletes: 0,
+    };
+  }
+
+  const bsRates = peerClean.map((s) => s.totalBackspaces / Math.max(1, s.totalTyped));
+  const avgBackspaceRate = bsRates.reduce((a, b) => a + b, 0) / bsRates.length;
+  const avgMajorDeletes =
+    peerClean.reduce((a, s) => a + s.majorDeletes, 0) / peerClean.length;
+  const avgAttempts =
+    peerClean.reduce((a, s) => a + s.numberAttempts, 0) / peerClean.length;
+  const hasStrongStruggleSample = peerClean.some(
+    (s) => s.numberAttempts >= 4 || s.majorDeletes >= 2 || s.totalBackspaces >= 50,
+  );
+
+  if (!hasStrongStruggleSample && peerClean.length < 2) {
+    return {
+      flagged: false,
+      summaryFa: null,
+      cleanSampleCount: peerClean.length,
+      avgBackspaceRate,
+      avgMajorDeletes,
+    };
+  }
+
+  const currentBsRate = current.totalTyped > 0 ? current.totalBackspaces / current.totalTyped : 0;
+  const flagged =
+    current.codeLines >= 18 &&
+    current.majorDeletes === 0 &&
+    current.structuralBacktracks <= 1 &&
+    (avgMajorDeletes >= 1.5 || avgAttempts >= 4) &&
+    avgBackspaceRate >= 0.16 &&
+    currentBsRate <= avgBackspaceRate * 0.65;
+
+  const avgBsPct = Math.round(avgBackspaceRate * 100);
+  const curBsPct = Math.round(currentBsRate * 100);
+  const avgDelRounded = Math.round(avgMajorDeletes * 10) / 10;
+
+  return {
+    flagged,
+    summaryFa: flagged
+      ? `در سوالات سالم خودش میانگین ${avgBsPct}٪ بک‌اسپیس و ${avgDelRounded} حذف بزرگ داشته، اما این کد ${current.codeLines}خطی را با ${curBsPct}٪ بک‌اسپیس و ۰ حذف ساختاری نوشته`
+      : null,
+    cleanSampleCount: peerClean.length,
+    avgBackspaceRate: Math.round(avgBackspaceRate * 1000) / 1000,
+    avgMajorDeletes: Math.round(avgMajorDeletes * 10) / 10,
+  };
+}
