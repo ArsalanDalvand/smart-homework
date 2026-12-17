@@ -1337,7 +1337,10 @@ async function executeAssessmentIntegrityRun({
   );
 
   // Track max similarity & shared-bug ONLY across non-suppressed pairs; guard containment on sparse matches.
-  const maxSimByKey = new Map<string, { sim: number; sharedBug: boolean }>();
+  const maxSimByKey = new Map<
+    string,
+    { sim: number; sharedBug: boolean; maxSharedFpCount: number }
+  >();
   for (const pair of analysis.pairs) {
     if (pair.is_suppressed) continue;
     const useContainment = pair.shared_fp_count >= 12 && pair.ast_similarity >= 55;
@@ -1347,11 +1350,15 @@ async function executeAssessmentIntegrityRun({
     for (const uid of [pair.user_id_a, pair.user_id_b]) {
       const key = `${pair.question_id}:${uid}`;
       const prev = maxSimByKey.get(key);
+      const nextMaxSharedFp = Math.max(prev?.maxSharedFpCount ?? 0, pair.shared_fp_count);
       if (!prev || sim > prev.sim) {
         maxSimByKey.set(key, {
           sim,
           sharedBug: (prev?.sharedBug ?? false) || pair.shared_bug_signal,
+          maxSharedFpCount: nextMaxSharedFp,
         });
+      } else if (nextMaxSharedFp > prev.maxSharedFpCount) {
+        prev.maxSharedFpCount = nextMaxSharedFp;
       }
     }
   }
@@ -1398,14 +1405,24 @@ async function executeAssessmentIntegrityRun({
     analysis.mass_convergence_alerts.map((a) => a.question_id),
   );
   const medianAstTokensByQuestion = new Map<string, number | null>();
+  const medianCodeLinesByQuestion = new Map<string, number | null>();
   for (const questionId of questionIds) {
-    const counts = Object.values(analysis.stylometry[questionId] ?? {})
+    const entries = Object.values(analysis.stylometry[questionId] ?? {});
+    const counts = entries
       .map((st) => st.ast_node_count)
+      .filter((n) => n > 0)
+      .sort((a, b) => a - b);
+    const lines = entries
+      .map((st) => st.code_lines)
       .filter((n) => n > 0)
       .sort((a, b) => a - b);
     medianAstTokensByQuestion.set(
       questionId,
       counts.length >= 6 ? counts[Math.floor(counts.length / 2)] : null,
+    );
+    medianCodeLinesByQuestion.set(
+      questionId,
+      lines.length >= 6 ? lines[Math.floor(lines.length / 2)] : null,
     );
   }
 
@@ -1533,6 +1550,22 @@ async function executeAssessmentIntegrityRun({
       mad: 0,
     };
 
+    const effectiveDisallowed = resolveEffectiveDisallowedConstructs(
+      moduleRow?.allowed_constructs_json ?? [],
+      moduleRow?.disallowed_constructs_json ?? [],
+      moduleRow?.question_construct_overrides_json[sub.question_id] ?? null,
+    );
+    const syllabusViolations = matchSyllabusViolations(
+      stylometry.construct_codes.map((code) => ({ code, line: 1 })),
+      effectiveDisallowed,
+    );
+
+    const selfCopyVerifiedClean =
+      totalPasted >= 60 &&
+      snapEvolution.prePassMaxNovelJump < 145 &&
+      totalTyped >= 350 &&
+      (terminalRuns >= 15 || snapEvolution.selfCopiedJumpChars >= 80);
+
     const scoring = computeStudentIntegrityScore({
       preset: scoringPreset,
       thresholdPct,
@@ -1551,8 +1584,12 @@ async function executeAssessmentIntegrityRun({
       postPassMaxSinglePaste,
       prePassMaxNovelJump: snapEvolution.prePassMaxNovelJump,
       postPassMaxNovelJump: snapEvolution.postPassMaxNovelJump,
+      selfCopiedJumpChars: snapEvolution.selfCopiedJumpChars,
       internalPasted,
       questionMedianAstTokens: medianAstTokensByQuestion.get(sub.question_id) ?? null,
+      questionMedianCodeLines: medianCodeLinesByQuestion.get(sub.question_id) ?? null,
+      maxSharedFpCount: simInfo?.maxSharedFpCount ?? 0,
+      syllabusViolationCount: syllabusViolations.length,
       totalBackspaces,
       totalUndos,
       totalCursorNavs,
@@ -1595,15 +1632,6 @@ async function executeAssessmentIntegrityRun({
       ? priorSigReview.submission_id !== sub.submission_id
       : false;
 
-    const effectiveDisallowed = resolveEffectiveDisallowedConstructs(
-      moduleRow?.allowed_constructs_json ?? [],
-      moduleRow?.disallowed_constructs_json ?? [],
-      moduleRow?.question_construct_overrides_json[sub.question_id] ?? null,
-    );
-    const syllabusViolations = matchSyllabusViolations(
-      stylometry.construct_codes.map((code) => ({ code, line: 1 })),
-      effectiveDisallowed,
-    );
     const craftEval = evaluateVerifiedCraftEligibility({
       submissionScore: sub.score,
       reviewStatus: sigReviewStatus,
@@ -1624,6 +1652,7 @@ async function executeAssessmentIntegrityRun({
       maxSnapshotJump,
       prePassMaxNovelJump: snapEvolution.prePassMaxNovelJump,
       postPassNovelDump,
+      selfCopyVerifiedClean,
       snapshotCount,
       unexplainedChars,
       activeSolveSeconds,
@@ -1672,6 +1701,9 @@ async function executeAssessmentIntegrityRun({
         post_pass_max_novel_jump: snapEvolution.postPassMaxNovelJump,
         post_pass_novel_dump: postPassNovelDump,
         self_copied_jump_chars: snapEvolution.selfCopiedJumpChars,
+        self_copy_verified_clean: selfCopyVerifiedClean,
+        max_shared_fp_count: simInfo?.maxSharedFpCount ?? 0,
+        syllabus_violations: syllabusViolations.map((sv) => ({ code: sv.code, label: sv.label })),
         internal_paste_chars: internalPasted,
         max_snapshot_jump: maxSnapshotJump,
         telemetry_missing: telemetryMissing,
@@ -2211,7 +2243,17 @@ export async function updateStudentSignalReview({
   reviewStatus: SignalReviewStatus;
   reviewerNotes: string | null;
   reviewerUserId: string;
-}): Promise<void> {
+}): Promise<{
+  id: string;
+  course_instance_id: string;
+  assessment_id: string;
+  question_id: string;
+  user_id: string;
+  review_status: string;
+  reviewer_notes: string | null;
+  craft_verified: boolean | null;
+  craft_ineligible_reason: string | null;
+} | null> {
   const prev = await sqldb.runInTransactionAsync(async () => {
     const existing = await sqldb.queryOptionalRow(
       sql.select_student_signal_by_id_for_audit,
@@ -2281,6 +2323,7 @@ export async function updateStudentSignalReview({
       }),
     );
 
+    let recalcCraft: { craftVerified: boolean; reasonCode: string | null } | null = null;
     if (recalcRow) {
       const pmParsed = z
         .object({
@@ -2290,6 +2333,7 @@ export async function updateStudentSignalReview({
           max_burst_paste_60s: z.number().optional(),
           pre_pass_max_novel_jump: z.number().optional(),
           post_pass_novel_dump: z.boolean().optional(),
+          self_copy_verified_clean: z.boolean().optional(),
           family_scores: z
             .object({
               provenance: z.number().optional(),
@@ -2338,11 +2382,13 @@ export async function updateStudentSignalReview({
         maxSnapshotJump: pm.max_snapshot_jump,
         prePassMaxNovelJump: pm.pre_pass_max_novel_jump,
         postPassNovelDump: pm.post_pass_novel_dump,
+        selfCopyVerifiedClean: pm.self_copy_verified_clean,
         snapshotCount: recalcRow.snapshot_count,
         unexplainedChars: recalcRow.unexplained_chars,
         activeSolveSeconds: recalcRow.active_solve_seconds,
         familyScores: pm.family_scores,
       });
+      recalcCraft = craftEval;
       await sqldb.execute(sql.update_signal_craft_status, {
         signal_id: signalId,
         assessment_id: assessmentId,
@@ -2368,7 +2414,13 @@ export async function updateStudentSignalReview({
       });
     }
 
-    return existing;
+    return existing
+      ? {
+          ...existing,
+          craft_verified: recalcCraft?.craftVerified ?? null,
+          craft_ineligible_reason: recalcCraft?.reasonCode ?? null,
+        }
+      : null;
   });
 
   if (prev) {
@@ -2377,6 +2429,7 @@ export async function updateStudentSignalReview({
       invalidateStudentGamificationCache(prev.course_instance_id, prev.user_id),
     ]);
   }
+  return prev;
 }
 
 export async function loadStudentExperienceFlag(userId: string, courseInstanceId: string) {

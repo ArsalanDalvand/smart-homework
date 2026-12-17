@@ -195,12 +195,60 @@ describe('computeStudentIntegrityScore', () => {
     const shortClean = computeStudentIntegrityScore(
       makeBaseInput({
         maxSimilarity: 100,
-        questionMedianAstTokens: 22,
+        questionMedianAstTokens: 60,
+        questionMedianCodeLines: 5,
         totalPasted: 0,
         totalTyped: 140,
       }),
     );
     expect(shortClean.familyScores.similarity).toBe(15);
     expect(shortClean.riskScore).toBeLessThan(15);
+    expect(shortClean.nextAction.code).not.toBe('pair_diff');
+  });
+
+  it('catches high-confidence clones on long problems and protects server-verified self-copying', () => {
+    const longClone = computeStudentIntegrityScore(
+      makeBaseInput({
+        maxSimilarity: 95.8,
+        maxSharedFpCount: 57,
+        questionMedianCodeLines: 35,
+        totalTyped: 587,
+        totalPasted: 0,
+        snapshotCount: 92,
+        terminalRuns: 0,
+        numberAttempts: 1,
+      }),
+    );
+    expect(longClone.factors.some((f) => f.code === 'high_confidence_clone')).toBe(true);
+    expect(longClone.riskScore).toBeGreaterThanOrEqual(45);
+    expect(longClone.nextAction.code).toBe('pair_diff');
+
+    const selfCopy = computeStudentIntegrityScore(
+      makeBaseInput({
+        totalTyped: 901,
+        totalPasted: 527,
+        maxSinglePaste: 203,
+        prePassMaxNovelJump: 73,
+        selfCopiedJumpChars: 239,
+        terminalRuns: 18,
+      }),
+    );
+    expect(selfCopy.riskScore).toBe(0);
+    expect(selfCopy.nextAction.code).toBe('kudos');
+
+    const syllabusOnly = computeStudentIntegrityScore(
+      makeBaseInput({
+        syllabusViolationCount: 1,
+      }),
+    );
+    expect(syllabusOnly.nextAction.code).not.toBe('kudos');
+
+    const lowRiskRefMatch = computeStudentIntegrityScore(
+      makeBaseInput({
+        solutionSimilarity: 100,
+      }),
+    );
+    expect(lowRiskRefMatch.riskScore).toBeLessThan(15);
+    expect(lowRiskRefMatch.nextAction.code).not.toBe('ref_diff');
   });
 });

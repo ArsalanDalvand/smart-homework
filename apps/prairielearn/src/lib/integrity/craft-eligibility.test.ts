@@ -171,6 +171,21 @@ describe('craft-eligibility', () => {
     );
 
     assert.equal(
+      evaluateVerifiedCraftEligibility(
+        baseValidInput({
+          codeLength: 550,
+          netCodeGrowth: 366,
+          totalTyped: 901,
+          totalPasted: 527,
+          maxSinglePaste: 203,
+          snapshotCount: 59,
+          selfCopyVerifiedClean: true,
+        }),
+      ).craftVerified,
+      true,
+    );
+
+    assert.equal(
       evaluateVerifiedCraftEligibility(baseValidInput({ foreignWatermarkCount: 1 })).reasonCode,
       'foreign_watermark',
     );

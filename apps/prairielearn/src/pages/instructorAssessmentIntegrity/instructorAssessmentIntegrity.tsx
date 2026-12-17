@@ -33,9 +33,9 @@ import {
   whitelistIntegrityPair,
 } from '../../lib/assessment-integrity.js';
 import { assetPath } from '../../lib/assets.js';
-import { QuestionConstructOverridesMapSchema } from '../../lib/integrity/syllabus-constructs.js';
 import { extractPageContext } from '../../lib/client/page-context.js';
 import { buildDeterministicBlindMap } from '../../lib/integrity-blind.shared.js';
+import { QuestionConstructOverridesMapSchema } from '../../lib/integrity/syllabus-constructs.js';
 import { formatJalaliFriendly } from '../../lib/jalali.js';
 
 import { InstructorAssessmentIntegrity } from './InstructorAssessmentIntegrity.html.js';
@@ -261,7 +261,9 @@ router.get(
       pageContext.course.display_timezone ||
       'Asia/Tehran';
     const blindMode = req.query.blind === '1' || req.query.blind === 'true';
-    const blindMap = blindMode ? buildDeterministicBlindMap([data.user_id_a, data.user_id_b]) : null;
+    const blindMap = blindMode
+      ? buildDeterministicBlindMap([data.user_id_a, data.user_id_b])
+      : null;
     const labelA = blindMap
       ? (blindMap.get(data.user_id_a) ?? 'دانشجوی اول')
       : `${data.name_a ?? data.uid_a} (${data.uid_a})`;
@@ -274,7 +276,8 @@ router.get(
       return code.split(/\r\n|\r|\n/).map((ln, i) => {
         const bg = mSet.has(i + 1) ? 'background:#fff3cd;' : '';
         return html`<div style="${bg}padding:0 4px;">
-          <span style="color:#6c757d;display:inline-block;width:32px;user-select:none;">${i + 1}</span
+          <span style="color:#6c757d;display:inline-block;width:32px;user-select:none;"
+            >${i + 1}</span
           >${ln || ' '}
         </div>`;
       });
@@ -369,8 +372,7 @@ router.get(
               </div>
               ${filesA.map((f, idx) => {
                 const matched =
-                  data.matched_lines.by_file?.a[f.name] ??
-                  (idx === 0 ? data.matched_lines.a : []);
+                  data.matched_lines.by_file?.a[f.name] ?? (idx === 0 ? data.matched_lines.a : []);
                 return html`
                   <div class="file-title" dir="ltr">${f.name}</div>
                   <pre>${renderLines(f.code, matched)}</pre>
@@ -384,8 +386,7 @@ router.get(
               </div>
               ${filesB.map((f, idx) => {
                 const matched =
-                  data.matched_lines.by_file?.b[f.name] ??
-                  (idx === 0 ? data.matched_lines.b : []);
+                  data.matched_lines.by_file?.b[f.name] ?? (idx === 0 ? data.matched_lines.b : []);
                 return html`
                   <div class="file-title" dir="ltr">${f.name}</div>
                   <pre>${renderLines(f.code, matched)}</pre>
@@ -549,18 +550,20 @@ router.get(
             توجه آموزشی: شاخص‌های خودکار تشابه و تله‌متری برای اولویت‌بندی بررسی هستند و پیش از تصمیم
             نهایی باید با دفاع شفاهی و تاریخچه نگارش ارزیابی شوند.
           </div>
-          ${patientZero
-            ? html`
-                <div class="pz-card">
-                  <strong>محتمل‌ترین مبدأ (Patient Zero):</strong>
-                  ${formatMemberName(patientZero.user_id, patientZero.name, patientZero.uid)} (
-                  ${formatMemberUid(patientZero.user_id, patientZero.uid)}) — ارسال در
-                  ${formatJalaliFriendly(patientZero.submitted_at, tz)} |
-                  ${patientZero.snapshots.length} اسنپ‌شات |
-                  ${patientZero.paste_events.length} رویداد Paste
-                </div>
-              `
-            : ''}
+          ${
+            patientZero
+              ? html`
+                  <div class="pz-card">
+                    <strong>محتمل‌ترین مبدأ (Patient Zero):</strong>
+                    ${formatMemberName(patientZero.user_id, patientZero.name, patientZero.uid)} (
+                    ${formatMemberUid(patientZero.user_id, patientZero.uid)}) — ارسال در
+                    ${formatJalaliFriendly(patientZero.submitted_at, tz)} |
+                    ${patientZero.snapshots.length} اسنپ‌شات | ${patientZero.paste_events.length}
+                    رویداد Paste
+                  </div>
+                `
+              : ''
+          }
           <h3>خط زمانی ارسال‌های خوشه</h3>
           <svg
             viewBox="0 0 ${svgW} ${svgH}"
@@ -592,7 +595,12 @@ router.get(
                     );
                     return html`<circle cx="${px}" cy="${y}" r="3.5" fill="#dc3545"></circle>`;
                   })}
-                  <circle cx="${x}" cy="${y}" r="5.5" fill="${isPz ? '#0d6efd' : '#198754'}"></circle>
+                  <circle
+                    cx="${x}"
+                    cy="${y}"
+                    r="5.5"
+                    fill="${isPz ? '#0d6efd' : '#198754'}"
+                  ></circle>
                 </g>
               `;
             })}
@@ -617,9 +625,11 @@ router.get(
                     <td>${formatJalaliFriendly(m.submitted_at, tz)}</td>
                     <td>${m.snapshots.length}</td>
                     <td>
-                      ${m.paste_events.length > 0
-                        ? m.paste_events.map((pe) => `${pe.pasted_chars} کاراکتر`).join('، ')
-                        : '۰'}
+                      ${
+                        m.paste_events.length > 0
+                          ? m.paste_events.map((pe) => `${pe.pasted_chars} کاراکتر`).join('، ')
+                          : '۰'
+                      }
                     </td>
                   </tr>
                 `,
@@ -780,7 +790,7 @@ router.post(
         throw new HttpStatusError(400, 'Invalid signal review payload');
       }
 
-      await updateStudentSignalReview({
+      const updated = await updateStudentSignalReview({
         signalId: parsed.data.signal_id,
         assessmentId: pageContext.assessment.id,
         reviewStatus: parsed.data.review_status,
@@ -788,7 +798,11 @@ router.post(
         reviewerUserId: pageContext.authz_data.authn_user.id,
       });
 
-      res.json({ ok: true });
+      res.json({
+        ok: true,
+        craft_verified: updated?.craft_verified ?? null,
+        craft_ineligible_reason: updated?.craft_ineligible_reason ?? null,
+      });
       return;
     }
 
@@ -957,8 +971,7 @@ router.post(
         typeof req.body.reason === 'string' && req.body.reason.trim()
           ? req.body.reason.trim().slice(0, 300)
           : 'همکاری مجاز (تأیید استاد)';
-      const scope =
-        req.body.scope === 'course_instance' ? 'course_instance' : 'assessment';
+      const scope = req.body.scope === 'course_instance' ? 'course_instance' : 'assessment';
       await whitelistIntegrityPair({
         assessmentId: pageContext.assessment.id,
         userIdA,

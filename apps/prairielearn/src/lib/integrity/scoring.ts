@@ -125,8 +125,12 @@ export interface StudentScoringInput {
   postPassMaxSinglePaste?: number;
   prePassMaxNovelJump?: number;
   postPassMaxNovelJump?: number;
+  selfCopiedJumpChars?: number;
   internalPasted: number;
   questionMedianAstTokens?: number | null;
+  questionMedianCodeLines?: number | null;
+  maxSharedFpCount?: number;
+  syllabusViolationCount?: number;
   totalBackspaces: number;
   totalUndos: number;
   totalCursorNavs: number;
@@ -292,11 +296,16 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
 
   // 2. Code Similarity (dampen standalone AST similarity on short canonical CS1 problems)
   const isShortProblemWithCleanTelemetry =
-    input.questionMedianAstTokens != null &&
-    input.questionMedianAstTokens < 35 &&
+    ((input.questionMedianCodeLines != null && input.questionMedianCodeLines <= 8) ||
+      (input.questionMedianAstTokens != null && input.questionMedianAstTokens < 75)) &&
     !input.sharedBug &&
     input.totalPasted < 60 &&
     (input.prePassMaxNovelJump ?? 0) < 150;
+
+  const isHighConfidenceClone =
+    input.maxSimilarity >= 90 &&
+    (input.maxSharedFpCount ?? 0) >= 25 &&
+    (input.questionMedianCodeLines ?? 0) >= 15;
 
   if (input.maxSimilarity >= 90) {
     addFactor(
@@ -313,6 +322,16 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
       `تشابه AST بالا (${input.maxSimilarity}٪)`,
       (isShortProblemWithCleanTelemetry ? 10 : 25) * mult.similarity,
       isShortProblemWithCleanTelemetry ? 'advisory' : 'medium',
+    );
+  }
+
+  if (isHighConfidenceClone) {
+    addFactor(
+      'similarity',
+      'high_confidence_clone',
+      `کلون ساختاری روی سوال طولانی (${input.maxSharedFpCount} اثرانگشت مشترک — احتمال رونویسی با تغییر نام متغیر)`,
+      15 * mult.similarity,
+      'critical',
     );
   }
 
@@ -367,8 +386,17 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
   // 3. Process & Input Integrity
   const totalExtInput = input.totalTyped + input.totalPasted;
   const pasteRatio = totalExtInput > 0 ? input.totalPasted / totalExtInput : 0;
+  const isHistoricalSelfCopyPaste =
+    mult.processPaste > 0 &&
+    input.totalPasted >= 60 &&
+    input.prePassMaxNovelJump != null &&
+    input.prePassMaxNovelJump < 145 &&
+    input.totalTyped >= 350 &&
+    (input.terminalRuns >= 15 || (input.selfCopiedJumpChars ?? 0) >= 80);
+
   const isNearTotalBlindPaste =
     mult.processPaste > 0 &&
+    !isHistoricalSelfCopyPaste &&
     input.totalPasted >= 250 &&
     input.maxSinglePaste >= 220 &&
     pasteRatio >= 0.85 &&
@@ -376,30 +404,61 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
     input.netCodeGrowth >= 180;
 
   if (mult.processPaste > 0) {
-    if (input.maxSinglePaste >= 120) {
-      addFactor(
-        'process',
-        'large_paste',
-        `Paste حجیم (${input.maxSinglePaste} کاراکتر)`,
-        32 * mult.processPaste,
-        'high',
-      );
-    } else if (input.maxBurstPaste60s >= 120) {
-      addFactor(
-        'process',
-        'burst_paste_60s',
-        `Paste تکه‌تکه (${input.maxBurstPaste60s} کاراکتر در ۶۰ ثانیه)`,
-        24 * mult.processPaste,
-        'high',
-      );
-    } else if (input.maxSinglePaste >= 60) {
-      addFactor(
-        'process',
-        'suspicious_paste',
-        `Paste مشکوک (${input.maxSinglePaste} کاراکتر)`,
-        18 * mult.processPaste,
-        'medium',
-      );
+    if (isHistoricalSelfCopyPaste) {
+      factors.push({
+        family: 'mitigating',
+        code: 'self_copy_paste_ignored',
+        label:
+          'Paste ثبت‌شده با جهش واقعی اسنپ‌شات سمت سرور مطابقت نداشت (احتمال کپی کد خود دانشجو یا ورودی تست)',
+        delta: 0,
+        severity: 'advisory',
+      });
+    } else {
+      if (input.maxSinglePaste >= 120) {
+        addFactor(
+          'process',
+          'large_paste',
+          `Paste حجیم (${input.maxSinglePaste} کاراکتر)`,
+          32 * mult.processPaste,
+          'high',
+        );
+      } else if (input.maxBurstPaste60s >= 120) {
+        addFactor(
+          'process',
+          'burst_paste_60s',
+          `Paste تکه‌تکه (${input.maxBurstPaste60s} کاراکتر در ۶۰ ثانیه)`,
+          24 * mult.processPaste,
+          'high',
+        );
+      } else if (input.maxSinglePaste >= 60) {
+        addFactor(
+          'process',
+          'suspicious_paste',
+          `Paste مشکوک (${input.maxSinglePaste} کاراکتر)`,
+          18 * mult.processPaste,
+          'medium',
+        );
+      }
+
+      if (totalExtInput > 0 && input.totalPasted >= 80 && pasteRatio >= 0.6) {
+        addFactor(
+          'process',
+          'high_paste_ratio',
+          `نسبت بالای Paste (${Math.round(pasteRatio * 100)}٪)`,
+          8 * mult.processPaste,
+          'low',
+        );
+      }
+
+      if (isNearTotalBlindPaste) {
+        addFactor(
+          'process',
+          'near_total_blind_paste',
+          `Paste تقریباً کامل کد (${Math.round(pasteRatio * 100)}٪ بدون تایپ تدریجی)`,
+          25 * mult.processPaste,
+          'critical',
+        );
+      }
     }
 
     if (input.unexplainedChars >= 300) {
@@ -417,26 +476,6 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
         `رشد کد بدون توضیح (${input.unexplainedChars} کاراکتر)`,
         14 * mult.processPaste,
         'medium',
-      );
-    }
-
-    if (totalExtInput > 0 && input.totalPasted >= 80 && pasteRatio >= 0.6) {
-      addFactor(
-        'process',
-        'high_paste_ratio',
-        `نسبت بالای Paste (${Math.round(pasteRatio * 100)}٪)`,
-        8 * mult.processPaste,
-        'low',
-      );
-    }
-
-    if (isNearTotalBlindPaste) {
-      addFactor(
-        'process',
-        'near_total_blind_paste',
-        `Paste تقریباً کامل کد (${Math.round(pasteRatio * 100)}٪ بدون تایپ تدریجی)`,
-        25 * mult.processPaste,
-        'critical',
       );
     }
 
@@ -468,7 +507,8 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
       input.passed &&
       input.snapshotCount <= 1 &&
       input.codeLen >= 120 &&
-      input.totalPasted >= 60
+      input.totalPasted >= 60 &&
+      !isHistoricalSelfCopyPaste
     ) {
       addFactor(
         'process',
@@ -650,11 +690,12 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
     }
   }
 
-  // Cap each family independently (allow near-total blind paste to escalate to High Risk)
+  // Cap each family independently (allow near-total blind paste & deep clones to escalate accurately)
   const processCap = isNearTotalBlindPaste ? 65 : FAMILY_CAPS.process;
+  const similarityCap = isHighConfidenceClone ? 50 : FAMILY_CAPS.similarity;
   const familyScores: Record<Exclude<EvidenceFamily, 'mitigating'>, number> = {
     provenance: Math.min(FAMILY_CAPS.provenance, familyRaw.provenance),
-    similarity: Math.min(FAMILY_CAPS.similarity, familyRaw.similarity),
+    similarity: Math.min(similarityCap, familyRaw.similarity),
     process: Math.min(processCap, familyRaw.process),
     ai_style: Math.min(FAMILY_CAPS.ai_style, familyRaw.ai_style),
     timing: Math.min(FAMILY_CAPS.timing, familyRaw.timing),
@@ -686,10 +727,11 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
   const hasHardNegative =
     familyScores.provenance > 0 ||
     isNearTotalBlindPaste ||
-    input.maxSinglePaste >= 120 ||
-    input.maxBurstPaste60s >= 120 ||
+    isHighConfidenceClone ||
+    (!isHistoricalSelfCopyPaste && input.maxSinglePaste >= 120) ||
+    (!isHistoricalSelfCopyPaste && input.maxBurstPaste60s >= 120) ||
     input.unexplainedChars >= 200 ||
-    (input.maxSimilarity >= 90 && input.totalPasted >= 60);
+    (input.maxSimilarity >= 90 && input.totalPasted >= 60 && !isHistoricalSelfCopyPaste);
 
   if (!hasHardNegative && riskScore > 0) {
     let credit = 0;
@@ -806,12 +848,17 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
     });
   } else {
     const details: string[] = [];
-    const pasteDed = Math.min(55, Math.round(input.totalPasted / 5));
-    const burstDed = input.maxBurstPaste60s >= 120 ? 15 : 0;
+    const pasteDed = isHistoricalSelfCopyPaste
+      ? 0
+      : Math.min(55, Math.round(input.totalPasted / 5));
+    const burstDed = !isHistoricalSelfCopyPaste && input.maxBurstPaste60s >= 120 ? 15 : 0;
     const gapDed = Math.min(45, Math.round(input.unexplainedChars / 6));
     if (pasteDed > 0) details.push(`Paste خارجی ${input.totalPasted} کاراکتر (-${pasteDed})`);
     if (burstDed > 0) details.push(`Burst 60s: ${input.maxBurstPaste60s} کاراکتر (-${burstDed})`);
     if (gapDed > 0) details.push(`رشد بدون توضیح ${input.unexplainedChars} کاراکتر (-${gapDed})`);
+    if (isHistoricalSelfCopyPaste && details.length === 0) {
+      details.push('کپی کد خود/تست با جهش اسنپ‌شات کم تطابق دارد (بدون جریمه)');
+    }
     if (details.length === 0) details.push('انطباق کامل تایپ و اسنپ‌شات‌ها');
     const score = Math.max(0, Math.min(100, 100 - pasteDed - burstDed - gapDed));
     axes.push({
@@ -861,20 +908,33 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
   };
   if (input.foreignWatermarkUids.length > 0) {
     nextAction = { code: 'watermark', label: 'بررسی فوری واترمارک', variant: 'danger' };
-  } else if (input.maxSimilarity >= input.thresholdPct) {
+  } else if (isNearTotalBlindPaste && riskScore >= 65) {
+    nextAction = { code: 'replay', label: 'بازپخش جهش + دفاع شفاهی', variant: 'danger' };
+  } else if (
+    input.maxSimilarity >= input.thresholdPct &&
+    (!isShortProblemWithCleanTelemetry || riskScore >= 30)
+  ) {
     nextAction = { code: 'pair_diff', label: 'مقایسه دوطرفه با هم‌کلاسی', variant: 'danger' };
   } else if (
     input.workspaceId &&
-    (input.maxSinglePaste >= 80 || input.maxBurstPaste60s >= 120 || input.unexplainedChars >= 160)
+    !isHistoricalSelfCopyPaste &&
+    (input.maxSinglePaste >= 80 ||
+      input.maxBurstPaste60s >= 120 ||
+      input.unexplainedChars >= 160 ||
+      ((input.postPassMaxNovelJump ?? 0) >= 180 && (input.postPassMaxSinglePaste ?? 0) >= 160))
   ) {
     nextAction = { code: 'replay', label: 'مشاهده جهش در بازپخش', variant: 'warning' };
-  } else if (input.aiCanarySimilarity >= input.thresholdPct || input.solutionSimilarity >= 90) {
+  } else if (
+    input.aiCanarySimilarity >= input.thresholdPct ||
+    (input.solutionSimilarity >= 90 && riskScore >= 25)
+  ) {
     nextAction = { code: 'ref_diff', label: 'مقایسه با مرجع/قناری AI', variant: 'warning' };
   } else if (riskScore >= 35) {
     nextAction = { code: 'oral_defense', label: 'دفاع شفاهی ۲دقیقه‌ای', variant: 'info' };
   } else if (
     riskScore < 20 &&
     input.passed &&
+    (input.syllabusViolationCount ?? 0) === 0 &&
     axes.every((a) => a.status === 'good' || a.status === 'na')
   ) {
     nextAction = { code: 'kudos', label: 'کاندیدای Clean Code', variant: 'success' };

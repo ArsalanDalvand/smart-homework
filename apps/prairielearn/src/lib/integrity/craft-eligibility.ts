@@ -47,6 +47,7 @@ export interface CraftEligibilityInput {
   maxSnapshotJump?: number;
   prePassMaxNovelJump?: number;
   postPassNovelDump?: boolean;
+  selfCopyVerifiedClean?: boolean;
   snapshotCount: number;
   unexplainedChars: number;
   activeSolveSeconds: number | null;
@@ -99,12 +100,13 @@ export function evaluateVerifiedCraftEligibility(
       input.netCodeGrowth > 0 ? input.netCodeGrowth : Math.max(0, input.codeLength);
 
     const maxPaste = Math.max(40, Math.round(Math.max(authoredLen, input.totalTyped) * 0.3));
-    if (
-      input.totalPasted > maxPaste ||
-      input.maxSinglePaste >= 60 ||
-      (input.maxBurstPaste60s ?? 0) >= 100 ||
-      input.postPassNovelDump === true
-    ) {
+    const pasteFlagged =
+      input.postPassNovelDump === true ||
+      (!input.selfCopyVerifiedClean &&
+        (input.totalPasted > maxPaste ||
+          input.maxSinglePaste >= 60 ||
+          (input.maxBurstPaste60s ?? 0) >= 100));
+    if (pasteFlagged) {
       return { craftVerified: false, reasonCode: 'high_paste' };
     }
 
