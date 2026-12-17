@@ -1193,8 +1193,20 @@ html[data-surface='student'][data-bs-theme='dark'] .bg-white {
   color: var(--sh-ink) !important;
 }
 
-html[data-surface='student'][data-bs-theme='dark'] .text-dark {
+html[data-surface='student'][data-bs-theme='dark']
+  .text-dark:not(.bg-warning):not(.bg-info):not(.btn-warning):not(.btn-info):not(
+    .text-bg-warning
+  ):not(.text-bg-info) {
   color: var(--sh-ink) !important;
+}
+
+html[data-surface='student'][data-bs-theme='dark'] .badge.bg-warning,
+html[data-surface='student'][data-bs-theme='dark'] .btn-warning,
+html[data-surface='student'][data-bs-theme='dark'] .text-bg-warning,
+html[data-surface='student'][data-bs-theme='dark'] .badge.bg-info,
+html[data-surface='student'][data-bs-theme='dark'] .btn-info,
+html[data-surface='student'][data-bs-theme='dark'] .text-bg-info {
+  color: #111827 !important;
 }
 
 html[data-surface='student'][data-bs-theme='dark'] .table-light {

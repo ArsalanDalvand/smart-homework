@@ -1,3 +1,5 @@
+import { type CollusionRoleEvidence, formatCollusionTimeGapFa } from './collusion-heuristics.js';
+
 export interface StaffMatchedPeerInput {
   pairId: string;
   peerName: string;
@@ -38,12 +40,29 @@ export interface StaffCaseSummaryInput {
   processMetrics?: Record<string, unknown>;
   driftScore?: number;
   matchedPeers?: StaffMatchedPeerInput[];
+  collusionPeerNameResolved?: string | null;
+}
+
+export interface StaffCollusionRoleSummary {
+  role: 'probable_source' | 'probable_copier' | 'shared_external_source' | 'ambiguous';
+  confidence: 'high' | 'medium' | 'low';
+  badgeLabelFa: string;
+  badgeTone: 'copier' | 'source' | 'danger' | 'warning';
+  peerName: string | null;
+  peerUserId: string | null;
+  timeDeltaLabelFa: string | null;
+  copiedByCount: number;
+  authorshipScoreSelf: number;
+  authorshipScorePeer: number;
+  reasonsFa: string[];
+  scoreImpactFa: string;
 }
 
 export interface StaffCaseSummary {
   headlineFa: string;
   whatToCheckSteps: string[];
   verdictGuideFa: string;
+  collusionRoleSummary: StaffCollusionRoleSummary | null;
   topPeer: {
     pairId: string;
     peerName: string;
@@ -106,6 +125,134 @@ function toPersianNum(value: number): string {
   return Math.round(value).toLocaleString('fa-IR', { useGrouping: false });
 }
 
+function readCollusionRole(obj: Record<string, unknown> | undefined): CollusionRoleEvidence | null {
+  const raw = obj?.collusion_role;
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (
+    r.role !== 'probable_source' &&
+    r.role !== 'probable_copier' &&
+    r.role !== 'shared_external_source' &&
+    r.role !== 'ambiguous'
+  ) {
+    return null;
+  }
+  const conf = r.confidence === 'high' || r.confidence === 'medium' ? r.confidence : 'low';
+  const reasons = Array.isArray(r.reasons_fa)
+    ? r.reasons_fa.filter((x): x is string => typeof x === 'string')
+    : [];
+  return {
+    role: r.role,
+    confidence: conf,
+    peer_user_id: typeof r.peer_user_id === 'string' ? r.peer_user_id : null,
+    peer_uid: typeof r.peer_uid === 'string' ? r.peer_uid : null,
+    peer_name: typeof r.peer_name === 'string' ? r.peer_name : null,
+    ast_similarity: typeof r.ast_similarity === 'number' ? r.ast_similarity : 0,
+    containment: typeof r.containment === 'number' ? r.containment : 0,
+    shared_fp_count: typeof r.shared_fp_count === 'number' ? r.shared_fp_count : 0,
+    time_delta_seconds: typeof r.time_delta_seconds === 'number' ? r.time_delta_seconds : null,
+    authorship_score_self:
+      typeof r.authorship_score_self === 'number' ? r.authorship_score_self : 0,
+    authorship_score_peer:
+      typeof r.authorship_score_peer === 'number' ? r.authorship_score_peer : 0,
+    copied_by_count: typeof r.copied_by_count === 'number' ? r.copied_by_count : 0,
+    reasons_fa: reasons,
+  };
+}
+
+function formatRoleTimeDeltaFa(timeDeltaSeconds: number | null): string | null {
+  if (timeDeltaSeconds == null || Math.abs(timeDeltaSeconds) < 60) return null;
+  const formatted = formatCollusionTimeGapFa(Math.abs(timeDeltaSeconds));
+  return timeDeltaSeconds < 0 ? `${formatted} زودتر` : `${formatted} دیرتر`;
+}
+
+function buildCollusionRoleSummary(
+  roleEv: CollusionRoleEvidence | null,
+  input: StaffCaseSummaryInput,
+): StaffCollusionRoleSummary | null {
+  if (!roleEv || roleEv.role === 'none') return null;
+
+  const peerName =
+    input.collusionPeerNameResolved ??
+    roleEv.peer_name ??
+    roleEv.peer_uid ??
+    (roleEv.peer_user_id ? `دانشجو #${roleEv.peer_user_id}` : null);
+  const timeDeltaLabelFa = formatRoleTimeDeltaFa(roleEv.time_delta_seconds);
+
+  if (roleEv.role === 'probable_copier') {
+    const plusPts = roleEv.confidence === 'high' ? '۱۵' : '۱۰';
+    const badgeLabelFa =
+      roleEv.confidence === 'high' ? 'کپی‌کننده احتمالی' : 'احتمال کپی‌کننده (متوسط)';
+    return {
+      role: 'probable_copier',
+      confidence: roleEv.confidence,
+      badgeLabelFa,
+      badgeTone: 'copier',
+      peerName,
+      peerUserId: roleEv.peer_user_id,
+      timeDeltaLabelFa,
+      copiedByCount: 0,
+      authorshipScoreSelf: roleEv.authorship_score_self,
+      authorshipScorePeer: roleEv.authorship_score_peer,
+      reasonsFa: roleEv.reasons_fa,
+      scoreImpactFa: `+${plusPts} امتیاز تشدید کپی‌کننده و تعلیق نشان VS Code تا بررسی TA`,
+    };
+  }
+
+  if (roleEv.role === 'probable_source') {
+    const pctText = roleEv.confidence === 'high' ? '۶۰٪' : '۴۰٪';
+    const copiedSuffix =
+      roleEv.copied_by_count > 1 ? ` (منبع برای ${toPersianNum(roleEv.copied_by_count)} نفر)` : '';
+    return {
+      role: 'probable_source',
+      confidence: roleEv.confidence,
+      badgeLabelFa: `نویسنده / منبع احتمالی${copiedSuffix}`,
+      badgeTone: 'source',
+      peerName,
+      peerUserId: roleEv.peer_user_id,
+      timeDeltaLabelFa,
+      copiedByCount: roleEv.copied_by_count,
+      authorshipScoreSelf: roleEv.authorship_score_self,
+      authorshipScorePeer: roleEv.authorship_score_peer,
+      reasonsFa: roleEv.reasons_fa,
+      scoreImpactFa: `تعدیل ${pctText} از جریمه تشابه و حذف جریمه کلون؛ فقط فرآیند اختصاصی خودش محاسبه می‌شود.`,
+    };
+  }
+
+  if (roleEv.role === 'shared_external_source') {
+    return {
+      role: 'shared_external_source',
+      confidence: roleEv.confidence,
+      badgeLabelFa: 'منبع خارجی / AI مشترک',
+      badgeTone: 'danger',
+      peerName,
+      peerUserId: roleEv.peer_user_id,
+      timeDeltaLabelFa,
+      copiedByCount: 0,
+      authorshipScoreSelf: roleEv.authorship_score_self,
+      authorshipScorePeer: roleEv.authorship_score_peer,
+      reasonsFa: roleEv.reasons_fa,
+      scoreImpactFa:
+        '+۸ امتیاز تشدید منبع خارجی مشترک (هر دو طرف Paste/جهش دارند — بدون تخفیف منبع)',
+    };
+  }
+
+  return {
+    role: 'ambiguous',
+    confidence: 'low',
+    badgeLabelFa: 'جهت نامشخص (نیازمند بررسی)',
+    badgeTone: 'warning',
+    peerName,
+    peerUserId: roleEv.peer_user_id,
+    timeDeltaLabelFa,
+    copiedByCount: 0,
+    authorshipScoreSelf: roleEv.authorship_score_self,
+    authorshipScorePeer: roleEv.authorship_score_peer,
+    reasonsFa: roleEv.reasons_fa,
+    scoreImpactFa: 'تفاوت جهت قطعی نبود؛ امتیاز تشابه متعادل اعمال شده و تشخیص منبع با TA است.',
+  };
+}
+
 /**
  * Produces plain-Persian, non-jargon triage guidance for TAs (including new or amateur reviewers)
  * explaining what actually happened in a submission, exact inspection steps, and verdict criteria.
@@ -122,6 +269,8 @@ export function buildStaffCaseSummary(input: StaffCaseSummaryInput): StaffCaseSu
   const syllabusViolations = readSyllabusViolations(pm);
   const driftDetails = readStringArray(pm, 'drift_details');
   const factorCodes = new Set(input.factorCodes ?? []);
+  const rawRole = readCollusionRole(pm);
+  const collusionRoleSummary = buildCollusionRoleSummary(rawRole, input);
 
   const peers = [...(input.matchedPeers ?? [])].sort(
     (a, b) => b.astSimilarity - a.astSimilarity || b.sharedFpCount - a.sharedFpCount,
@@ -166,6 +315,16 @@ export function buildStaffCaseSummary(input: StaffCaseSummaryInput): StaffCaseSu
     );
     verdictGuideFa =
       'وجود ردپای مخفی فایل شخص دیگر مدرک مستقیم انتقال فایل است؛ اگر توضیح موجهی در دفاع شفاهی ارائه نشد «تأیید تخلف» را ثبت کنید.';
+  } else if (collusionRoleSummary?.role === 'shared_external_source') {
+    const peerLabel = collusionRoleSummary.peerName ?? 'هم‌کلاسی';
+    headlineFa = `احتمال کپی هر دو دانشجو از یک منبع خارجی یا AI مشترک: شباهت ${toPersianNum(rawRole?.ast_similarity ?? input.maxSimilarity)}٪ با «${peerLabel}» همراه با Paste حجیم یا جهش یکجای کد (بدون تخفیف منبع).`;
+    whatToCheckSteps.push(
+      `۱. روی «مقایسه با ${peerLabel}» کلیک کنید و شباهت ساختار را بررسی نمایید.`,
+      '۲. با «بازپخش» لحظه Paste/جهش کد را ببینید و «مرجع/AI» را هم چک کنید.',
+      '۳. از هر دو دانشجو در «دفاع شفاهی» منطق خط‌به‌خط کد را بپرسید.',
+    );
+    verdictGuideFa =
+      'وقتی هر دو ارسال با وجود تشابه بالا، خودشان Paste یا جهش مشکوک دارند، هیچ‌کدام منبع اصیل نیستند و احتمال استفاده مشترک از کد بیرونی یا AI بالاست.';
   } else if (isBlindPaste) {
     headlineFa = `تقریباً کل کد قبل از قبولی یکجا Paste شده است (${toPersianNum(pasteRatioPct)}٪ Paste؛ فقط ${toPersianNum(input.totalTypedChars)} حرف تایپ واقعی و جهش ${toPersianNum(prePassNovelJump)} کاراکتری روی سرور).`;
     whatToCheckSteps.push(
@@ -179,6 +338,52 @@ export function buildStaffCaseSummary(input: StaffCaseSummaryInput): StaffCaseSu
     );
     verdictGuideFa =
       'وقتی هم کلاینت Paste بالای ۹۰٪ ثبت کرده و هم روی سرور یک بلوک بزرگ ناگهانی ظاهر شده، به احتمال زیاد کد از بیرون (AI یا فرد دیگر) آماده و کپی شده است؛ در صورت ناتوانی در توضیح کد، «تأیید تخلف» یا حداقل «دعوت به دفاع شفاهی» بزنید.';
+  } else if (collusionRoleSummary?.role === 'probable_copier') {
+    const peerLabel = collusionRoleSummary.peerName ?? topPeer?.peerName ?? 'منبع';
+    const timeNote = collusionRoleSummary.timeDeltaLabelFa
+      ? `ارسال ${collusionRoleSummary.timeDeltaLabelFa} از منبع`
+      : 'ارسال پس از منبع';
+    const simPct = rawRole?.ast_similarity ?? topPeer?.astSimilarity ?? input.maxSimilarity;
+    const sharedFp = rawRole?.shared_fp_count ?? topPeer?.sharedFpCount ?? 0;
+    const extraProcess =
+      input.totalPastedChars === 0
+        ? prePassNovelJump >= 120
+          ? ` — بدون Paste و با جهش ${toPersianNum(prePassNovelJump)} کاراکتری روی سرور`
+          : ' — احتمال رونویسی دستی و تغییر نام متغیرها'
+        : ` — همراه با ${toPersianNum(input.totalPastedChars)} کاراکتر Paste`;
+    headlineFa = `احتمال کپی یا رونویسی از «${peerLabel}» (${timeNote}، ${simPct}٪ شباهت ساختاری / ${toPersianNum(sharedFp)} قطعه مشترک${extraProcess}).`;
+    whatToCheckSteps.push(
+      `۱. روی «مقایسه با ${peerLabel}» کلیک کنید و ترتیب شرط‌ها و منطق را کنار هم ببینید (تغییر نام متغیرها بدون تغییر ساختار خیلی رایج است).`,
+      '۲. در «بازپخش» بررسی کنید کد چطور و با چه سرعتی نوشته شده یا آیا بدون دیباگ یک‌ضرب اصلاح شده است.',
+      '۳. با «دفاع شفاهی» ۲ سوال از منطق کد بپرسید؛ اگر توضیح قانع‌کننده نداشت، تخلف کپی‌کننده محرز است.',
+    );
+    verdictGuideFa =
+      'با توجه به زمان دیرتر ارسال و ضعف شواهد نگارش/جهش ناگهانی در برابر منبع، احتمال کپی‌کننده بودن این دانشجو بالاست؛ در مقایسه کد و دفاع شفاهی این فرد باید پاسخ‌گوی اول باشد.';
+  } else if (collusionRoleSummary?.role === 'probable_source') {
+    const peerLabel = collusionRoleSummary.peerName ?? topPeer?.peerName ?? 'هم‌کلاسی';
+    const timeNote = collusionRoleSummary.timeDeltaLabelFa
+      ? ` (ارسال ${collusionRoleSummary.timeDeltaLabelFa})`
+      : '';
+    const ownProcessNote = postPassNovelDump
+      ? ` توجه: پس از قبولی یک بلوک ${toPersianNum(postPassMaxSinglePaste)} کاراکتری جدید Paste شده که مستقل از کپی بررسی می‌شود.`
+      : input.totalPastedChars >= 120 && !selfCopyVerifiedClean
+        ? ` توجه: در پرونده خودش ${toPersianNum(input.totalPastedChars)} کاراکتر Paste خارجی نیز ثبت شده است.`
+        : '';
+    const fpCount = rawRole?.shared_fp_count ?? topPeer?.sharedFpCount ?? 0;
+    headlineFa = `احتمالاً نویسنده و منبع اولیه در تشابه با «${peerLabel}» است${timeNote} (${toPersianNum(input.snapshotCount)} اسنپ‌شات، ${toPersianNum(input.terminalRuns)} اجرای ترمینال، ${toPersianNum(fpCount)} قطعه مشترک) — جریمه تشابه تعدیل شده است.${ownProcessNote}`;
+    whatToCheckSteps.push(
+      `۱. «مقایسه با ${peerLabel}» را صرفاً برای بررسی احتمال اشتراک‌گذاری عمدی کد باز کنید.`,
+      ...(postPassNovelDump || input.totalPastedChars >= 120
+        ? [
+            '۲. چون Paste یا جایگزینی بعد از قبولی در پرونده خودش ثبت شده، حتماً «بازپخش» را هم چک کنید.',
+          ]
+        : [
+            '۲. تاریخچه نگارش این دانشجو زودتر و قوی‌تر است؛ برای او سخت‌گیری کپی‌کننده اعمال نمی‌شود مگر اشتراک‌گذاری آگاهانه محرز شود.',
+          ]),
+      '۳. در گفت‌وگوی کوتاه بپرسید آیا فایل را برای هم‌کلاسی ارسال کرده یا کدش بدون اطلاع برداشته شده است.',
+    );
+    verdictGuideFa =
+      'نویسنده اصلی نباید جریمه برابر با کپی‌کننده بگیرد؛ اگر شواهد خودش سالم است و کد را عمداً پخش نکرده، «تبرئه» یا یادداشت منبع بزنید (فقط اگر خود فرد هم Paste غیرمجاز پس از قبولی دارد طبق آن تصمیم بگیرید).';
   } else if (isClone && topPeer) {
     const postNote = postPassNovelDump
       ? ` و پس از قبولی هم ${toPersianNum(postPassMaxSinglePaste)} کاراکتر جایگزین کرده`
@@ -294,6 +499,7 @@ export function buildStaffCaseSummary(input: StaffCaseSummaryInput): StaffCaseSu
     headlineFa,
     whatToCheckSteps,
     verdictGuideFa,
+    collusionRoleSummary,
     topPeer,
     telemetrySummary: {
       prePassPaste: input.totalPastedChars,

@@ -1,3 +1,4 @@
+import { type CollusionRoleEvidence, formatCollusionTimeGapFa } from './collusion-heuristics.js';
 import { evaluateLinearTranscription } from './telemetry-heuristics.js';
 
 export const SCORING_VERSION = 2;
@@ -144,6 +145,7 @@ export interface StudentScoringInput {
   cohortSolveStats: ActiveSolveCohortStats;
   maxSimilarity: number;
   sharedBug: boolean;
+  collusionRole?: CollusionRoleEvidence | null;
   solutionSimilarity: number;
   solutionIdJaccard: number;
   aiCanarySimilarity: number;
@@ -302,6 +304,9 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
     input.totalPasted < 60 &&
     (input.prePassMaxNovelJump ?? 0) < 150;
 
+  const role = input.collusionRole?.role ?? 'none';
+  const roleConf = input.collusionRole?.confidence ?? 'low';
+
   const isHighConfidenceClone =
     input.maxSimilarity >= 90 &&
     (input.maxSharedFpCount ?? 0) >= 25 &&
@@ -325,7 +330,7 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
     );
   }
 
-  if (isHighConfidenceClone) {
+  if (isHighConfidenceClone && role !== 'probable_source') {
     addFactor(
       'similarity',
       'high_confidence_clone',
@@ -342,6 +347,44 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
       'اشتراک خطای نادر قبلی با هم‌کلاسی',
       10 * mult.similarity,
       'medium',
+    );
+  }
+
+  if (role === 'probable_copier' && mult.similarity > 0) {
+    const delta = roleConf === 'high' ? 15 : 10;
+    const gapNote =
+      input.collusionRole?.time_delta_seconds != null && input.collusionRole.time_delta_seconds > 0
+        ? `ارسال ${formatCollusionTimeGapFa(input.collusionRole.time_delta_seconds)} دیرتر از منبع`
+        : 'الگوی کپی‌کننده نسبت به منبع';
+    addFactor(
+      'similarity',
+      'collusion_probable_copier',
+      `کپی‌کننده / گیرنده احتمالی در جفت تشابه (${gapNote})`,
+      delta * mult.similarity,
+      roleConf === 'high' ? 'critical' : 'high',
+    );
+  } else if (role === 'probable_source' && familyRaw.similarity > 0) {
+    const discountRatio = roleConf === 'high' ? 0.6 : 0.4;
+    const discount = Math.round(familyRaw.similarity * discountRatio);
+    familyRaw.similarity = Math.max(0, familyRaw.similarity - discount);
+    const gapNote =
+      input.collusionRole?.time_delta_seconds != null && input.collusionRole.time_delta_seconds < 0
+        ? `ارسال ${formatCollusionTimeGapFa(Math.abs(input.collusionRole.time_delta_seconds))} زودتر`
+        : 'تاریخچه نگارش قوی‌تر';
+    factors.push({
+      family: 'mitigating',
+      code: 'collusion_probable_source',
+      label: `نویسنده / منبع احتمالی (${gapNote} — تعدیل جریمه تشابه؛ بررسی احتمال اشتراک‌گذاری)`,
+      delta: -discount,
+      severity: 'mitigating',
+    });
+  } else if (role === 'shared_external_source' && mult.similarity > 0) {
+    addFactor(
+      'similarity',
+      'collusion_shared_external_source',
+      'احتمال استفاده مشترک از منبع خارجی/AI (هر دو طرف Paste/جهش دارند)',
+      8 * mult.similarity,
+      'high',
     );
   }
 
@@ -690,9 +733,17 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
     }
   }
 
-  // Cap each family independently (allow near-total blind paste & deep clones to escalate accurately)
+  // Cap each family independently (allow near-total blind paste & deep copier clones to escalate accurately)
+  const isHighConfidenceCopier = role === 'probable_copier' && roleConf === 'high';
+  const isHighConfidenceCopierClone = isHighConfidenceClone && isHighConfidenceCopier;
   const processCap = isNearTotalBlindPaste ? 65 : FAMILY_CAPS.process;
-  const similarityCap = isHighConfidenceClone ? 50 : FAMILY_CAPS.similarity;
+  const similarityCap = isHighConfidenceCopierClone
+    ? 65
+    : isHighConfidenceCopier
+      ? 55
+      : isHighConfidenceClone
+        ? 50
+        : FAMILY_CAPS.similarity;
   const familyScores: Record<Exclude<EvidenceFamily, 'mitigating'>, number> = {
     provenance: Math.min(FAMILY_CAPS.provenance, familyRaw.provenance),
     similarity: Math.min(similarityCap, familyRaw.similarity),
@@ -708,7 +759,7 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
     familyScores.ai_style +
     familyScores.timing;
 
-  // Corroboration Gate: High Risk (>= 65) requires hard proof (watermark / blind paste) OR >= 2 independent families
+  // Corroboration Gate: High Risk (>= 65) requires hard proof (watermark / blind paste / high-confidence copier clone) OR >= 2 independent families
   const activeFamilies = (
     Object.entries(familyScores) as [Exclude<EvidenceFamily, 'mitigating'>, number][]
   ).filter(([, v]) => v >= 12);
@@ -717,6 +768,7 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
   if (
     familyScores.provenance === 0 &&
     !isNearTotalBlindPaste &&
+    !isHighConfidenceCopierClone &&
     activeFamilies.length <= 1 &&
     riskScore > SINGLE_FAMILY_CAP
   ) {
@@ -727,7 +779,9 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
   const hasHardNegative =
     familyScores.provenance > 0 ||
     isNearTotalBlindPaste ||
-    isHighConfidenceClone ||
+    (isHighConfidenceClone && role !== 'probable_source') ||
+    isHighConfidenceCopier ||
+    role === 'shared_external_source' ||
     (!isHistoricalSelfCopyPaste && input.maxSinglePaste >= 120) ||
     (!isHistoricalSelfCopyPaste && input.maxBurstPaste60s >= 120) ||
     input.unexplainedChars >= 200 ||
@@ -881,11 +935,23 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
       effectiveCross,
       effectiveSol,
     );
-    const simDed = Math.round(maxCodeSim * 0.65);
+    const isProbableSourceOnly =
+      role === 'probable_source' &&
+      input.aiCanarySimilarity < input.thresholdPct &&
+      effectiveCross < input.thresholdPct;
+    const simDed = isProbableSourceOnly
+      ? Math.round(maxCodeSim * 0.25)
+      : Math.round(maxCodeSim * 0.65);
     const aiDed = Math.min(25, Math.round(weightedAiPoints));
     const driftDed = input.driftScore >= 45 ? Math.min(15, Math.round(input.driftScore * 0.2)) : 0;
     const wmDed = input.foreignWatermarkUids.length > 0 ? 50 : 0;
-    if (simDed > 0) details.push(`بیشینه تشابه ${maxCodeSim}٪ (-${simDed})`);
+    if (simDed > 0) {
+      details.push(
+        isProbableSourceOnly
+          ? `منبع احتمالی در تشابه ${maxCodeSim}٪ (کسر تعدیل‌شده -${simDed})`
+          : `بیشینه تشابه ${maxCodeSim}٪ (-${simDed})`,
+      );
+    }
     if (aiDed > 0) details.push(`سیگنال AI (-${aiDed})`);
     if (driftDed > 0) details.push(`انحراف سبک (-${driftDed})`);
     if (wmDed > 0) details.push('واترمارک خارجی (-۵۰)');
@@ -908,8 +974,22 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
   };
   if (input.foreignWatermarkUids.length > 0) {
     nextAction = { code: 'watermark', label: 'بررسی فوری واترمارک', variant: 'danger' };
+  } else if (role === 'shared_external_source') {
+    nextAction = { code: 'replay', label: 'بررسی منبع خارجی مشترک / AI', variant: 'danger' };
   } else if (isNearTotalBlindPaste && riskScore >= 65) {
     nextAction = { code: 'replay', label: 'بازپخش جهش + دفاع شفاهی', variant: 'danger' };
+  } else if (role === 'probable_copier') {
+    nextAction = { code: 'pair_diff', label: 'مقایسه با منبع + دفاع شفاهی', variant: 'danger' };
+  } else if (role === 'probable_source') {
+    if (familyScores.process >= 25 && input.workspaceId) {
+      nextAction = {
+        code: 'replay',
+        label: 'بازپخش فرآیند + بررسی اشتراک‌گذاری',
+        variant: 'warning',
+      };
+    } else {
+      nextAction = { code: 'pair_diff', label: 'بررسی احتمال اشتراک‌گذاری کد', variant: 'info' };
+    }
   } else if (
     input.maxSimilarity >= input.thresholdPct &&
     (!isShortProblemWithCleanTelemetry || riskScore >= 30)

@@ -128,4 +128,129 @@ describe('staff-summary', () => {
     assert.isTrue(shortClean.headlineFa.includes('سوال کوتاه'));
     assert.isTrue(shortClean.verdictGuideFa.includes('طبیعی'));
   });
+
+  it('produces clear asymmetric TA summaries for probable_copier, probable_source, and shared_external_source', () => {
+    const copierSummary = buildStaffCaseSummary({
+      riskScore: 65,
+      submissionScore: 1,
+      craftVerified: false,
+      craftIneligibleReason: 'corroborated_risk',
+      totalTypedChars: 587,
+      totalPastedChars: 0,
+      maxSinglePasteChars: 0,
+      snapshotCount: 92,
+      terminalRuns: 0,
+      terminalSuspiciousCmds: 0,
+      unexplainedChars: 0,
+      activeSolveSeconds: 2035,
+      maxSimilarity: 97.9,
+      solutionSimilarity: 0,
+      aiCanarySimilarity: 0,
+      crossTermSimilarity: 0,
+      foreignWatermarkUids: [],
+      codeLines: 35,
+      collusionPeerNameResolved: 'علیرضا شمسی نژاد',
+      processMetrics: {
+        pre_pass_max_novel_jump: 206,
+        collusion_role: {
+          role: 'probable_copier',
+          confidence: 'high',
+          peer_user_id: 'src1',
+          ast_similarity: 97.9,
+          containment: 97.9,
+          shared_fp_count: 57,
+          time_delta_seconds: 122_400,
+          authorship_score_self: 16,
+          authorship_score_peer: 55,
+          copied_by_count: 0,
+          reasons_fa: ['ارسال ۱ روز و ۱۰ ساعت دیرتر', 'جهش ناگهانی ۲۰۶ کاراکتری پیش از قبولی'],
+        },
+      },
+    });
+    assert.equal(copierSummary.collusionRoleSummary?.role, 'probable_copier');
+    assert.isTrue(copierSummary.headlineFa.includes('کپی یا رونویسی'));
+    assert.isTrue(copierSummary.headlineFa.includes('علیرضا شمسی نژاد'));
+
+    const sourceSummary = buildStaffCaseSummary({
+      riskScore: 59,
+      submissionScore: 1,
+      craftVerified: false,
+      craftIneligibleReason: 'high_paste',
+      totalTypedChars: 1198,
+      totalPastedChars: 340,
+      maxSinglePasteChars: 62,
+      snapshotCount: 127,
+      terminalRuns: 7,
+      terminalSuspiciousCmds: 0,
+      unexplainedChars: 0,
+      activeSolveSeconds: 3080,
+      maxSimilarity: 97.9,
+      solutionSimilarity: 0,
+      aiCanarySimilarity: 0,
+      crossTermSimilarity: 0,
+      foreignWatermarkUids: [],
+      codeLines: 35,
+      collusionPeerNameResolved: 'علی افضلی محمد آبادی',
+      processMetrics: {
+        post_pass_novel_dump: true,
+        post_pass_max_single_paste: 166,
+        post_pass_max_novel_jump: 279,
+        collusion_role: {
+          role: 'probable_source',
+          confidence: 'high',
+          peer_user_id: 'cop1',
+          ast_similarity: 97.9,
+          containment: 97.9,
+          shared_fp_count: 57,
+          time_delta_seconds: -122_400,
+          authorship_score_self: 55,
+          authorship_score_peer: 16,
+          copied_by_count: 1,
+          reasons_fa: ['ارسال ۱ روز و ۱۰ ساعت زودتر', '۱۲۷ اسنپ‌شات و ۷ اجرای ترمینال'],
+        },
+      },
+    });
+    assert.equal(sourceSummary.collusionRoleSummary?.role, 'probable_source');
+    assert.isTrue(sourceSummary.headlineFa.includes('نویسنده و منبع اولیه'));
+    assert.isTrue(sourceSummary.headlineFa.includes('پس از قبولی'));
+
+    const sharedExtSummary = buildStaffCaseSummary({
+      riskScore: 72,
+      submissionScore: 1,
+      craftVerified: false,
+      craftIneligibleReason: 'high_paste',
+      totalTypedChars: 20,
+      totalPastedChars: 420,
+      maxSinglePasteChars: 420,
+      snapshotCount: 3,
+      terminalRuns: 0,
+      terminalSuspiciousCmds: 0,
+      unexplainedChars: 0,
+      activeSolveSeconds: 40,
+      maxSimilarity: 94,
+      solutionSimilarity: 0,
+      aiCanarySimilarity: 0,
+      crossTermSimilarity: 0,
+      foreignWatermarkUids: [],
+      codeLines: 22,
+      collusionPeerNameResolved: 'هم‌کلاسی تست',
+      processMetrics: {
+        collusion_role: {
+          role: 'shared_external_source',
+          confidence: 'high',
+          peer_user_id: 'p2',
+          ast_similarity: 94,
+          containment: 95,
+          shared_fp_count: 30,
+          time_delta_seconds: -3600,
+          authorship_score_self: -20,
+          authorship_score_peer: -25,
+          copied_by_count: 0,
+          reasons_fa: ['هر دو ارسال شواهد Paste حجیم یا منبع خارجی/AI دارند'],
+        },
+      },
+    });
+    assert.equal(sharedExtSummary.collusionRoleSummary?.role, 'shared_external_source');
+    assert.isTrue(sharedExtSummary.headlineFa.includes('منبع خارجی یا AI مشترک'));
+  });
 });

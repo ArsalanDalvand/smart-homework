@@ -267,7 +267,9 @@ html:not([data-surface='student']) .nav-tabs.pl-nav-tabs-bar .nav-link.active {
   font-weight: 700;
 }
 
-html:not([data-surface='student'])[data-bs-theme='dark'] .nav-tabs.pl-nav-tabs-bar .nav-link.active {
+html:not([data-surface='student'])[data-bs-theme='dark']
+  .nav-tabs.pl-nav-tabs-bar
+  .nav-link.active {
   color: #93c5fd !important;
 }
 
@@ -590,8 +592,20 @@ html:not([data-surface='student'])[data-bs-theme='dark'] .text-bg-light {
   border-color: var(--sh-border-strong) !important;
 }
 
-html:not([data-surface='student']) .text-dark {
+html:not([data-surface='student'])
+  .text-dark:not(.bg-warning):not(.bg-info):not(.btn-warning):not(.btn-info):not(
+    .text-bg-warning
+  ):not(.text-bg-info) {
   color: var(--sh-ink) !important;
+}
+
+html:not([data-surface='student']) .badge.bg-warning,
+html:not([data-surface='student']) .btn-warning,
+html:not([data-surface='student']) .text-bg-warning,
+html:not([data-surface='student']) .badge.bg-info,
+html:not([data-surface='student']) .btn-info,
+html:not([data-surface='student']) .text-bg-info {
+  color: #111827 !important;
 }
 
 html:not([data-surface='student']) .modal-header,
@@ -686,4 +700,144 @@ html:not([data-surface='student']) footer.footer {
   html:not([data-surface='student']) .card-header {
     padding: 0.85rem 1rem;
   }
+}
+
+/* Integrity & Anti-Cheat TA Panel Readability & Role Chips */
+.sh-integrity-page .sh-int-table > tbody > tr > td {
+  padding: 0.85rem 0.7rem;
+  vertical-align: top;
+}
+
+.sh-integrity-page .sh-int-row-high > td:first-child {
+  border-inline-start: 4px solid #dc2626;
+}
+
+.sh-integrity-page .sh-int-row-med > td:first-child {
+  border-inline-start: 4px solid #d97706;
+}
+
+.sh-integrity-page .sh-int-row-low > td:first-child {
+  border-inline-start: 4px solid #16a34a;
+}
+
+.sh-integrity-page .sh-int-headline {
+  font-size: 0.85rem;
+  line-height: 1.65;
+  font-weight: 600;
+  color: var(--sh-ink);
+}
+
+.sh-int-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.45;
+  padding: 0.22rem 0.52rem;
+  border-radius: 6px;
+  border: 1px solid transparent;
+}
+
+.sh-int-chip-danger {
+  background-color: rgba(220, 38, 38, 0.12);
+  border-color: rgba(220, 38, 38, 0.35);
+  color: #991b1b;
+}
+
+.sh-int-chip-warning {
+  background-color: rgba(217, 119, 6, 0.14);
+  border-color: rgba(217, 119, 6, 0.38);
+  color: #92400e;
+}
+
+.sh-int-chip-info {
+  background-color: rgba(2, 132, 199, 0.12);
+  border-color: rgba(2, 132, 199, 0.35);
+  color: #075985;
+}
+
+.sh-int-chip-success {
+  background-color: rgba(22, 163, 74, 0.12);
+  border-color: rgba(22, 163, 74, 0.35);
+  color: #166534;
+}
+
+.sh-int-chip-neutral {
+  background-color: var(--sh-bg-subtle);
+  border-color: var(--sh-border-strong);
+  color: var(--sh-ink-secondary);
+}
+
+.sh-int-chip-copier {
+  background-color: rgba(225, 29, 72, 0.14);
+  border-color: rgba(225, 29, 72, 0.45);
+  color: #9f1239;
+  font-weight: 700;
+}
+
+.sh-int-chip-source {
+  background-color: rgba(79, 70, 229, 0.12);
+  border-color: rgba(79, 70, 229, 0.38);
+  color: #3730a3;
+  font-weight: 700;
+}
+
+html[data-bs-theme='dark'] .sh-int-chip-danger {
+  background-color: rgba(239, 68, 68, 0.2);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+
+html[data-bs-theme='dark'] .sh-int-chip-warning {
+  background-color: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+
+html[data-bs-theme='dark'] .sh-int-chip-info {
+  background-color: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+}
+
+html[data-bs-theme='dark'] .sh-int-chip-success {
+  background-color: rgba(34, 197, 94, 0.18);
+  border-color: rgba(74, 222, 128, 0.42);
+  color: #bbf7d0;
+}
+
+html[data-bs-theme='dark'] .sh-int-chip-neutral {
+  background-color: rgba(148, 163, 184, 0.14);
+  border-color: rgba(148, 163, 184, 0.32);
+  color: #e2e8f0;
+}
+
+html[data-bs-theme='dark'] .sh-int-chip-copier {
+  background-color: rgba(244, 63, 94, 0.22);
+  border-color: rgba(251, 113, 133, 0.55);
+  color: #fecdd3;
+}
+
+html[data-bs-theme='dark'] .sh-int-chip-source {
+  background-color: rgba(99, 102, 241, 0.22);
+  border-color: rgba(129, 140, 248, 0.5);
+  color: #c7d2fe;
+}
+
+.sh-int-role-card {
+  border-radius: 8px;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--sh-border-strong);
+  background-color: var(--sh-bg-subtle);
+}
+
+.sh-int-role-card.is-copier {
+  border-inline-start: 4px solid #e11d48;
+  background-color: rgba(225, 29, 72, 0.08);
+}
+
+.sh-int-role-card.is-source {
+  border-inline-start: 4px solid #4f46e5;
+  background-color: rgba(79, 70, 229, 0.08);
 }

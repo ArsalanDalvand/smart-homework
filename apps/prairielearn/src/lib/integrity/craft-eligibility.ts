@@ -1,3 +1,5 @@
+import { type CollusionRole } from './collusion-heuristics.js';
+
 export type CraftIneligibleReason =
   | 'unsolved'
   | 'syllabus_violation'
@@ -52,6 +54,9 @@ export interface CraftEligibilityInput {
   unexplainedChars: number;
   activeSolveSeconds: number | null;
   familyScores?: CraftFamilyScores;
+  collusionRole?: CollusionRole;
+  collusionConfidence?: 'high' | 'medium' | 'low';
+  isHighConfidenceClone?: boolean;
 }
 
 export interface CraftStudentGuidance {
@@ -152,6 +157,15 @@ export function evaluateVerifiedCraftEligibility(
     if (fSim >= 30 && !input.inMassConvergence && (fProc >= 12 || fAi >= 15 || fTime >= 15)) {
       return { craftVerified: false, reasonCode: 'corroborated_risk' };
     }
+  }
+
+  if (
+    input.collusionRole === 'probable_copier' &&
+    input.collusionConfidence === 'high' &&
+    !input.inMassConvergence &&
+    (input.isHighConfidenceClone || input.riskScore >= 50 || input.foreignWatermarkCount > 0)
+  ) {
+    return { craftVerified: false, reasonCode: 'corroborated_risk' };
   }
 
   return { craftVerified: true, reasonCode: null };

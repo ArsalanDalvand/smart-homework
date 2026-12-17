@@ -223,6 +223,29 @@ describe('craft-eligibility', () => {
       evaluateVerifiedCraftEligibility(baseValidInput({ activeSolveSeconds: 15 })).reasonCode,
       'too_fast',
     );
+    assert.equal(
+      evaluateVerifiedCraftEligibility(
+        baseValidInput({
+          riskScore: 65,
+          maxSimilarity: 97.9,
+          collusionRole: 'probable_copier',
+          collusionConfidence: 'high',
+          isHighConfidenceClone: true,
+        }),
+      ).reasonCode,
+      'corroborated_risk',
+    );
+    assert.equal(
+      evaluateVerifiedCraftEligibility(
+        baseValidInput({
+          riskScore: 10,
+          maxSimilarity: 97.9,
+          collusionRole: 'probable_source',
+          collusionConfidence: 'high',
+        }),
+      ).craftVerified,
+      true,
+    );
   });
 
   it('skips VS Code telemetry requirements under local_ide_allowed preset while keeping syllabus and risk checks', () => {

@@ -251,4 +251,97 @@ describe('computeStudentIntegrityScore', () => {
     expect(lowRiskRefMatch.riskScore).toBeLessThan(15);
     expect(lowRiskRefMatch.nextAction.code).not.toBe('ref_diff');
   });
+
+  it('scores probable_source significantly lower than probable_copier and handles shared_external_source', () => {
+    const copier = computeStudentIntegrityScore(
+      makeBaseInput({
+        maxSimilarity: 97.9,
+        maxSharedFpCount: 57,
+        questionMedianCodeLines: 35,
+        totalTyped: 587,
+        totalPasted: 0,
+        snapshotCount: 92,
+        terminalRuns: 0,
+        numberAttempts: 3,
+        collusionRole: {
+          role: 'probable_copier',
+          confidence: 'high',
+          peer_user_id: 'src',
+          peer_uid: 'src@iust.ac.ir',
+          peer_name: 'Source',
+          ast_similarity: 97.9,
+          containment: 97.9,
+          shared_fp_count: 57,
+          time_delta_seconds: 122_400,
+          authorship_score_self: 16,
+          authorship_score_peer: 55,
+          copied_by_count: 0,
+          reasons_fa: ['ارسال ۱ روز و ۱۰ ساعت دیرتر'],
+        },
+      }),
+    );
+    expect(copier.riskScore).toBe(65);
+    expect(copier.factors.some((f) => f.code === 'collusion_probable_copier')).toBe(true);
+    expect(copier.nextAction.label).toBe('مقایسه با منبع + دفاع شفاهی');
+
+    const source = computeStudentIntegrityScore(
+      makeBaseInput({
+        maxSimilarity: 97.9,
+        maxSharedFpCount: 57,
+        questionMedianCodeLines: 35,
+        totalTyped: 587,
+        totalPasted: 0,
+        snapshotCount: 92,
+        terminalRuns: 4,
+        numberAttempts: 3,
+        collusionRole: {
+          role: 'probable_source',
+          confidence: 'high',
+          peer_user_id: 'copier',
+          peer_uid: 'copier@iust.ac.ir',
+          peer_name: 'Copier',
+          ast_similarity: 97.9,
+          containment: 97.9,
+          shared_fp_count: 57,
+          time_delta_seconds: -122_400,
+          authorship_score_self: 55,
+          authorship_score_peer: 16,
+          copied_by_count: 1,
+          reasons_fa: ['ارسال ۱ روز و ۱۰ ساعت زودتر'],
+        },
+      }),
+    );
+    expect(source.factors.some((f) => f.code === 'high_confidence_clone')).toBe(false);
+    expect(source.factors.some((f) => f.code === 'collusion_probable_source')).toBe(true);
+    expect(source.riskScore).toBeLessThan(15);
+    expect(source.riskScore).toBeLessThan(copier.riskScore);
+    expect(source.nextAction.label).toBe('بررسی احتمال اشتراک‌گذاری کد');
+
+    const sharedExt = computeStudentIntegrityScore(
+      makeBaseInput({
+        maxSimilarity: 94,
+        totalTyped: 10,
+        totalPasted: 400,
+        maxSinglePaste: 400,
+        netCodeGrowth: 400,
+        collusionRole: {
+          role: 'shared_external_source',
+          confidence: 'high',
+          peer_user_id: 'other',
+          peer_uid: 'other@iust.ac.ir',
+          peer_name: 'Other',
+          ast_similarity: 94,
+          containment: 94,
+          shared_fp_count: 30,
+          time_delta_seconds: 3600,
+          authorship_score_self: -20,
+          authorship_score_peer: -10,
+          copied_by_count: 0,
+          reasons_fa: ['هر دو ارسال شواهد Paste حجیم دارند'],
+        },
+      }),
+    );
+    expect(sharedExt.factors.some((f) => f.code === 'collusion_shared_external_source')).toBe(true);
+    expect(sharedExt.nextAction.label).toBe('بررسی منبع خارجی مشترک / AI');
+  });
 });

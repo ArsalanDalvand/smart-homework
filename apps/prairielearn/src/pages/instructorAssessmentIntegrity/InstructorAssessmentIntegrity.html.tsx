@@ -24,6 +24,10 @@ import type {
   WhitelistedPairRow,
 } from '../../lib/assessment-integrity.js';
 import { buildDeterministicBlindMap } from '../../lib/integrity-blind.shared.js';
+import {
+  type CollusionRoleEvidence,
+  formatCollusionTimeGapFa,
+} from '../../lib/integrity/collusion-heuristics.js';
 import { formatCraftReasonForStaff } from '../../lib/integrity/craft-eligibility.js';
 import { computeLineDiff } from '../../lib/integrity/line-diff.js';
 import type {
@@ -254,7 +258,7 @@ function RiskBadge({ score }: { score: number }) {
   const textClass = variant === 'warning' ? 'text-dark' : '';
   return (
     <Badge bg={variant} className={textClass}>
-      {score} / 100
+      <span dir="ltr">{score} / 100</span>
     </Badge>
   );
 }
@@ -1537,7 +1541,7 @@ export function InstructorAssessmentIntegrity({
   );
   const [signalViewMode, setSignalViewMode] = useState<'by_question' | 'by_student'>('by_question');
   const [quickPreset, setQuickPreset] = useState<
-    'all' | 'urgent' | 'paste' | 'peers' | 'syllabus' | 'kudos' | 'reviewed'
+    'all' | 'urgent' | 'copiers' | 'sources' | 'paste' | 'peers' | 'syllabus' | 'kudos' | 'reviewed'
   >('all');
   const [showTaGuide, setShowTaGuide] = useState<boolean>(true);
   const toggleTaGuide = () => {
@@ -1830,8 +1834,24 @@ export function InstructorAssessmentIntegrity({
     return map;
   });
 
+  const getSignalCollusionRole = (sig: StudentSignalRow): CollusionRoleEvidence | null => {
+    const raw = sig.process_metrics_json.collusion_role;
+    if (!raw || typeof raw !== 'object') return null;
+    const r = raw as Partial<CollusionRoleEvidence>;
+    if (!r.role || r.role === 'none') return null;
+    return raw as CollusionRoleEvidence;
+  };
+
   const buildRowSummary = (sig: StudentSignalRow) => {
     const factors = getSignalFactors(sig);
+    const roleEv = getSignalCollusionRole(sig);
+    const collusionPeerNameResolved = roleEv?.peer_user_id
+      ? formatStudentName(
+          roleEv.peer_user_id,
+          roleEv.peer_name,
+          roleEv.peer_uid ?? roleEv.peer_user_id,
+        )
+      : null;
     return buildStaffCaseSummary({
       riskScore: sig.risk_score,
       submissionScore: sig.submission_score,
@@ -1857,6 +1877,7 @@ export function InstructorAssessmentIntegrity({
       processMetrics: sig.process_metrics_json,
       driftScore: sig.drift_score,
       matchedPeers: pairsByQuestionUser.get(`${sig.question_id}:${sig.user_id}`) ?? [],
+      collusionPeerNameResolved,
     });
   };
 
@@ -1868,6 +1889,8 @@ export function InstructorAssessmentIntegrity({
     return {
       all: scoped.length,
       urgent: scoped.filter((s) => s.risk_score >= 35 && s.review_status === 'unreviewed').length,
+      copiers: scoped.filter((s) => getSignalCollusionRole(s)?.role === 'probable_copier').length,
+      sources: scoped.filter((s) => getSignalCollusionRole(s)?.role === 'probable_source').length,
       paste: scoped.filter(
         (s) =>
           (s.total_pasted_chars >= 60 &&
@@ -1896,6 +1919,12 @@ export function InstructorAssessmentIntegrity({
       }
       if (signalReviewFilter !== 'all' && s.review_status !== signalReviewFilter) return false;
       if (quickPreset === 'urgent' && !(s.risk_score >= 35 && s.review_status === 'unreviewed')) {
+        return false;
+      }
+      if (quickPreset === 'copiers' && getSignalCollusionRole(s)?.role !== 'probable_copier') {
+        return false;
+      }
+      if (quickPreset === 'sources' && getSignalCollusionRole(s)?.role !== 'probable_source') {
         return false;
       }
       if (
@@ -2688,7 +2717,7 @@ export function InstructorAssessmentIntegrity({
   });
 
   return (
-    <div dir="rtl">
+    <div dir="rtl" className="sh-integrity-page">
       {actionToast && (
         <Alert
           className="py-2 small mb-3"
@@ -3188,6 +3217,18 @@ export function InstructorAssessmentIntegrity({
                       activeVariant: 'danger',
                     },
                     {
+                      id: 'copiers',
+                      label: 'کپی‌کنندگان احتمالی',
+                      count: quickPresetCounts.copiers,
+                      activeVariant: 'danger',
+                    },
+                    {
+                      id: 'sources',
+                      label: 'منابع / اشتراک‌گذاری',
+                      count: quickPresetCounts.sources,
+                      activeVariant: 'primary',
+                    },
+                    {
                       id: 'paste',
                       label: 'Paste بالا از بیرون',
                       count: quickPresetCounts.paste,
@@ -3322,13 +3363,13 @@ export function InstructorAssessmentIntegrity({
               </div>
             ) : (
               <div className="table-responsive">
-                <table className="table table-sm table-hover align-middle mb-0">
+                <table className="table table-sm table-hover align-middle mb-0 sh-int-table">
                   <thead>
                     <tr>
                       <th>دانشجو و سوال</th>
                       <th>ریسک و ۴ محور</th>
                       <th>تله‌متری (VS Code و سرور)</th>
-                      <th>تحلیل ساده و اقدام پیشنهادی</th>
+                      <th>نقش، تحلیل ساده و اقدام پیشنهادی</th>
                       <th>ابزارهای بررسی و تصمیم</th>
                     </tr>
                   </thead>
@@ -3346,13 +3387,20 @@ export function InstructorAssessmentIntegrity({
                         const nextAction = getSignalNextAction(sig);
                         const reviewMeta = SIGNAL_REVIEW_LABELS[sig.review_status];
                         const summary = buildRowSummary(sig);
+                        const roleSummary = summary.collusionRoleSummary;
                         const hasRef =
                           questionHasReference.has(sig.question_id) ||
                           sig.solution_similarity >= 50 ||
                           sig.ai_canary_similarity >= 50;
                         const activeSecs = sig.active_solve_seconds ?? sig.solve_seconds;
+                        const rowTierClass =
+                          sig.risk_score >= 65
+                            ? 'sh-int-row-high'
+                            : sig.risk_score >= 35
+                              ? 'sh-int-row-med'
+                              : 'sh-int-row-low';
                         return (
-                          <tr key={sig.id}>
+                          <tr key={sig.id} className={rowTierClass}>
                             <td style={{ minWidth: '175px' }}>
                               <Button
                                 variant="link"
@@ -3531,163 +3579,189 @@ export function InstructorAssessmentIntegrity({
                                 </div>
                               )}
                             </td>
-                            <td style={{ minWidth: '280px' }}>
-                              <div className="small fw-semibold text-body mb-1">
-                                {summary.headlineFa}
-                              </div>
-                              <div className="d-flex flex-wrap gap-1 align-items-center">
-                                {summary.topPeer && (
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline-danger"
-                                    className="py-0 px-2"
-                                    style={{ fontSize: '0.72rem' }}
-                                    onClick={() => void openPairDiff(summary.topPeer!.pairId)}
-                                  >
-                                    <i className="bi bi-people me-1" aria-hidden="true" />
-                                    شباهت {summary.topPeer.astSimilarity}٪ با{' '}
-                                    {summary.topPeer.peerName} (مقایسه)
-                                  </Button>
-                                )}
-                                {sig.foreign_watermark_uids.length > 0 && (
-                                  <Badge bg="danger">
-                                    <i className="bi bi-fingerprint me-1" aria-hidden="true" />
-                                    واترمارک فایل:{' '}
-                                    {blindMode
-                                      ? `${sig.foreign_watermark_uids.length} شناسه خارجی`
-                                      : sig.foreign_watermark_uids.join(', ')}
-                                  </Badge>
-                                )}
-                                {sig.cross_term_match_json && (
-                                  <Badge
-                                    bg={sig.cross_term_match_json.is_self_match ? 'info' : 'danger'}
-                                    text={
-                                      sig.cross_term_match_json.is_self_match ? 'dark' : undefined
-                                    }
-                                    title={
-                                      blindMode
-                                        ? `تطابق با ${sig.cross_term_match_json.course_instance_name} / ${sig.cross_term_match_json.assessment_tid}`
-                                        : `تطابق با ${sig.cross_term_match_json.course_instance_name} / ${sig.cross_term_match_json.assessment_tid} (${sig.cross_term_match_json.uid})`
-                                    }
-                                  >
-                                    <i className="bi bi-clock-history me-1" aria-hidden="true" />
-                                    {sig.cross_term_match_json.is_self_match
-                                      ? `کد خود از ترم قبل: ${sig.cross_term_similarity}٪`
-                                      : `تشابه بین‌ترمی: ${sig.cross_term_similarity}٪ (${sig.cross_term_match_json.course_instance_name})`}
-                                  </Badge>
-                                )}
-                                {factors.length > 0 ? (
-                                  factors.slice(0, 4).map((f) => (
-                                    <Badge
-                                      key={`${f.code}-${f.label}`}
-                                      bg={
-                                        f.severity === 'critical' || f.severity === 'high'
+                            <td style={{ minWidth: '320px' }}>
+                              <div className="d-flex flex-column gap-2">
+                                <div className="d-flex flex-wrap align-items-start gap-2">
+                                  {roleSummary && (
+                                    <span
+                                      className={`sh-int-chip ${
+                                        roleSummary.badgeTone === 'copier'
+                                          ? 'sh-int-chip-copier'
+                                          : roleSummary.badgeTone === 'source'
+                                            ? 'sh-int-chip-source'
+                                            : roleSummary.badgeTone === 'danger'
+                                              ? 'sh-int-chip-danger'
+                                              : 'sh-int-chip-warning'
+                                      }`}
+                                      title={roleSummary.scoreImpactFa}
+                                    >
+                                      <i
+                                        className={`bi ${
+                                          roleSummary.role === 'probable_copier'
+                                            ? 'bi-arrow-down-left-circle-fill'
+                                            : roleSummary.role === 'probable_source'
+                                              ? 'bi-pen-fill'
+                                              : 'bi-exclamation-diamond-fill'
+                                        }`}
+                                        aria-hidden="true"
+                                      />
+                                      {roleSummary.badgeLabelFa}
+                                      {roleSummary.timeDeltaLabelFa
+                                        ? ` (${roleSummary.timeDeltaLabelFa})`
+                                        : ''}
+                                    </span>
+                                  )}
+                                  <div className="sh-int-headline">{summary.headlineFa}</div>
+                                </div>
+
+                                <div className="d-flex flex-wrap gap-1 align-items-center">
+                                  {sig.foreign_watermark_uids.length > 0 && (
+                                    <span className="sh-int-chip sh-int-chip-danger">
+                                      <i className="bi bi-fingerprint" aria-hidden="true" />
+                                      واترمارک فایل:{' '}
+                                      {blindMode
+                                        ? `${sig.foreign_watermark_uids.length} شناسه خارجی`
+                                        : sig.foreign_watermark_uids.join(', ')}
+                                    </span>
+                                  )}
+                                  {sig.cross_term_match_json && (
+                                    <span
+                                      className={`sh-int-chip ${
+                                        sig.cross_term_match_json.is_self_match
+                                          ? 'sh-int-chip-info'
+                                          : 'sh-int-chip-danger'
+                                      }`}
+                                      title={
+                                        blindMode
+                                          ? `تطابق با ${sig.cross_term_match_json.course_instance_name} / ${sig.cross_term_match_json.assessment_tid}`
+                                          : `تطابق با ${sig.cross_term_match_json.course_instance_name} / ${sig.cross_term_match_json.assessment_tid} (${sig.cross_term_match_json.uid})`
+                                      }
+                                    >
+                                      <i className="bi bi-clock-history" aria-hidden="true" />
+                                      {sig.cross_term_match_json.is_self_match
+                                        ? `کد خود از ترم قبل: ${sig.cross_term_similarity}٪`
+                                        : `تشابه بین‌ترمی: ${sig.cross_term_similarity}٪ (${sig.cross_term_match_json.course_instance_name})`}
+                                    </span>
+                                  )}
+                                  {factors.length > 0 ? (
+                                    factors.slice(0, 4).map((f) => (
+                                      <span
+                                        key={`${f.code}-${f.label}`}
+                                        className={`sh-int-chip ${
+                                          f.severity === 'critical' || f.severity === 'high'
+                                            ? 'sh-int-chip-danger'
+                                            : f.severity === 'medium'
+                                              ? 'sh-int-chip-warning'
+                                              : f.severity === 'mitigating'
+                                                ? 'sh-int-chip-success'
+                                                : 'sh-int-chip-neutral'
+                                        }`}
+                                      >
+                                        {f.label} (
+                                        <span dir="ltr">
+                                          {f.delta > 0 ? `+${f.delta}` : f.delta}
+                                        </span>
+                                        )
+                                      </span>
+                                    ))
+                                  ) : sig.reasons_json.length === 0 ? (
+                                    <span className="text-muted small">بدون هشدار</span>
+                                  ) : (
+                                    sig.reasons_json.slice(0, 3).map((r) => (
+                                      <span key={r} className="sh-int-chip sh-int-chip-neutral">
+                                        {r}
+                                      </span>
+                                    ))
+                                  )}
+                                </div>
+
+                                <div className="d-flex flex-wrap gap-1 align-items-center">
+                                  {summary.topPeer && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline-danger"
+                                      className="py-0 px-2"
+                                      style={{ fontSize: '0.73rem' }}
+                                      onClick={() => void openPairDiff(summary.topPeer!.pairId)}
+                                    >
+                                      <i className="bi bi-people me-1" aria-hidden="true" />
+                                      مقایسه {summary.topPeer.astSimilarity}٪ با{' '}
+                                      {summary.topPeer.peerName}
+                                      {roleSummary?.timeDeltaLabelFa
+                                        ? ` · ${roleSummary.timeDeltaLabelFa}`
+                                        : ''}
+                                    </Button>
+                                  )}
+                                  {nextAction && nextAction.code !== 'none' && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant={
+                                        nextAction.variant === 'danger'
                                           ? 'danger'
-                                          : f.severity === 'medium'
+                                          : nextAction.variant === 'warning'
                                             ? 'warning'
-                                            : f.severity === 'mitigating'
-                                              ? 'success'
-                                              : 'secondary-subtle'
+                                            : nextAction.variant === 'info'
+                                              ? 'info'
+                                              : nextAction.variant === 'success'
+                                                ? 'success'
+                                                : 'secondary'
                                       }
-                                      text={
-                                        f.severity === 'medium'
-                                          ? 'dark'
-                                          : f.severity === 'low' || f.severity === 'advisory'
-                                            ? 'body'
-                                            : undefined
-                                      }
-                                      className={
-                                        f.severity === 'low' || f.severity === 'advisory'
-                                          ? 'border fw-normal'
-                                          : undefined
-                                      }
+                                      className={`py-0 px-2 fw-semibold ${
+                                        nextAction.variant === 'warning' ||
+                                        nextAction.variant === 'info'
+                                          ? 'text-dark'
+                                          : ''
+                                      }`}
+                                      style={{ fontSize: '0.74rem' }}
+                                      onClick={() => {
+                                        if (nextAction.code === 'pair_diff' && summary.topPeer) {
+                                          void openPairDiff(summary.topPeer.pairId);
+                                        } else if (
+                                          (nextAction.code === 'replay' ||
+                                            nextAction.code.includes('paste')) &&
+                                          sig.workspace_id
+                                        ) {
+                                          void openWorkspaceReplay(
+                                            sig.workspace_id,
+                                            `${formatStudentName(sig.user_id, sig.user_name, sig.uid)} — ${sig.qid}`,
+                                            sig,
+                                          );
+                                        } else if (
+                                          nextAction.code === 'ref_diff' &&
+                                          sig.submission_id &&
+                                          hasRef
+                                        ) {
+                                          void openReferenceDiff(sig.submission_id);
+                                        } else if (
+                                          nextAction.code === 'oral_defense' &&
+                                          sig.submission_id
+                                        ) {
+                                          void openOralDefense(sig.submission_id, sig.user_id);
+                                        } else if (
+                                          nextAction.code === 'kudos' &&
+                                          canEdit &&
+                                          sig.submission_id
+                                        ) {
+                                          openKudosModal({
+                                            submissionId: sig.submission_id,
+                                            studentName: formatStudentName(
+                                              sig.user_id,
+                                              sig.user_name,
+                                              sig.uid,
+                                            ),
+                                            qid: sig.qid,
+                                          });
+                                        } else {
+                                          openSignalReview(sig);
+                                        }
+                                      }}
                                     >
-                                      {f.label} ({f.delta > 0 ? `+${f.delta}` : f.delta})
-                                    </Badge>
-                                  ))
-                                ) : sig.reasons_json.length === 0 ? (
-                                  <span className="text-muted small">بدون هشدار</span>
-                                ) : (
-                                  sig.reasons_json.slice(0, 3).map((r) => (
-                                    <Badge
-                                      key={r}
-                                      bg="secondary-subtle"
-                                      text="body"
-                                      className="border fw-normal"
-                                    >
-                                      {r}
-                                    </Badge>
-                                  ))
-                                )}
-                                {nextAction && nextAction.code !== 'none' && (
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant={
-                                      nextAction.variant === 'danger'
-                                        ? 'danger'
-                                        : nextAction.variant === 'warning'
-                                          ? 'warning'
-                                          : nextAction.variant === 'info'
-                                            ? 'info'
-                                            : nextAction.variant === 'success'
-                                              ? 'success'
-                                              : 'secondary'
-                                    }
-                                    className={`py-0 px-2 fw-semibold ${
-                                      nextAction.variant === 'warning' ||
-                                      nextAction.variant === 'info'
-                                        ? 'text-dark'
-                                        : ''
-                                    }`}
-                                    style={{ fontSize: '0.74rem' }}
-                                    onClick={() => {
-                                      if (nextAction.code === 'pair_diff' && summary.topPeer) {
-                                        void openPairDiff(summary.topPeer.pairId);
-                                      } else if (
-                                        (nextAction.code === 'replay' ||
-                                          nextAction.code.includes('paste')) &&
-                                        sig.workspace_id
-                                      ) {
-                                        void openWorkspaceReplay(
-                                          sig.workspace_id,
-                                          `${formatStudentName(sig.user_id, sig.user_name, sig.uid)} — ${sig.qid}`,
-                                          sig,
-                                        );
-                                      } else if (
-                                        nextAction.code === 'ref_diff' &&
-                                        sig.submission_id &&
-                                        hasRef
-                                      ) {
-                                        void openReferenceDiff(sig.submission_id);
-                                      } else if (
-                                        nextAction.code === 'oral_defense' &&
-                                        sig.submission_id
-                                      ) {
-                                        void openOralDefense(sig.submission_id, sig.user_id);
-                                      } else if (
-                                        nextAction.code === 'kudos' &&
-                                        canEdit &&
-                                        sig.submission_id
-                                      ) {
-                                        openKudosModal({
-                                          submissionId: sig.submission_id,
-                                          studentName: formatStudentName(
-                                            sig.user_id,
-                                            sig.user_name,
-                                            sig.uid,
-                                          ),
-                                          qid: sig.qid,
-                                        });
-                                      } else {
-                                        openSignalReview(sig);
-                                      }
-                                    }}
-                                  >
-                                    پیشنهاد: {nextAction.label}
-                                  </Button>
-                                )}
+                                      پیشنهاد: {nextAction.label}
+                                    </Button>
+                                  )}
+                                </div>
                               </div>
                             </td>
                             <td style={{ minWidth: '175px' }}>
@@ -3974,6 +4048,14 @@ export function InstructorAssessmentIntegrity({
                         p.cluster_id != null
                           ? patientZeroByCluster[`${p.question_id}:${p.cluster_id}`]
                           : undefined;
+                      const sigPairA = studentSignals.find(
+                        (s) => s.question_id === p.question_id && s.user_id === p.user_id_a,
+                      );
+                      const sigPairB = studentSignals.find(
+                        (s) => s.question_id === p.question_id && s.user_id === p.user_id_b,
+                      );
+                      const rolePairA = sigPairA ? getSignalCollusionRole(sigPairA) : null;
+                      const rolePairB = sigPairB ? getSignalCollusionRole(sigPairB) : null;
                       const isWhitelisted = whitelistedKeys.has(
                         canonicalPairKey(p.user_id_a, p.user_id_b),
                       );
@@ -3986,26 +4068,58 @@ export function InstructorAssessmentIntegrity({
                             <code>{p.qid}</code>
                           </td>
                           <td>
-                            <div className="fw-semibold d-flex align-items-center gap-1">
+                            <div className="fw-semibold d-flex flex-wrap align-items-center gap-1">
                               <span>{formatStudentName(p.user_id_a, p.name_a, p.uid_a)}</span>
-                              {pz?.user_id === p.user_id_a && (
-                                <Badge bg="primary" title={pz.reason}>
+                              {rolePairA?.role === 'probable_source' &&
+                              rolePairA.peer_user_id === p.user_id_b ? (
+                                <span
+                                  className="sh-int-chip sh-int-chip-source"
+                                  title={rolePairA.reasons_fa.join(' · ')}
+                                >
                                   منبع احتمالی
-                                </Badge>
-                              )}
+                                </span>
+                              ) : rolePairA?.role === 'probable_copier' &&
+                                rolePairA.peer_user_id === p.user_id_b ? (
+                                <span
+                                  className="sh-int-chip sh-int-chip-copier"
+                                  title={rolePairA.reasons_fa.join(' · ')}
+                                >
+                                  کپی‌کننده احتمالی
+                                </span>
+                              ) : pz?.user_id === p.user_id_a ? (
+                                <span className="sh-int-chip sh-int-chip-source" title={pz.reason}>
+                                  منبع احتمالی
+                                </span>
+                              ) : null}
                             </div>
                             <div className="text-muted small">
                               {formatStudentUid(p.user_id_a, p.uid_a)}
                             </div>
                           </td>
                           <td>
-                            <div className="fw-semibold d-flex align-items-center gap-1">
+                            <div className="fw-semibold d-flex flex-wrap align-items-center gap-1">
                               <span>{formatStudentName(p.user_id_b, p.name_b, p.uid_b)}</span>
-                              {pz?.user_id === p.user_id_b && (
-                                <Badge bg="primary" title={pz.reason}>
+                              {rolePairB?.role === 'probable_source' &&
+                              rolePairB.peer_user_id === p.user_id_a ? (
+                                <span
+                                  className="sh-int-chip sh-int-chip-source"
+                                  title={rolePairB.reasons_fa.join(' · ')}
+                                >
                                   منبع احتمالی
-                                </Badge>
-                              )}
+                                </span>
+                              ) : rolePairB?.role === 'probable_copier' &&
+                                rolePairB.peer_user_id === p.user_id_a ? (
+                                <span
+                                  className="sh-int-chip sh-int-chip-copier"
+                                  title={rolePairB.reasons_fa.join(' · ')}
+                                >
+                                  کپی‌کننده احتمالی
+                                </span>
+                              ) : pz?.user_id === p.user_id_b ? (
+                                <span className="sh-int-chip sh-int-chip-source" title={pz.reason}>
+                                  منبع احتمالی
+                                </span>
+                              ) : null}
                             </div>
                             <div className="text-muted small">
                               {formatStudentUid(p.user_id_b, p.uid_b)}
@@ -4023,10 +4137,16 @@ export function InstructorAssessmentIntegrity({
                           <td>
                             <div className="d-flex flex-wrap gap-1">
                               {p.shared_bug_signal && <Badge bg="danger">اشتراک خطای قبلی</Badge>}
-                              {p.time_gap_seconds != null && p.time_gap_seconds <= 120 && (
-                                <Badge bg="info" text="dark">
-                                  فاصله ارسال {p.time_gap_seconds}ث
-                                </Badge>
+                              {p.time_gap_seconds != null && (
+                                <span
+                                  className={`sh-int-chip ${
+                                    p.time_gap_seconds <= 120
+                                      ? 'sh-int-chip-danger'
+                                      : 'sh-int-chip-neutral'
+                                  }`}
+                                >
+                                  فاصله ارسال: {formatCollusionTimeGapFa(p.time_gap_seconds)}
+                                </span>
                               )}
                             </div>
                           </td>
@@ -4507,6 +4627,97 @@ export function InstructorAssessmentIntegrity({
                   جدیدتری ثبت کرده است؛ لطفاً کدها را بازبینی و مجدداً ذخیره کنید.
                 </Alert>
               )}
+              {run(() => {
+                const sigA = studentSignals.find(
+                  (s) => s.qid === diffData.qid && s.user_id === diffData.user_id_a,
+                );
+                const sigB = studentSignals.find(
+                  (s) => s.qid === diffData.qid && s.user_id === diffData.user_id_b,
+                );
+                if (!sigA && !sigB) return null;
+                const tsA = Date.parse(diffData.submitted_at_a);
+                const tsB = Date.parse(diffData.submitted_at_b);
+                const gapSec =
+                  Number.isFinite(tsA) && Number.isFinite(tsB)
+                    ? Math.round(Math.abs(tsA - tsB) / 1000)
+                    : null;
+                const renderSideCard = (
+                  name: string,
+                  sig: StudentSignalRow | undefined,
+                  submittedAt: string,
+                  isEarlier: boolean | null,
+                ) => {
+                  const summarySide = sig ? buildRowSummary(sig) : null;
+                  const roleSide = summarySide?.collusionRoleSummary;
+                  return (
+                    <div className="col-md-6">
+                      <div
+                        className={`sh-int-role-card h-100 ${
+                          roleSide?.role === 'probable_copier'
+                            ? 'is-copier'
+                            : roleSide?.role === 'probable_source'
+                              ? 'is-source'
+                              : ''
+                        }`}
+                      >
+                        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+                          <span className="fw-bold small">{name}</span>
+                          <div className="d-flex flex-wrap align-items-center gap-1">
+                            {roleSide && (
+                              <span
+                                className={`sh-int-chip ${
+                                  roleSide.badgeTone === 'copier'
+                                    ? 'sh-int-chip-copier'
+                                    : roleSide.badgeTone === 'source'
+                                      ? 'sh-int-chip-source'
+                                      : 'sh-int-chip-danger'
+                                }`}
+                              >
+                                {roleSide.badgeLabelFa}
+                              </span>
+                            )}
+                            {sig && <RiskBadge score={sig.risk_score} />}
+                          </div>
+                        </div>
+                        <div className="small text-body-secondary">
+                          زمان ارسال: {new Date(submittedAt).toLocaleString('fa-IR')}
+                          {isEarlier !== null && gapSec != null && gapSec >= 60 && (
+                            <span className="ms-1 fw-semibold">
+                              ({formatCollusionTimeGapFa(gapSec)} {isEarlier ? 'زودتر' : 'دیرتر'})
+                            </span>
+                          )}
+                        </div>
+                        {sig && summarySide && (
+                          <div className="small text-muted mt-1">
+                            تایپ: <strong>{sig.total_typed_chars}</strong> · Paste:{' '}
+                            <strong>{sig.total_pasted_chars}</strong> · اسنپ‌شات:{' '}
+                            <strong>{sig.snapshot_count}</strong> · ترمینال:{' '}
+                            <strong>{sig.terminal_runs}</strong> · جهش سرور:{' '}
+                            <strong>+{summarySide.telemetrySummary.prePassNovelJump}</strong>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                };
+                const aEarlier = Number.isFinite(tsA) && Number.isFinite(tsB) ? tsA <= tsB : null;
+                return (
+                  <div className="row g-2 mb-3">
+                    {renderSideCard(
+                      formatStudentName(diffData.user_id_a, diffData.name_a, diffData.uid_a),
+                      sigA,
+                      diffData.submitted_at_a,
+                      aEarlier,
+                    )}
+                    {renderSideCard(
+                      formatStudentName(diffData.user_id_b, diffData.name_b, diffData.uid_b),
+                      sigB,
+                      diffData.submitted_at_b,
+                      aEarlier === null ? null : !aEarlier,
+                    )}
+                  </div>
+                );
+              })}
               <div className="d-flex flex-wrap gap-3 small text-muted mb-2">
                 <span>
                   <span
@@ -5348,6 +5559,60 @@ export function InstructorAssessmentIntegrity({
                     </div>
                   </div>
 
+                  {/* Collusion Role & Directionality Breakdown */}
+                  {summary.collusionRoleSummary && (
+                    <div
+                      className={`sh-int-role-card ${
+                        summary.collusionRoleSummary.role === 'probable_copier'
+                          ? 'is-copier'
+                          : summary.collusionRoleSummary.role === 'probable_source'
+                            ? 'is-source'
+                            : ''
+                      }`}
+                    >
+                      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                        <div className="d-flex flex-wrap align-items-center gap-2">
+                          <span
+                            className={`sh-int-chip ${
+                              summary.collusionRoleSummary.badgeTone === 'copier'
+                                ? 'sh-int-chip-copier'
+                                : summary.collusionRoleSummary.badgeTone === 'source'
+                                  ? 'sh-int-chip-source'
+                                  : summary.collusionRoleSummary.badgeTone === 'danger'
+                                    ? 'sh-int-chip-danger'
+                                    : 'sh-int-chip-warning'
+                            }`}
+                          >
+                            {summary.collusionRoleSummary.badgeLabelFa}
+                          </span>
+                          <span className="small fw-semibold">
+                            طرف مقابل: {summary.collusionRoleSummary.peerName ?? 'نامشخص'}
+                            {summary.collusionRoleSummary.timeDeltaLabelFa
+                              ? ` (${summary.collusionRoleSummary.timeDeltaLabelFa})`
+                              : ''}
+                          </span>
+                        </div>
+                        <span className="small text-muted">
+                          امتیاز اصالت نگارش: خود{' '}
+                          <strong>{summary.collusionRoleSummary.authorshipScoreSelf}</strong> در
+                          برابر هم‌کلاسی{' '}
+                          <strong>{summary.collusionRoleSummary.authorshipScorePeer}</strong>
+                        </span>
+                      </div>
+                      <div className="d-flex flex-wrap gap-1 mb-1">
+                        {summary.collusionRoleSummary.reasonsFa.map((r) => (
+                          <span key={r} className="sh-int-chip sh-int-chip-neutral">
+                            {r}
+                          </span>
+                        ))}
+                      </div>
+                      <div className="small text-body-secondary">
+                        <strong>تأثیر در نمره ریسک و نشان:</strong>{' '}
+                        {summary.collusionRoleSummary.scoreImpactFa}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Step-by-Step Checklist & 1-Click Tools */}
                   <div className="row g-3">
                     <div className="col-lg-6">
@@ -5533,61 +5798,48 @@ export function InstructorAssessmentIntegrity({
                       summary.telemetrySummary.postPassPaste > 0) && (
                       <div className="mt-3 pt-2 border-top d-flex flex-wrap gap-1 small">
                         {factors.map((f) => (
-                          <Badge
+                          <span
                             key={`${f.code}-${f.label}`}
-                            bg={
+                            className={`sh-int-chip ${
                               f.severity === 'critical' || f.severity === 'high'
-                                ? 'danger'
+                                ? 'sh-int-chip-danger'
                                 : f.severity === 'medium'
-                                  ? 'warning'
+                                  ? 'sh-int-chip-warning'
                                   : f.severity === 'mitigating'
-                                    ? 'success'
-                                    : 'secondary-subtle'
-                            }
-                            text={
-                              f.severity === 'medium'
-                                ? 'dark'
-                                : f.severity === 'low' || f.severity === 'advisory'
-                                  ? 'body'
-                                  : undefined
-                            }
-                            className={
-                              f.severity === 'low' || f.severity === 'advisory'
-                                ? 'border fw-normal'
-                                : undefined
-                            }
+                                    ? 'sh-int-chip-success'
+                                    : 'sh-int-chip-neutral'
+                            }`}
                           >
-                            {f.label} ({f.delta > 0 ? `+${f.delta}` : f.delta})
-                          </Badge>
+                            {f.label} (
+                            <span dir="ltr">{f.delta > 0 ? `+${f.delta}` : f.delta}</span>)
+                          </span>
                         ))}
                         {summary.telemetrySummary.postPassPaste > 0 && (
-                          <Badge bg="secondary-subtle" text="body" className="border fw-normal">
+                          <span className="sh-int-chip sh-int-chip-neutral">
                             Paste پس از قبولی اول:{' '}
                             {summary.telemetrySummary.postPassPaste.toLocaleString('fa-IR')} کاراکتر
-                          </Badge>
+                          </span>
                         )}
                         {summary.telemetrySummary.selfCopiedChars > 0 && (
-                          <Badge bg="secondary-subtle" text="body" className="border fw-normal">
+                          <span className="sh-int-chip sh-int-chip-neutral">
                             کپی خطوط قبلی خود دانشجو:{' '}
                             {summary.telemetrySummary.selfCopiedChars.toLocaleString('fa-IR')}{' '}
                             کاراکتر
-                          </Badge>
+                          </span>
                         )}
                         {reviewingSignal.ai_signals_json.map((ai) => (
-                          <Badge
+                          <span
                             key={`${ai.code}-${ai.line ?? 0}-${ai.label}`}
-                            bg="info"
-                            text="dark"
-                            className="fw-normal"
+                            className="sh-int-chip sh-int-chip-info"
                           >
                             {ai.label}
                             {ai.line ? ` (خط ${ai.line})` : ''}
-                          </Badge>
+                          </span>
                         ))}
                         {summary.telemetrySummary.driftDetails.map((d) => (
-                          <Badge key={d} bg="warning" text="dark" className="fw-normal">
+                          <span key={d} className="sh-int-chip sh-int-chip-warning">
                             تغییر سبک: {d}
-                          </Badge>
+                          </span>
                         ))}
                       </div>
                     )}

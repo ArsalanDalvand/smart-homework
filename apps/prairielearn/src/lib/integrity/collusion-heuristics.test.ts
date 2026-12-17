@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  type CollusionPairInput,
+  type CollusionSignalInput,
   computePatientZeroByCluster,
   detectCanaryFreeAiClusters,
   extractAllPythonFiles,
+  formatCollusionTimeGapFa,
+  inferCollusionRoles,
 } from './collusion-heuristics.js';
 
 describe('extractAllPythonFiles', () => {
@@ -190,5 +194,297 @@ describe('detectCanaryFreeAiClusters', () => {
 
     const hints = detectCanaryFreeAiClusters(pairs, signals);
     expect(hints['10:1']).toBe(true);
+  });
+});
+
+function makeSignal(overrides: Partial<CollusionSignalInput> = {}): CollusionSignalInput {
+  return {
+    question_id: '40',
+    user_id: 'u1',
+    uid: 'u1@iust.ac.ir',
+    name: 'Student 1',
+    matched_submitted_at_ms: Date.parse('2026-12-15T10:00:00Z'),
+    first_best_submitted_at_ms: Date.parse('2026-12-15T10:00:00Z'),
+    snapshot_count: 40,
+    total_pasted_chars: 0,
+    max_single_paste_chars: 0,
+    max_burst_paste_60s: 0,
+    total_typed_chars: 400,
+    total_backspaces: 60,
+    total_undos: 2,
+    terminal_runs: 3,
+    unexplained_chars: 0,
+    pre_pass_max_novel_jump: 40,
+    append_only_ratio: 0.6,
+    net_code_growth: 350,
+    ai_canary_similarity: 0,
+    solution_similarity: 0,
+    foreign_watermark_uids: [],
+    self_copy_verified_clean: false,
+    ...overrides,
+  };
+}
+
+describe('formatCollusionTimeGapFa', () => {
+  it('formats seconds, minutes, hours, and days cleanly in Persian', () => {
+    expect(formatCollusionTimeGapFa(42)).toBe('۴۲ ثانیه');
+    expect(formatCollusionTimeGapFa(600)).toBe('۱۰ دقیقه');
+    expect(formatCollusionTimeGapFa(5400)).toBe('۱ ساعت و ۳۰ دقیقه');
+    expect(formatCollusionTimeGapFa(122_400)).toBe('۱ روز و ۱۰ ساعت');
+  });
+});
+
+describe('inferCollusionRoles', () => {
+  const medAst = new Map<string, number | null>([['40', 180]]);
+  const medLines = new Map<string, number | null>([['40', 22]]);
+
+  it('classifies an earlier clean author vs a much later copier with a pre-pass novel jump', () => {
+    const pairs: CollusionPairInput[] = [
+      {
+        question_id: '40',
+        user_id_a: 'src',
+        user_id_b: 'copier',
+        ast_similarity: 97.9,
+        containment: 98.5,
+        shared_fp_count: 57,
+      },
+    ];
+    const signals: CollusionSignalInput[] = [
+      makeSignal({
+        user_id: 'src',
+        uid: 'src@iust.ac.ir',
+        name: 'Source Student',
+        matched_submitted_at_ms: Date.parse('2026-12-15T05:00:00Z'),
+        snapshot_count: 120,
+        terminal_runs: 7,
+        pre_pass_max_novel_jump: 0,
+      }),
+      makeSignal({
+        user_id: 'copier',
+        uid: 'copier@iust.ac.ir',
+        name: 'Copier Student',
+        matched_submitted_at_ms: Date.parse('2026-12-16T15:00:00Z'),
+        snapshot_count: 45,
+        terminal_runs: 0,
+        pre_pass_max_novel_jump: 206,
+      }),
+    ];
+
+    const roles = inferCollusionRoles({
+      pairs,
+      signals,
+      medianAstTokensByQuestion: medAst,
+      medianCodeLinesByQuestion: medLines,
+    });
+
+    const srcRole = roles.get('40:src');
+    const copierRole = roles.get('40:copier');
+    expect(srcRole?.role).toBe('probable_source');
+    expect(srcRole?.confidence).toBe('high');
+    expect(srcRole?.copied_by_count).toBe(1);
+    expect(srcRole?.time_delta_seconds).toBeLessThan(0);
+
+    expect(copierRole?.role).toBe('probable_copier');
+    expect(copierRole?.confidence).toBe('high');
+    expect(copierRole?.peer_user_id).toBe('src');
+    expect(copierRole?.time_delta_seconds).toBeGreaterThan(0);
+    expect(copierRole?.reasons_fa.some((r) => r.includes('جهش ناگهانی'))).toBe(true);
+  });
+
+  it('uses watermark ownership even when timestamps are reversed', () => {
+    const pairs: CollusionPairInput[] = [
+      {
+        question_id: '40',
+        user_id_a: 'owner',
+        user_id_b: 'carrier',
+        ast_similarity: 82,
+        containment: 90,
+        shared_fp_count: 20,
+      },
+    ];
+    const signals: CollusionSignalInput[] = [
+      makeSignal({
+        user_id: 'owner',
+        uid: 'owner@iust.ac.ir',
+        matched_submitted_at_ms: Date.parse('2026-12-15T12:00:00Z'),
+      }),
+      makeSignal({
+        user_id: 'carrier',
+        uid: 'carrier@iust.ac.ir',
+        matched_submitted_at_ms: Date.parse('2026-12-15T11:50:00Z'),
+        foreign_watermark_uids: ['owner@iust.ac.ir'],
+      }),
+    ];
+
+    const roles = inferCollusionRoles({
+      pairs,
+      signals,
+      medianAstTokensByQuestion: medAst,
+      medianCodeLinesByQuestion: medLines,
+    });
+    expect(roles.get('40:owner')?.role).toBe('probable_source');
+    expect(roles.get('40:owner')?.confidence).toBe('high');
+    expect(roles.get('40:carrier')?.role).toBe('probable_copier');
+    expect(roles.get('40:carrier')?.confidence).toBe('high');
+  });
+
+  it('flags both students as shared_external_source when both blind-pasted', () => {
+    const pairs: CollusionPairInput[] = [
+      {
+        question_id: '40',
+        user_id_a: 'p1',
+        user_id_b: 'p2',
+        ast_similarity: 94,
+        containment: 96,
+        shared_fp_count: 35,
+      },
+    ];
+    const signals: CollusionSignalInput[] = [
+      makeSignal({
+        user_id: 'p1',
+        uid: 'p1@iust.ac.ir',
+        matched_submitted_at_ms: Date.parse('2026-12-15T08:00:00Z'),
+        total_typed_chars: 10,
+        total_pasted_chars: 500,
+        max_single_paste_chars: 500,
+      }),
+      makeSignal({
+        user_id: 'p2',
+        uid: 'p2@iust.ac.ir',
+        matched_submitted_at_ms: Date.parse('2026-12-16T08:00:00Z'),
+        total_typed_chars: 15,
+        total_pasted_chars: 480,
+        max_single_paste_chars: 480,
+      }),
+    ];
+
+    const roles = inferCollusionRoles({
+      pairs,
+      signals,
+      medianAstTokensByQuestion: medAst,
+      medianCodeLinesByQuestion: medLines,
+    });
+    expect(roles.get('40:p1')?.role).toBe('shared_external_source');
+    expect(roles.get('40:p2')?.role).toBe('shared_external_source');
+  });
+
+  it('skips short canonical questions unless watermark exists', () => {
+    const pairs: CollusionPairInput[] = [
+      {
+        question_id: 'shortq',
+        user_id_a: 's1',
+        user_id_b: 's2',
+        ast_similarity: 100,
+        containment: 100,
+        shared_fp_count: 10,
+      },
+    ];
+    const signals: CollusionSignalInput[] = [
+      makeSignal({
+        question_id: 'shortq',
+        user_id: 's1',
+        uid: 's1@iust.ac.ir',
+        matched_submitted_at_ms: Date.parse('2026-12-15T08:00:00Z'),
+      }),
+      makeSignal({
+        question_id: 'shortq',
+        user_id: 's2',
+        uid: 's2@iust.ac.ir',
+        matched_submitted_at_ms: Date.parse('2026-12-16T10:00:00Z'),
+      }),
+    ];
+
+    const roles = inferCollusionRoles({
+      pairs,
+      signals,
+      medianAstTokensByQuestion: new Map([['shortq', 50]]),
+      medianCodeLinesByQuestion: new Map([['shortq', 6]]),
+    });
+    expect(roles.size).toBe(0);
+  });
+
+  it('handles chain copying A -> B -> C and near-simultaneous ambiguous pairs', () => {
+    const pairs: CollusionPairInput[] = [
+      {
+        question_id: '40',
+        user_id_a: 'A',
+        user_id_b: 'B',
+        ast_similarity: 96,
+        containment: 98,
+        shared_fp_count: 40,
+      },
+      {
+        question_id: '40',
+        user_id_a: 'B',
+        user_id_b: 'C',
+        ast_similarity: 95,
+        containment: 97,
+        shared_fp_count: 38,
+      },
+      {
+        question_id: '41',
+        user_id_a: 'X',
+        user_id_b: 'Y',
+        ast_similarity: 92,
+        containment: 94,
+        shared_fp_count: 30,
+      },
+    ];
+    const signals: CollusionSignalInput[] = [
+      makeSignal({
+        user_id: 'A',
+        uid: 'a@iust.ac.ir',
+        matched_submitted_at_ms: Date.parse('2026-12-15T08:00:00Z'),
+        snapshot_count: 90,
+        terminal_runs: 5,
+      }),
+      makeSignal({
+        user_id: 'B',
+        uid: 'b@iust.ac.ir',
+        matched_submitted_at_ms: Date.parse('2026-12-16T08:00:00Z'),
+        snapshot_count: 15,
+        terminal_runs: 0,
+        pre_pass_max_novel_jump: 220,
+      }),
+      makeSignal({
+        user_id: 'C',
+        uid: 'c@iust.ac.ir',
+        matched_submitted_at_ms: Date.parse('2026-12-17T08:00:00Z'),
+        snapshot_count: 6,
+        terminal_runs: 0,
+        pre_pass_max_novel_jump: 240,
+      }),
+      makeSignal({
+        question_id: '41',
+        user_id: 'X',
+        uid: 'x@iust.ac.ir',
+        matched_submitted_at_ms: Date.parse('2026-12-15T10:00:00Z'),
+      }),
+      makeSignal({
+        question_id: '41',
+        user_id: 'Y',
+        uid: 'y@iust.ac.ir',
+        matched_submitted_at_ms: Date.parse('2026-12-15T10:02:00Z'),
+      }),
+    ];
+
+    const roles = inferCollusionRoles({
+      pairs,
+      signals,
+      medianAstTokensByQuestion: new Map([
+        ['40', 200],
+        ['41', 200],
+      ]),
+      medianCodeLinesByQuestion: new Map([
+        ['40', 25],
+        ['41', 25],
+      ]),
+    });
+
+    expect(roles.get('40:A')?.role).toBe('probable_source');
+    expect(roles.get('40:B')?.role).toBe('probable_copier');
+    expect(roles.get('40:C')?.role).toBe('probable_copier');
+    expect(roles.get('41:X')?.role).toBe('ambiguous');
+    expect(roles.get('41:Y')?.role).toBe('ambiguous');
   });
 });

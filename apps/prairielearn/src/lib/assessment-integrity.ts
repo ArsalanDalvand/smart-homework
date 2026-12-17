@@ -13,10 +13,12 @@ import { DateFromISOString, IdSchema } from '@prairielearn/zod';
 import { config } from './config.js';
 import { buildDeterministicBlindMap, escapeCsvCellSafe } from './integrity-blind.shared.js';
 import {
+  type CollusionRoleEvidence,
   type PatientZeroResult,
   computePatientZeroByCluster,
   detectCanaryFreeAiClusters,
   extractAllPythonFiles,
+  inferCollusionRoles,
 } from './integrity/collusion-heuristics.js';
 import { evaluateVerifiedCraftEligibility } from './integrity/craft-eligibility.js';
 import {
@@ -1189,9 +1191,12 @@ async function executeAssessmentIntegrityRun({
   const priorSignalReviewByKey = new Map(
     priorReviewedSignals.map((r) => [`${r.question_id}:${r.user_id}`, r]),
   );
+  const officialGroupPairKeySet = new Set(
+    officialGroupPairs.map((gp) => canonicalPairKey(gp.user_id_a, gp.user_id_b)),
+  );
   const whitelistedPairKeys = new Set([
     ...whitelistedPairs.map((wp) => canonicalPairKey(wp.user_id_a, wp.user_id_b)),
-    ...officialGroupPairs.map((gp) => canonicalPairKey(gp.user_id_a, gp.user_id_b)),
+    ...officialGroupPairKeySet,
   ]);
 
   const failedHashMap = new Map<string, string[]>();
@@ -1426,10 +1431,7 @@ async function executeAssessmentIntegrityRun({
     );
   }
 
-  let highRiskCount = 0;
-  let mediumRiskCount = 0;
-
-  const computedSignals = submissions.map((sub, idx) => {
+  const preparedSignals = submissions.map((sub, idx) => {
     const key = `${sub.question_id}:${sub.user_id}`;
     const simInfo = maxSimByKey.get(key);
     const maxSimilarity = simInfo?.sim ?? 0;
@@ -1566,6 +1568,144 @@ async function executeAssessmentIntegrityRun({
       totalTyped >= 350 &&
       (terminalRuns >= 15 || snapEvolution.selfCopiedJumpChars >= 80);
 
+    return {
+      key,
+      sub,
+      simInfo,
+      maxSimilarity,
+      totalPasted,
+      maxSinglePaste,
+      postPassPasted,
+      postPassMaxSinglePaste,
+      internalPasted,
+      totalTyped,
+      totalBackspaces,
+      totalUndos,
+      totalCursorNavs,
+      totalPauses5s,
+      snapshotCount,
+      maxSnapshotJump,
+      maxBurstPaste60s,
+      appendOnly,
+      snapEvolution,
+      postPassNovelDump,
+      terminalRuns,
+      suspiciousCmds,
+      aiSignals,
+      stylometry,
+      canarySim,
+      codeLen,
+      starterCharCount,
+      netCodeGrowth,
+      unexplainedChars,
+      telemetryMissing,
+      foreignWatermarkUids,
+      crossTermMatch,
+      crossTermSimilarity,
+      inClassBaseline,
+      driftEval,
+      activeSolveSeconds,
+      cohortSolveStats,
+      syllabusViolations,
+      selfCopyVerifiedClean,
+    };
+  });
+
+  const collusionRoleByKey = inferCollusionRoles({
+    pairs: analysis.pairs.map((pair) => {
+      const prior = priorReviewByKey.get(
+        `${pair.question_id}:${canonicalPairKey(pair.user_id_a, pair.user_id_b)}`,
+      );
+      return {
+        question_id: pair.question_id,
+        user_id_a: pair.user_id_a,
+        user_id_b: pair.user_id_b,
+        ast_similarity: pair.ast_similarity,
+        containment: pair.containment,
+        shared_fp_count: pair.shared_fp_count,
+        is_suppressed: pair.is_suppressed,
+        is_official_group: officialGroupPairKeySet.has(
+          canonicalPairKey(pair.user_id_a, pair.user_id_b),
+        ),
+        review_status: prior?.review_status ?? 'unreviewed',
+      };
+    }),
+    signals: preparedSignals.map((p) => ({
+      question_id: p.sub.question_id,
+      user_id: p.sub.user_id,
+      uid: p.sub.uid,
+      name: p.sub.user_name,
+      matched_submitted_at_ms: p.sub.submitted_at.getTime(),
+      first_best_submitted_at_ms: p.sub.first_best_submitted_at.getTime(),
+      snapshot_count: p.snapshotCount,
+      total_pasted_chars: p.totalPasted,
+      max_single_paste_chars: p.maxSinglePaste,
+      max_burst_paste_60s: p.maxBurstPaste60s,
+      total_typed_chars: p.totalTyped,
+      total_backspaces: p.totalBackspaces,
+      total_undos: p.totalUndos,
+      terminal_runs: p.terminalRuns,
+      unexplained_chars: p.unexplainedChars,
+      pre_pass_max_novel_jump: p.snapEvolution.prePassMaxNovelJump,
+      append_only_ratio: p.appendOnly.ratio,
+      net_code_growth: p.netCodeGrowth,
+      ai_canary_similarity: p.canarySim.ai_canary_similarity,
+      solution_similarity: p.canarySim.solution_similarity,
+      foreign_watermark_uids: p.foreignWatermarkUids,
+      self_copy_verified_clean: p.selfCopyVerifiedClean,
+    })),
+    medianAstTokensByQuestion,
+    medianCodeLinesByQuestion,
+  });
+
+  let highRiskCount = 0;
+  let mediumRiskCount = 0;
+
+  const computedSignals = preparedSignals.map((p) => {
+    const {
+      key,
+      sub,
+      simInfo,
+      maxSimilarity,
+      totalPasted,
+      maxSinglePaste,
+      postPassPasted,
+      postPassMaxSinglePaste,
+      internalPasted,
+      totalTyped,
+      totalBackspaces,
+      totalUndos,
+      totalCursorNavs,
+      totalPauses5s,
+      snapshotCount,
+      maxSnapshotJump,
+      maxBurstPaste60s,
+      appendOnly,
+      snapEvolution,
+      postPassNovelDump,
+      terminalRuns,
+      suspiciousCmds,
+      aiSignals,
+      stylometry,
+      canarySim,
+      codeLen,
+      starterCharCount,
+      netCodeGrowth,
+      unexplainedChars,
+      telemetryMissing,
+      foreignWatermarkUids,
+      crossTermMatch,
+      crossTermSimilarity,
+      inClassBaseline,
+      driftEval,
+      activeSolveSeconds,
+      cohortSolveStats,
+      syllabusViolations,
+      selfCopyVerifiedClean,
+    } = p;
+
+    const collusionRole: CollusionRoleEvidence | null = collusionRoleByKey.get(key) ?? null;
+
     const scoring = computeStudentIntegrityScore({
       preset: scoringPreset,
       thresholdPct,
@@ -1603,6 +1743,7 @@ async function executeAssessmentIntegrityRun({
       cohortSolveStats,
       maxSimilarity,
       sharedBug: simInfo?.sharedBug ?? false,
+      collusionRole,
       solutionSimilarity: canarySim.solution_similarity,
       solutionIdJaccard: canarySim.solution_id_jaccard,
       aiCanarySimilarity: canarySim.ai_canary_similarity,
@@ -1632,6 +1773,10 @@ async function executeAssessmentIntegrityRun({
       ? priorSigReview.submission_id !== sub.submission_id
       : false;
 
+    const medCodeLines = medianCodeLinesByQuestion.get(sub.question_id) ?? null;
+    const isHighConfidenceClone =
+      maxSimilarity >= 90 && (simInfo?.maxSharedFpCount ?? 0) >= 25 && (medCodeLines ?? 0) >= 15;
+
     const craftEval = evaluateVerifiedCraftEligibility({
       submissionScore: sub.score,
       reviewStatus: sigReviewStatus,
@@ -1657,6 +1802,9 @@ async function executeAssessmentIntegrityRun({
       unexplainedChars,
       activeSolveSeconds,
       familyScores: scoring.familyScores,
+      collusionRole: collusionRole?.role,
+      collusionConfidence: collusionRole?.confidence,
+      isHighConfidenceClone,
     });
 
     if (sigReviewStatus !== 'cleared') {
@@ -1703,6 +1851,7 @@ async function executeAssessmentIntegrityRun({
         self_copied_jump_chars: snapEvolution.selfCopiedJumpChars,
         self_copy_verified_clean: selfCopyVerifiedClean,
         max_shared_fp_count: simInfo?.maxSharedFpCount ?? 0,
+        collusion_role: collusionRole,
         syllabus_violations: syllabusViolations.map((sv) => ({ code: sv.code, label: sv.label })),
         internal_paste_chars: internalPasted,
         max_snapshot_jump: maxSnapshotJump,
@@ -2334,6 +2483,20 @@ export async function updateStudentSignalReview({
           pre_pass_max_novel_jump: z.number().optional(),
           post_pass_novel_dump: z.boolean().optional(),
           self_copy_verified_clean: z.boolean().optional(),
+          max_shared_fp_count: z.number().optional(),
+          collusion_role: z
+            .object({
+              role: z.enum([
+                'none',
+                'probable_source',
+                'probable_copier',
+                'shared_external_source',
+                'ambiguous',
+              ]),
+              confidence: z.enum(['high', 'medium', 'low']),
+            })
+            .nullable()
+            .optional(),
           family_scores: z
             .object({
               provenance: z.number().optional(),
@@ -2387,6 +2550,12 @@ export async function updateStudentSignalReview({
         unexplainedChars: recalcRow.unexplained_chars,
         activeSolveSeconds: recalcRow.active_solve_seconds,
         familyScores: pm.family_scores,
+        collusionRole: pm.collusion_role?.role,
+        collusionConfidence: pm.collusion_role?.confidence,
+        isHighConfidenceClone:
+          recalcRow.max_similarity >= 90 &&
+          (pm.max_shared_fp_count ?? 0) >= 25 &&
+          recalcRow.stylometry_json.code_lines >= 15,
       });
       recalcCraft = craftEval;
       await sqldb.execute(sql.update_signal_craft_status, {

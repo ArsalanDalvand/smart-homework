@@ -206,6 +206,8 @@ export function computePatientZeroByCluster(
       const undos = Number(pm.total_undos ?? 0);
       const burst60 = Number(pm.max_burst_paste_60s ?? 0);
       const appendOnly = Number(pm.append_only_ratio ?? 0);
+      const prePassNovelJump = Number(pm.pre_pass_max_novel_jump ?? 0);
+      const selfCopyVerifiedClean = pm.self_copy_verified_clean === true;
 
       const memberTs =
         m.firstBestTsMs ??
@@ -242,10 +244,14 @@ export function computePatientZeroByCluster(
       if (watermarkCarriersInCluster.has(m.user_id)) wmScore -= 60;
       else if (externalWatermarkCarriers.has(m.user_id)) wmScore -= 40;
 
-      // 5. Bounded paste, telemetry gap & linear transcription penalties (0..-55)
+      // 5. Bounded paste, telemetry gap, novel jump & linear transcription penalties (0..-55)
       let penalty = 0;
-      penalty += Math.min(25, Math.round(pasted / 15));
-      if (burst60 >= 120) penalty += 10;
+      if (!selfCopyVerifiedClean) {
+        penalty += Math.min(25, Math.round(pasted / 15));
+        if (burst60 >= 120) penalty += 10;
+        if (prePassNovelJump >= 200) penalty += 20;
+        else if (prePassNovelJump >= 120) penalty += 12;
+      }
       penalty += Math.min(25, Math.round(unexplained / 18));
       if (appendOnly >= 0.92 && backspaces + undos < 5 && typed >= 150) penalty += 10;
       penalty = Math.min(55, penalty);
@@ -349,4 +355,522 @@ export function detectCanaryFreeAiClusters(
   }
 
   return hints;
+}
+
+export type CollusionRole =
+  | 'none'
+  | 'probable_source'
+  | 'probable_copier'
+  | 'shared_external_source'
+  | 'ambiguous';
+
+export interface CollusionRoleEvidence {
+  role: CollusionRole;
+  confidence: 'high' | 'medium' | 'low';
+  peer_user_id: string | null;
+  peer_uid: string | null;
+  peer_name: string | null;
+  ast_similarity: number;
+  containment: number;
+  shared_fp_count: number;
+  /** Signed seconds: negative = this student submitted EARLIER than peer, positive = LATER */
+  time_delta_seconds: number | null;
+  authorship_score_self: number;
+  authorship_score_peer: number;
+  copied_by_count: number;
+  reasons_fa: string[];
+}
+
+export interface CollusionPairInput {
+  question_id: string;
+  user_id_a: string;
+  user_id_b: string;
+  ast_similarity: number;
+  containment: number;
+  shared_fp_count: number;
+  is_suppressed?: boolean;
+  is_official_group?: boolean;
+  review_status?: string;
+}
+
+export interface CollusionSignalInput {
+  question_id: string;
+  user_id: string;
+  uid: string;
+  name: string | null;
+  matched_submitted_at_ms: number | null;
+  first_best_submitted_at_ms: number | null;
+  snapshot_count: number;
+  total_pasted_chars: number;
+  max_single_paste_chars: number;
+  max_burst_paste_60s: number;
+  total_typed_chars: number;
+  total_backspaces: number;
+  total_undos: number;
+  terminal_runs: number;
+  unexplained_chars: number;
+  pre_pass_max_novel_jump: number;
+  append_only_ratio: number;
+  net_code_growth: number;
+  ai_canary_similarity: number;
+  solution_similarity: number;
+  foreign_watermark_uids: string[];
+  self_copy_verified_clean: boolean;
+}
+
+function toFaInt(n: number): string {
+  return Math.round(n).toLocaleString('fa-IR', { useGrouping: false });
+}
+
+export function formatCollusionTimeGapFa(absSeconds: number): string {
+  const s = Math.max(0, Math.round(absSeconds));
+  if (s < 60) return `${toFaInt(s)} ثانیه`;
+  if (s < 3600) {
+    return `${toFaInt(Math.max(1, Math.round(s / 60)))} دقیقه`;
+  }
+  if (s < 86400) {
+    const hours = Math.floor(s / 3600);
+    const mins = Math.round((s % 3600) / 60);
+    if (mins > 0 && hours < 12) {
+      return `${toFaInt(hours)} ساعت و ${toFaInt(mins)} دقیقه`;
+    }
+    return `${toFaInt(Math.max(1, Math.round(s / 3600)))} ساعت`;
+  }
+  const days = Math.floor(s / 86400);
+  const remHours = Math.round((s % 86400) / 3600);
+  if (remHours > 0) {
+    return `${toFaInt(days)} روز و ${toFaInt(remHours)} ساعت`;
+  }
+  return `${toFaInt(days)} روز`;
+}
+
+function hasStrongExternalSourceFlag(sig: CollusionSignalInput, peerUid: string): boolean {
+  if (sig.ai_canary_similarity >= 70 || sig.solution_similarity >= 80) {
+    return true;
+  }
+  if (sig.foreign_watermark_uids.some((u) => u && u !== sig.uid && u !== peerUid)) {
+    return true;
+  }
+  if (sig.self_copy_verified_clean) {
+    return false;
+  }
+  const totalExt = sig.total_typed_chars + sig.total_pasted_chars;
+  const pasteRatio = totalExt > 0 ? sig.total_pasted_chars / totalExt : 0;
+  const nearBlindPaste =
+    sig.total_pasted_chars >= 150 && sig.max_single_paste_chars >= 150 && pasteRatio >= 0.75;
+  const hugeSinglePaste = sig.max_single_paste_chars >= 250;
+  const zeroProcessDump =
+    sig.snapshot_count <= 3 && sig.total_typed_chars < 40 && sig.net_code_growth >= 150;
+  return nearBlindPaste || hugeSinglePaste || zeroProcessDump;
+}
+
+function computePairAuthorshipScore(
+  sig: CollusionSignalInput,
+  gapFromLaterSec: number,
+  isWatermarkOwner: boolean,
+  isWatermarkCarrier: boolean,
+): number {
+  let timeScore = 0;
+  if (gapFromLaterSec >= 43200) timeScore = 32;
+  else if (gapFromLaterSec >= 7200) timeScore = 26;
+  else if (gapFromLaterSec >= 1800) timeScore = 18;
+  else if (gapFromLaterSec >= 300) timeScore = 8;
+
+  const snapScore = Math.min(25, Math.round(Math.log1p(sig.snapshot_count) * 9));
+  const editScore = Math.min(
+    20,
+    Math.round(
+      Math.min(sig.total_typed_chars, 600) / 60 +
+        Math.min(sig.total_backspaces + sig.total_undos * 2, 100) / 20 +
+        Math.min(sig.terminal_runs, 5),
+    ),
+  );
+
+  let wmScore = 0;
+  if (isWatermarkOwner) wmScore += 45;
+  if (isWatermarkCarrier) wmScore -= 60;
+
+  let penalty = 0;
+  if (!sig.self_copy_verified_clean) {
+    penalty += Math.min(20, Math.round(sig.total_pasted_chars / 25));
+    if (sig.max_burst_paste_60s >= 120) penalty += 8;
+    if (sig.pre_pass_max_novel_jump >= 200) penalty += 22;
+    else if (sig.pre_pass_max_novel_jump >= 120) penalty += 15;
+  }
+  penalty += Math.min(25, Math.round(sig.unexplained_chars / 18));
+  if (
+    sig.append_only_ratio >= 0.92 &&
+    sig.total_backspaces + sig.total_undos < 5 &&
+    sig.total_typed_chars >= 150
+  ) {
+    penalty += 10;
+  }
+
+  return timeScore + snapScore + editScore + wmScore - Math.min(55, penalty);
+}
+
+function buildPositiveEvidenceReasons(
+  sig: CollusionSignalInput,
+  gapEarlierSec: number | null,
+): string[] {
+  const reasons: string[] = [];
+  if (gapEarlierSec != null && gapEarlierSec >= 300) {
+    reasons.push(`ارسال ${formatCollusionTimeGapFa(gapEarlierSec)} زودتر`);
+  }
+  if (sig.snapshot_count >= 5 || sig.terminal_runs > 0) {
+    const parts: string[] = [];
+    if (sig.snapshot_count > 0) parts.push(`${toFaInt(sig.snapshot_count)} اسنپ‌شات`);
+    if (sig.terminal_runs > 0) parts.push(`${toFaInt(sig.terminal_runs)} اجرای ترمینال`);
+    reasons.push(parts.join(' و '));
+  }
+  if (sig.total_typed_chars >= 100 && sig.pre_pass_max_novel_jump < 120) {
+    reasons.push('روند نگارش تدریجی بدون جهش ناگهانی پیش از قبولی');
+  }
+  return reasons;
+}
+
+function buildCopierEvidenceReasons(
+  sig: CollusionSignalInput,
+  gapLaterSec: number | null,
+): string[] {
+  const reasons: string[] = [];
+  if (gapLaterSec != null && gapLaterSec >= 300) {
+    reasons.push(`ارسال ${formatCollusionTimeGapFa(gapLaterSec)} دیرتر`);
+  }
+  if (!sig.self_copy_verified_clean && sig.pre_pass_max_novel_jump >= 120) {
+    reasons.push(`جهش ناگهانی ${toFaInt(sig.pre_pass_max_novel_jump)} کاراکتری پیش از قبولی`);
+  }
+  if (!sig.self_copy_verified_clean && sig.max_single_paste_chars >= 80) {
+    reasons.push(`Paste خارجی (${toFaInt(sig.max_single_paste_chars)} کاراکتر)`);
+  }
+  if (sig.unexplained_chars >= 160) {
+    reasons.push(`رشد بدون توضیح (${toFaInt(sig.unexplained_chars)} کاراکتر)`);
+  }
+  if (sig.terminal_runs === 0) {
+    reasons.push('بدون اجرای ترمینال مستقل');
+  }
+  return reasons;
+}
+
+interface PairClassificationOutcome {
+  role: Exclude<CollusionRole, 'none'>;
+  confidence: 'high' | 'medium' | 'low';
+  peer: CollusionSignalInput;
+  ast_similarity: number;
+  containment: number;
+  shared_fp_count: number;
+  time_delta_seconds: number | null;
+  authorship_score_self: number;
+  authorship_score_peer: number;
+  reasons_fa: string[];
+}
+
+const ROLE_PRIORITY: Record<Exclude<CollusionRole, 'none'>, number> = {
+  probable_copier: 4,
+  shared_external_source: 3,
+  probable_source: 2,
+  ambiguous: 1,
+};
+
+const CONFIDENCE_RANK: Record<'high' | 'medium' | 'low', number> = {
+  high: 3,
+  medium: 2,
+  low: 1,
+};
+
+export function inferCollusionRoles({
+  pairs,
+  signals,
+  medianAstTokensByQuestion,
+  medianCodeLinesByQuestion,
+}: {
+  pairs: CollusionPairInput[];
+  signals: CollusionSignalInput[];
+  medianAstTokensByQuestion: Map<string, number | null>;
+  medianCodeLinesByQuestion: Map<string, number | null>;
+}): Map<string, CollusionRoleEvidence> {
+  const signalByKey = new Map<string, CollusionSignalInput>();
+  for (const s of signals) {
+    signalByKey.set(`${s.question_id}:${s.user_id}`, s);
+  }
+
+  const candidatesByUserKey = new Map<string, PairClassificationOutcome[]>();
+  const copiedByUsersForSourceKey = new Map<string, Set<string>>();
+
+  const recordOutcome = (userKey: string, outcome: PairClassificationOutcome) => {
+    const arr = candidatesByUserKey.get(userKey) ?? [];
+    arr.push(outcome);
+    candidatesByUserKey.set(userKey, arr);
+  };
+
+  for (const pair of pairs) {
+    if (pair.is_suppressed || pair.review_status === 'cleared' || pair.is_official_group) {
+      continue;
+    }
+
+    const keyA = `${pair.question_id}:${pair.user_id_a}`;
+    const keyB = `${pair.question_id}:${pair.user_id_b}`;
+    const sigA = signalByKey.get(keyA);
+    const sigB = signalByKey.get(keyB);
+    if (!sigA || !sigB) continue;
+
+    const bCarriesA = sigB.foreign_watermark_uids.includes(sigA.uid);
+    const aCarriesB = sigA.foreign_watermark_uids.includes(sigB.uid);
+    const hasPairWatermark = bCarriesA !== aCarriesB;
+
+    const medLines = medianCodeLinesByQuestion.get(pair.question_id) ?? null;
+    const medAst = medianAstTokensByQuestion.get(pair.question_id) ?? null;
+    const isShortQuestion = (medLines != null && medLines <= 8) || (medAst != null && medAst < 75);
+    if (isShortQuestion && !hasPairWatermark) {
+      continue;
+    }
+
+    const substantiveSimilarity =
+      pair.ast_similarity >= 70 || (pair.containment >= 85 && pair.shared_fp_count >= 12);
+    if (!substantiveSimilarity && !hasPairWatermark) {
+      continue;
+    }
+
+    const tsA = sigA.matched_submitted_at_ms ?? sigA.first_best_submitted_at_ms;
+    const tsB = sigB.matched_submitted_at_ms ?? sigB.first_best_submitted_at_ms;
+    const deltaAminusB = tsA != null && tsB != null ? Math.round((tsA - tsB) / 1000) : null;
+
+    if (hasPairWatermark) {
+      const owner = bCarriesA ? sigA : sigB;
+      const carrier = bCarriesA ? sigB : sigA;
+      const ownerKey = `${pair.question_id}:${owner.user_id}`;
+      const carrierKey = `${pair.question_id}:${carrier.user_id}`;
+      const ownerTs = owner.matched_submitted_at_ms ?? owner.first_best_submitted_at_ms;
+      const carrierTs = carrier.matched_submitted_at_ms ?? carrier.first_best_submitted_at_ms;
+      const ownerDelta =
+        ownerTs != null && carrierTs != null ? Math.round((ownerTs - carrierTs) / 1000) : null;
+      const carrierDelta = ownerDelta != null ? -ownerDelta : null;
+      const gapAbs = ownerDelta != null ? Math.abs(ownerDelta) : 0;
+
+      const ownerAuth = computePairAuthorshipScore(
+        owner,
+        ownerDelta != null && ownerDelta < 0 ? gapAbs : 0,
+        true,
+        false,
+      );
+      const carrierAuth = computePairAuthorshipScore(
+        carrier,
+        carrierDelta != null && carrierDelta < 0 ? gapAbs : 0,
+        false,
+        true,
+      );
+
+      recordOutcome(ownerKey, {
+        role: 'probable_source',
+        confidence: 'high',
+        peer: carrier,
+        ast_similarity: pair.ast_similarity,
+        containment: pair.containment,
+        shared_fp_count: pair.shared_fp_count,
+        time_delta_seconds: ownerDelta,
+        authorship_score_self: ownerAuth,
+        authorship_score_peer: carrierAuth,
+        reasons_fa: [
+          'واترمارک فایل این دانشجو در ارسال هم‌کلاسی پیدا شد',
+          ...buildPositiveEvidenceReasons(
+            owner,
+            ownerDelta != null && ownerDelta < 0 ? gapAbs : null,
+          ),
+        ],
+      });
+      recordOutcome(carrierKey, {
+        role: 'probable_copier',
+        confidence: 'high',
+        peer: owner,
+        ast_similarity: pair.ast_similarity,
+        containment: pair.containment,
+        shared_fp_count: pair.shared_fp_count,
+        time_delta_seconds: carrierDelta,
+        authorship_score_self: carrierAuth,
+        authorship_score_peer: ownerAuth,
+        reasons_fa: [
+          'فایل ارسالی حامل واترمارک هم‌کلاسی منبع است',
+          ...buildCopierEvidenceReasons(
+            carrier,
+            carrierDelta != null && carrierDelta > 0 ? carrierDelta : null,
+          ),
+        ],
+      });
+      const copiedSet = copiedByUsersForSourceKey.get(ownerKey) ?? new Set<string>();
+      copiedSet.add(carrier.user_id);
+      copiedByUsersForSourceKey.set(ownerKey, copiedSet);
+      continue;
+    }
+
+    const aEarlier = tsA != null && tsB != null ? tsA <= tsB : true;
+    const early = aEarlier ? sigA : sigB;
+    const late = aEarlier ? sigB : sigA;
+    const earlyKey = `${pair.question_id}:${early.user_id}`;
+    const lateKey = `${pair.question_id}:${late.user_id}`;
+    const gapSec =
+      tsA != null && tsB != null ? Math.max(0, Math.round(Math.abs(tsA - tsB) / 1000)) : 0;
+    const earlyDelta = tsA != null && tsB != null ? -gapSec : deltaAminusB;
+    const lateDelta = earlyDelta != null ? -earlyDelta : null;
+
+    const earlyExtFlag = hasStrongExternalSourceFlag(early, late.uid);
+    const lateExtFlag = hasStrongExternalSourceFlag(late, early.uid);
+    const authEarly = computePairAuthorshipScore(early, gapSec, false, false);
+    const authLate = computePairAuthorshipScore(late, 0, false, false);
+    const margin = authEarly - authLate;
+
+    if (earlyExtFlag && lateExtFlag) {
+      const extReasons = ['هر دو ارسال شواهد Paste حجیم یا منبع خارجی/AI دارند'];
+      if (gapSec >= 300) {
+        extReasons.push(`فاصله زمانی ارسال‌ها: ${formatCollusionTimeGapFa(gapSec)}`);
+      }
+      recordOutcome(earlyKey, {
+        role: 'shared_external_source',
+        confidence: 'high',
+        peer: late,
+        ast_similarity: pair.ast_similarity,
+        containment: pair.containment,
+        shared_fp_count: pair.shared_fp_count,
+        time_delta_seconds: earlyDelta,
+        authorship_score_self: authEarly,
+        authorship_score_peer: authLate,
+        reasons_fa: extReasons,
+      });
+      recordOutcome(lateKey, {
+        role: 'shared_external_source',
+        confidence: 'high',
+        peer: early,
+        ast_similarity: pair.ast_similarity,
+        containment: pair.containment,
+        shared_fp_count: pair.shared_fp_count,
+        time_delta_seconds: lateDelta,
+        authorship_score_self: authLate,
+        authorship_score_peer: authEarly,
+        reasons_fa: extReasons,
+      });
+      continue;
+    }
+
+    let directedConfidence: 'high' | 'medium' | null = null;
+    if (!earlyExtFlag && gapSec > 0) {
+      if ((gapSec >= 3600 && margin >= 15) || (gapSec >= 1800 && margin >= 25)) {
+        directedConfidence = 'high';
+      } else if ((gapSec >= 1800 && margin >= 8) || (gapSec >= 14400 && margin >= 0)) {
+        directedConfidence = 'medium';
+      }
+    }
+
+    if (directedConfidence) {
+      const earlyReasons = buildPositiveEvidenceReasons(early, gapSec);
+      const lateReasons = buildCopierEvidenceReasons(late, gapSec);
+      if (pair.shared_fp_count >= 12) {
+        earlyReasons.push(
+          `${toFaInt(pair.shared_fp_count)} قطعه کد مشترک (${Math.round(pair.ast_similarity)}٪ شباهت AST)`,
+        );
+        lateReasons.push(
+          `تطابق ساختاری عمیق با ارسال زودتر (${toFaInt(pair.shared_fp_count)} قطعه مشترک)`,
+        );
+      }
+
+      recordOutcome(earlyKey, {
+        role: 'probable_source',
+        confidence: directedConfidence,
+        peer: late,
+        ast_similarity: pair.ast_similarity,
+        containment: pair.containment,
+        shared_fp_count: pair.shared_fp_count,
+        time_delta_seconds: earlyDelta,
+        authorship_score_self: authEarly,
+        authorship_score_peer: authLate,
+        reasons_fa: earlyReasons,
+      });
+      recordOutcome(lateKey, {
+        role: 'probable_copier',
+        confidence: directedConfidence,
+        peer: early,
+        ast_similarity: pair.ast_similarity,
+        containment: pair.containment,
+        shared_fp_count: pair.shared_fp_count,
+        time_delta_seconds: lateDelta,
+        authorship_score_self: authLate,
+        authorship_score_peer: authEarly,
+        reasons_fa: lateReasons,
+      });
+      const copiedSet = copiedByUsersForSourceKey.get(earlyKey) ?? new Set<string>();
+      copiedSet.add(late.user_id);
+      copiedByUsersForSourceKey.set(earlyKey, copiedSet);
+    } else {
+      const ambigReasons = earlyExtFlag
+        ? [
+            'ارسال زودتر خودش دارای سیگنال قوی منبع خارجی/Paste است؛ جهت کپی قطعی نیست',
+            gapSec >= 300
+              ? `فاصله ارسال: ${formatCollusionTimeGapFa(gapSec)}`
+              : 'فاصله زمانی نزدیک',
+          ]
+        : [
+            gapSec >= 300
+              ? `فاصله زمانی ${formatCollusionTimeGapFa(gapSec)} اما شواهد نگارش دو طرف نزدیک به هم است`
+              : 'ارسال تقریباً هم‌زمان — تشخیص منبع نیازمند بررسی انسانی است',
+          ];
+
+      recordOutcome(earlyKey, {
+        role: 'ambiguous',
+        confidence: 'low',
+        peer: late,
+        ast_similarity: pair.ast_similarity,
+        containment: pair.containment,
+        shared_fp_count: pair.shared_fp_count,
+        time_delta_seconds: earlyDelta,
+        authorship_score_self: authEarly,
+        authorship_score_peer: authLate,
+        reasons_fa: ambigReasons,
+      });
+      recordOutcome(lateKey, {
+        role: 'ambiguous',
+        confidence: 'low',
+        peer: early,
+        ast_similarity: pair.ast_similarity,
+        containment: pair.containment,
+        shared_fp_count: pair.shared_fp_count,
+        time_delta_seconds: lateDelta,
+        authorship_score_self: authLate,
+        authorship_score_peer: authEarly,
+        reasons_fa: ambigReasons,
+      });
+    }
+  }
+
+  const out = new Map<string, CollusionRoleEvidence>();
+  for (const [userKey, outcomes] of candidatesByUserKey.entries()) {
+    outcomes.sort((a, b) => {
+      const rp = ROLE_PRIORITY[b.role] - ROLE_PRIORITY[a.role];
+      if (rp !== 0) return rp;
+      const cr = CONFIDENCE_RANK[b.confidence] - CONFIDENCE_RANK[a.confidence];
+      if (cr !== 0) return cr;
+      const sim = b.ast_similarity - a.ast_similarity;
+      if (sim !== 0) return sim;
+      return b.shared_fp_count - a.shared_fp_count;
+    });
+
+    const chosen = outcomes[0];
+    const copiedByCount =
+      chosen.role === 'probable_source' ? (copiedByUsersForSourceKey.get(userKey)?.size ?? 1) : 0;
+
+    out.set(userKey, {
+      role: chosen.role,
+      confidence: chosen.confidence,
+      peer_user_id: chosen.peer.user_id,
+      peer_uid: chosen.peer.uid,
+      peer_name: chosen.peer.name,
+      ast_similarity: Math.round(chosen.ast_similarity * 10) / 10,
+      containment: Math.round(chosen.containment * 10) / 10,
+      shared_fp_count: chosen.shared_fp_count,
+      time_delta_seconds: chosen.time_delta_seconds,
+      authorship_score_self: chosen.authorship_score_self,
+      authorship_score_peer: chosen.authorship_score_peer,
+      copied_by_count: copiedByCount,
+      reasons_fa: chosen.reasons_fa,
+    });
+  }
+
+  return out;
 }
