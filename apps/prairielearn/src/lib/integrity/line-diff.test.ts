@@ -34,17 +34,33 @@ describe('computeLineDiff', () => {
   });
 
   it('marks relocated identical lines as moved_from and moved_to and computes inline char diff', () => {
-    const prev = ['a = 1', 'elif "@" in s:', '    print("INVALID")', 'b = [d:]'].join('\n');
-    const next = ['a = 1', 'b = e[d+1:]', 'elif "@" in s:', '    print("INVALID")'].join('\n');
+    const prev = [
+      'a = 1',
+      'if c == 1:',
+      '    print("A")',
+      'elif c == 2:',
+      '    print("B")',
+      'else:',
+      '    print("C")',
+    ].join('\n');
+    const next = [
+      'a = 1',
+      'elif c == 2:',
+      '    print("B")',
+      'if c == 1:',
+      '    print("A")',
+      'else:',
+      '    print("C")',
+    ].join('\n');
 
     const diff = computeLineDiff(prev, next);
-    assert.isTrue(diff.some((d) => d.kind === 'moved_from' && d.text.includes('elif')));
-    assert.isTrue(diff.some((d) => d.kind === 'moved_to' && d.text.includes('elif')));
+    assert.isTrue(diff.some((d) => d.kind === 'moved_from' && d.text.includes('if c == 1:')));
+    assert.isTrue(diff.some((d) => d.kind === 'moved_to' && d.text.includes('if c == 1:')));
 
     const inline = computeInlineCharDiff('b = [d:]', 'b = e[d+1:]');
-    assert.isNotNull(inline);
-    assert.equal(inline!.oldSegs.map((s) => s.text).join(''), 'b = [d:]');
-    assert.equal(inline!.newSegs.map((s) => s.text).join(''), 'b = e[d+1:]');
-    assert.isTrue(inline!.newSegs.some((s) => s.changed && s.text.includes('e[d+1')));
+    if (!inline) throw new Error('expected inline diff');
+    assert.equal(inline.oldSegs.map((s) => s.text).join(''), 'b = [d:]');
+    assert.equal(inline.newSegs.map((s) => s.text).join(''), 'b = e[d+1:]');
+    assert.isTrue(inline.newSegs.some((s) => s.changed && s.text.includes('e[d+1')));
   });
 });

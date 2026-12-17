@@ -479,7 +479,7 @@ onDocumentReady(function () {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       handleExternalBlur();
-    } else if (document.visibilityState === 'visible') {
+    } else {
       handleExternalFocusReturn();
     }
   });

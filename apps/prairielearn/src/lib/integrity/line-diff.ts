@@ -8,6 +8,7 @@ export interface DiffLine {
 export interface InlineCharSegment {
   text: string;
   changed: boolean;
+  offset: number;
 }
 
 export interface InlineCharDiff {
@@ -40,10 +41,10 @@ export function computeInlineCharDiff(oldText: string, newText: string): InlineC
 
   const buildSegs = (str: string): InlineCharSegment[] => {
     const segs: InlineCharSegment[] = [];
-    if (prefix > 0) segs.push({ text: str.slice(0, prefix), changed: false });
+    if (prefix > 0) segs.push({ text: str.slice(0, prefix), changed: false, offset: 0 });
     const midEnd = str.length - suffix;
-    if (midEnd > prefix) segs.push({ text: str.slice(prefix, midEnd), changed: true });
-    if (suffix > 0) segs.push({ text: str.slice(midEnd), changed: false });
+    if (midEnd > prefix) segs.push({ text: str.slice(prefix, midEnd), changed: true, offset: prefix });
+    if (suffix > 0) segs.push({ text: str.slice(midEnd), changed: false, offset: midEnd });
     return segs;
   };
 

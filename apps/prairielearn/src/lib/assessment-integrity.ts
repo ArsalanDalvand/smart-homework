@@ -3390,8 +3390,8 @@ export async function loadWorkspaceReplayData(workspaceId: string, assessmentId:
   const sessionsRaw: ReplaySessionRaw[] = [];
   for (const snap of primarySnaps) {
     const ts = snap.created_at.getTime();
-    const last = sessionsRaw[sessionsRaw.length - 1];
-    if (!last || ts - last.endMs >= SESSION_GAP_MS) {
+    const last: ReplaySessionRaw | undefined = sessionsRaw[sessionsRaw.length - 1];
+    if (last == null || ts - last.endMs >= SESSION_GAP_MS) {
       sessionsRaw.push({
         session_index: sessionsRaw.length + 1,
         startMs: ts,
@@ -3422,10 +3422,10 @@ export async function loadWorkspaceReplayData(workspaceId: string, assessmentId:
   }
   for (const sub of rawSubmissions) {
     const subMs = sub.submitted_at.getTime();
-    const target =
+    const target: ReplaySessionRaw | undefined =
       sessionsRaw.find((s) => subMs >= s.startMs - 120_000 && subMs <= s.endMs + 120_000) ??
       sessionsRaw[sessionsRaw.length - 1];
-    if (!target) continue;
+    if (target == null) continue;
     target.submit_count += 1;
     if (sub.score != null && (target.best_score == null || sub.score > target.best_score)) {
       target.best_score = sub.score;

@@ -188,12 +188,12 @@ describe('telemetry-heuristics', () => {
   it('handles trailing starter comments in computeAppendOnlyRatio and detects structural backtracks and syntax debug mismatch', () => {
     const trailingStarter = '# اینجا بنویسید\n# ورودی را بخوانید\n';
     const snaps = [
-      { content: `e = input()\n${trailingStarter}`, createdAtMs: 1000, isSubmit: false },
-      { content: `e = input()\np = e.find("+")\n${trailingStarter}`, createdAtMs: 10_000, isSubmit: false },
-      { content: `e = input()\np = e.find("+")\nm = e.find("-", 1)\n${trailingStarter}`, createdAtMs: 20_000, isSubmit: false },
+      { content: `e = input().replace(" ", "")\n${trailingStarter}`, createdAtMs: 1000, isSubmit: false },
+      { content: `e = input().replace(" ", "")\np = e.find("+")\n${trailingStarter}`, createdAtMs: 10_000, isSubmit: false },
+      { content: `e = input().replace(" ", "")\np = e.find("+")\nm = e.find("-", 1)\n${trailingStarter}`, createdAtMs: 20_000, isSubmit: false },
       {
         content: [
-          'e = input()',
+          'e = input().replace(" ", "")',
           'p = e.find("+")',
           'm = e.find("-", 1)',
           ...Array.from({ length: 18 }, (_, i) => `v${i} = ${i}`),

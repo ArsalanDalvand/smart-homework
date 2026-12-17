@@ -338,7 +338,7 @@ function CodeLinesView({
     const diffLines = computeLineDiff(prevCode, code);
     // Pair 1-to-1 removed+added hunks of identical length to show inline character modifications.
     const inlineByIdx = run(() => {
-      const map = new Map<number, { segs: { text: string; changed: boolean }[] }>();
+      const map = new Map<number, { segs: { text: string; changed: boolean; offset: number }[] }>();
       let idx = 0;
       while (idx < diffLines.length) {
         if (diffLines[idx].kind !== 'removed') {
@@ -418,10 +418,10 @@ function CodeLinesView({
               </span>
               {inlineInfo ? (
                 <span>
-                  {inlineInfo.segs.map((seg, sIdx) =>
+                  {inlineInfo.segs.map((seg) =>
                     seg.changed ? (
                       <span
-                        key={`${rowKey}-s-${sIdx}`}
+                        key={`${rowKey}-s-${seg.offset}`}
                         style={{
                           backgroundColor:
                             d.kind === 'added'
@@ -433,7 +433,7 @@ function CodeLinesView({
                         {seg.text}
                       </span>
                     ) : (
-                      <span key={`${rowKey}-s-${sIdx}`}>{seg.text}</span>
+                      <span key={`${rowKey}-s-${seg.offset}`}>{seg.text}</span>
                     ),
                   )}
                 </span>
@@ -698,7 +698,7 @@ function ReplaySparkline({
                   fill="#6c757d"
                   fontSize="8.5"
                 >
-                  // {gb.gapLabel}
+                  {`// ${gb.gapLabel}`}
                 </text>
               </g>
             );
@@ -6096,7 +6096,7 @@ export function InstructorAssessmentIntegrity({
                     pairsByQuestionUser.get(
                       `${replaySignal.question_id}:${replaySignal.user_id}`,
                     ) ?? [];
-                  const topPeer = peers[0];
+                  const topPeer: StaffMatchedPeerInput | undefined = peers[0];
                   return (
                     <>
                       {topPeer && (
