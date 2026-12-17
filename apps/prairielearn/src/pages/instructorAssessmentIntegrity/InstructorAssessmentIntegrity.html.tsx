@@ -6440,6 +6440,14 @@ export function InstructorAssessmentIntegrity({
                 reviewingSignal.user_name,
                 reviewingSignal.uid,
               );
+              const hasProcessWarning =
+                reviewingSignal.craft_ineligible_reason === 'process_risk' ||
+                factors.some(
+                  (f) =>
+                    f.code === 'cohort_linear_process_anomaly' ||
+                    f.code === 'linear_transcription_standalone' ||
+                    f.code === 'ultra_fast_active',
+                );
 
               return (
                 <div className="d-flex flex-column gap-3">
@@ -6448,7 +6456,7 @@ export function InstructorAssessmentIntegrity({
                     className={`border rounded p-3 ${
                       reviewingSignal.risk_score >= 65
                         ? 'border-danger bg-danger bg-opacity-10'
-                        : reviewingSignal.risk_score >= 35
+                        : reviewingSignal.risk_score >= 35 || hasProcessWarning
                           ? 'border-warning bg-warning bg-opacity-10'
                           : 'border-success bg-success bg-opacity-10'
                     }`}
@@ -6805,6 +6813,7 @@ export function InstructorAssessmentIntegrity({
                       <div className="d-flex flex-wrap gap-1 mb-2">
                         {[
                           'در دفاع شفاهی منطق کد را کامل توضیح داد.',
+                          'راه‌حل را پیش‌تر روی کاغذ/ادیتور دیگر آماده کرده بود و منطق کد را کامل توضیح داد.',
                           'کپی/جابه‌جایی کد خودش یا ورودی تست بود.',
                           'در بازپخش کل کد یکجا Paste شده و نتوانست توضیح دهد.',
                           'ساختار شرطی را با هم‌کلاسی مشترک کپی کرده بود.',
