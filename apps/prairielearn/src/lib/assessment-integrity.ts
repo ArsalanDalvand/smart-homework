@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 import { z } from 'zod';
 
+import { cache } from '@prairielearn/cache';
+import { logger } from '@prairielearn/logger';
 import * as sqldb from '@prairielearn/postgres';
 import { DateFromISOString, IdSchema } from '@prairielearn/zod';
 
@@ -16,6 +18,7 @@ import {
   detectCanaryFreeAiClusters,
   extractAllPythonFiles,
 } from './integrity/collusion-heuristics.js';
+import { evaluateVerifiedCraftEligibility } from './integrity/craft-eligibility.js';
 import {
   SCORING_VERSION,
   type ScoringPreset,
@@ -27,6 +30,8 @@ import { aggregateBaselineProfiles, computeStylometryDrift } from './integrity/s
 import {
   type QuestionConstructOverridesMap,
   QuestionConstructOverridesMapSchema,
+  matchSyllabusViolations,
+  resolveEffectiveDisallowedConstructs,
 } from './integrity/syllabus-constructs.js';
 import {
   computeAppendOnlyRatio,
@@ -277,10 +282,13 @@ const PythonAnalyzerOutputSchema = z.object({
     .default({ dropped_common_fps: 0, skipped_short_submissions: 0, suppressed_pairs: 0 }),
 });
 
+export type IntegrityRunTriggerSource = 'manual' | 'auto_cron' | 'post_deadline' | 'debounce';
+
 export const IntegrityRunSchema = z.object({
   id: IdSchema,
   assessment_id: IdSchema,
   status: z.enum(['running', 'completed', 'failed']),
+  trigger_source: z.enum(['manual', 'auto_cron', 'post_deadline', 'debounce']).default('manual'),
   threshold_pct: z.number(),
   summary_json: z.record(z.string(), z.unknown()),
   created_at: DateFromISOString,
@@ -341,6 +349,8 @@ export const StudentSignalRowSchema = z.object({
   }),
   ai_signals_json: z.array(AiSignalSchema),
   reasons_json: z.array(z.string()),
+  craft_verified: z.boolean().default(false),
+  craft_ineligible_reason: z.string().nullable().default(null),
   review_status: SignalReviewStatusSchema.default('unreviewed'),
   review_stale: z.boolean().default(false),
   reviewer_notes: z.string().nullable().default(null),
@@ -896,12 +906,14 @@ async function executeAssessmentIntegrityRun({
   coursePath,
   thresholdPct,
   maxDfRatio,
+  triggerSource = 'manual',
 }: {
   runId: string;
   assessmentId: string;
   coursePath: string;
   thresholdPct: number;
   maxDfRatio: number;
+  triggerSource?: IntegrityRunTriggerSource;
 }): Promise<{ carriedOverReviews: number; staleReviews: number }> {
   const [
     moduleRow,
@@ -923,8 +935,11 @@ async function executeAssessmentIntegrityRun({
         module_number: z.number().int().nullable(),
         course_instance_id: IdSchema,
         course_id: IdSchema,
+        course_path: z.string(),
         is_baseline: z.boolean().default(false),
         scoring_preset: ScoringPresetSchema.default('standard_homework'),
+        auto_analysis_enabled: z.boolean().default(true),
+        require_verified_craft_for_crowns: z.boolean().default(true),
         allowed_constructs_json: z.array(z.string()).default([]),
         disallowed_constructs_json: z.array(z.string()).default([]),
         question_construct_overrides_json: QuestionConstructOverridesMapSchema.default({}),
@@ -1366,6 +1381,9 @@ async function executeAssessmentIntegrityRun({
 
   const scoringPreset: ScoringPreset = moduleRow?.scoring_preset ?? 'standard_homework';
   const isEarlyModule = moduleRow?.module_number != null ? moduleRow.module_number <= 2 : false;
+  const massConvergenceQuestionIds = new Set(
+    analysis.mass_convergence_alerts.map((a) => a.question_id),
+  );
 
   let highRiskCount = 0;
   let mediumRiskCount = 0;
@@ -1537,6 +1555,35 @@ async function executeAssessmentIntegrityRun({
       ? priorSigReview.submission_id !== sub.submission_id
       : false;
 
+    const effectiveDisallowed = resolveEffectiveDisallowedConstructs(
+      moduleRow?.allowed_constructs_json ?? [],
+      moduleRow?.disallowed_constructs_json ?? [],
+      moduleRow?.question_construct_overrides_json[sub.question_id] ?? null,
+    );
+    const syllabusViolations = matchSyllabusViolations(
+      stylometry.construct_codes.map((code) => ({ code, line: 1 })),
+      effectiveDisallowed,
+    );
+    const craftEval = evaluateVerifiedCraftEligibility({
+      submissionScore: sub.score,
+      reviewStatus: sigReviewStatus,
+      riskScore: scoring.riskScore,
+      maxSimilarity,
+      inMassConvergence: massConvergenceQuestionIds.has(sub.question_id),
+      foreignWatermarkCount: foreignWatermarkUids.length,
+      syllabusViolationCount: syllabusViolations.length,
+      scoringPreset,
+      codeLength: codeLen,
+      netCodeGrowth,
+      codeLines: stylometry.code_lines,
+      totalTyped,
+      totalPasted,
+      maxSinglePaste,
+      snapshotCount,
+      unexplainedChars,
+      activeSolveSeconds,
+    });
+
     if (sigReviewStatus !== 'cleared') {
       if (scoring.riskScore >= 65) highRiskCount += 1;
       else if (scoring.riskScore >= 35) mediumRiskCount += 1;
@@ -1589,6 +1636,8 @@ async function executeAssessmentIntegrityRun({
       stylometry,
       aiSignals,
       reasons: scoring.reasons,
+      craftVerified: craftEval.craftVerified,
+      craftIneligibleReason: craftEval.reasonCode,
       reviewStatus: sigReviewStatus,
       reviewStale: sigReviewStale,
       reviewerNotes: priorSigReview?.reviewer_notes ?? null,
@@ -1714,6 +1763,8 @@ async function executeAssessmentIntegrityRun({
         stylometry_list: chunk.map((s) => JSON.stringify(s.stylometry)),
         ai_signals_list: chunk.map((s) => JSON.stringify(s.aiSignals)),
         reasons_list: chunk.map((s) => JSON.stringify(s.reasons)),
+        craft_verified_list: chunk.map((s) => s.craftVerified),
+        craft_ineligible_reasons: chunk.map((s) => s.craftIneligibleReason),
         review_statuses: chunk.map((s) => s.reviewStatus),
         review_stales: chunk.map((s) => s.reviewStale),
         reviewer_notes_list: chunk.map((s) => s.reviewerNotes),
@@ -1767,34 +1818,39 @@ async function executeAssessmentIntegrityRun({
       run_id: runId,
       summary_json: JSON.stringify(summary),
     });
+
+    if (triggerSource === 'auto_cron' || triggerSource === 'debounce') {
+      await sqldb.execute(sql.prune_old_auto_integrity_runs, { assessment_id: assessmentId });
+    }
   });
 
   if (moduleRow) {
     const uniqueUserIds = new Set(computedSignals.map((sig) => sig.sub.user_id));
-    await Promise.all(
-      [...uniqueUserIds].map((userId) =>
+    await Promise.all([
+      cache.del(`sh-efficiency-bundle:${moduleRow.course_instance_id}`).catch(() => {}),
+      ...[...uniqueUserIds].map((userId) =>
         invalidateStudentGamificationCache(moduleRow.course_instance_id, userId),
       ),
-    );
+    ]);
   }
 
   return { carriedOverReviews, staleReviews };
 }
 
-export async function startAssessmentIntegrityAnalysis({
+async function acquireAndInsertIntegrityRun({
   assessmentId,
   authnUserId,
-  coursePath,
-  thresholdPct = 75,
-  maxDfRatio = 0.45,
+  triggerSource,
+  thresholdPct,
+  maxDfRatio,
 }: {
   assessmentId: string;
-  authnUserId: string;
-  coursePath: string;
-  thresholdPct?: number;
-  maxDfRatio?: number;
+  authnUserId: string | null;
+  triggerSource: IntegrityRunTriggerSource;
+  thresholdPct: number;
+  maxDfRatio: number;
 }): Promise<{ runId: string; alreadyRunning: boolean }> {
-  const { runId, alreadyRunning } = await sqldb.runInTransactionAsync(async () => {
+  return sqldb.runInTransactionAsync(async () => {
     await sqldb.execute(sql.acquire_assessment_integrity_lock, { assessment_id: assessmentId });
     await sqldb.execute(sql.fail_stale_running_integrity_runs, { assessment_id: assessmentId });
 
@@ -1812,12 +1868,37 @@ export async function startAssessmentIntegrityAnalysis({
       {
         assessment_id: assessmentId,
         authn_user_id: authnUserId,
+        trigger_source: triggerSource,
         threshold_pct: thresholdPct,
         summary_json: JSON.stringify({ max_df_ratio: maxDfRatio }),
       },
       z.object({ id: IdSchema, created_at: DateFromISOString }),
     );
     return { runId: inserted.id, alreadyRunning: false };
+  });
+}
+
+export async function startAssessmentIntegrityAnalysis({
+  assessmentId,
+  authnUserId,
+  coursePath,
+  thresholdPct = 75,
+  maxDfRatio = 0.45,
+  triggerSource = 'manual',
+}: {
+  assessmentId: string;
+  authnUserId: string | null;
+  coursePath: string;
+  thresholdPct?: number;
+  maxDfRatio?: number;
+  triggerSource?: IntegrityRunTriggerSource;
+}): Promise<{ runId: string; alreadyRunning: boolean }> {
+  const { runId, alreadyRunning } = await acquireAndInsertIntegrityRun({
+    assessmentId,
+    authnUserId,
+    triggerSource,
+    thresholdPct,
+    maxDfRatio,
   });
 
   if (!alreadyRunning) {
@@ -1828,6 +1909,7 @@ export async function startAssessmentIntegrityAnalysis({
       coursePath,
       thresholdPct,
       maxDfRatio,
+      triggerSource,
     }).catch(async (err: unknown) => {
       const safeMsg = err instanceof Error ? err.message.slice(0, 400) : String(err).slice(0, 400);
       await sqldb
@@ -1842,6 +1924,96 @@ export async function startAssessmentIntegrityAnalysis({
   }
 
   return { runId, alreadyRunning };
+}
+
+export async function runAssessmentIntegrityAnalysisSync({
+  assessmentId,
+  authnUserId = null,
+  coursePath,
+  thresholdPct = 75,
+  maxDfRatio = 0.45,
+  triggerSource = 'auto_cron',
+}: {
+  assessmentId: string;
+  authnUserId?: string | null;
+  coursePath: string;
+  thresholdPct?: number;
+  maxDfRatio?: number;
+  triggerSource?: IntegrityRunTriggerSource;
+}): Promise<{ runId: string; alreadyRunning: boolean }> {
+  const { runId, alreadyRunning } = await acquireAndInsertIntegrityRun({
+    assessmentId,
+    authnUserId,
+    triggerSource,
+    thresholdPct,
+    maxDfRatio,
+  });
+
+  if (!alreadyRunning) {
+    try {
+      await executeAssessmentIntegrityRun({
+        runId,
+        assessmentId,
+        coursePath,
+        thresholdPct,
+        maxDfRatio,
+        triggerSource,
+      });
+    } catch (err: unknown) {
+      const safeMsg = err instanceof Error ? err.message.slice(0, 400) : String(err).slice(0, 400);
+      await sqldb
+        .execute(sql.fail_integrity_run, {
+          run_id: runId,
+          summary_json: JSON.stringify({ error: safeMsg }),
+        })
+        .catch(() => {
+          // Best-effort status update
+        });
+      throw err;
+    }
+  }
+
+  return { runId, alreadyRunning };
+}
+
+const DEBOUNCE_INTEGRITY_DELAY_MS = 2 * 60 * 1000;
+const debounceIntegrityTimers = new Map<string, NodeJS.Timeout>();
+
+/**
+ * Schedules an automated background integrity re-analysis ~2 minutes after an accepted submission
+ * so students receive their Verified VS Code Craft status without manual TA intervention.
+ */
+export function scheduleDebouncedIntegrityAnalysis(assessmentId: string): void {
+  const existing = debounceIntegrityTimers.get(assessmentId);
+  if (existing) {
+    clearTimeout(existing);
+  }
+  const timer = setTimeout(() => {
+    debounceIntegrityTimers.delete(assessmentId);
+    void (async () => {
+      try {
+        const meta = await sqldb.queryOptionalRow(
+          sql.select_assessment_module_name,
+          { assessment_id: assessmentId },
+          z.object({
+            course_path: z.string(),
+            auto_analysis_enabled: z.boolean().default(true),
+          }),
+        );
+        if (!meta?.auto_analysis_enabled) return;
+        await startAssessmentIntegrityAnalysis({
+          assessmentId,
+          authnUserId: null,
+          coursePath: meta.course_path,
+          triggerSource: 'debounce',
+        });
+      } catch (err) {
+        logger.warn('Failed debounced integrity analysis trigger', { assessmentId, err });
+      }
+    })();
+  }, DEBOUNCE_INTEGRITY_DELAY_MS);
+  timer.unref();
+  debounceIntegrityTimers.set(assessmentId, timer);
 }
 
 export async function getIntegrityRunStatus(runId: string, assessmentId: string) {
@@ -1902,6 +2074,8 @@ export async function saveAssessmentIntegritySettings({
   assessmentId,
   isBaseline,
   scoringPreset,
+  autoAnalysisEnabled = true,
+  requireVerifiedCraftForCrowns = true,
   allowedConstructs,
   disallowedConstructs,
   questionConstructOverrides,
@@ -1910,6 +2084,8 @@ export async function saveAssessmentIntegritySettings({
   assessmentId: string;
   isBaseline: boolean;
   scoringPreset: ScoringPreset;
+  autoAnalysisEnabled?: boolean;
+  requireVerifiedCraftForCrowns?: boolean;
   allowedConstructs: string[];
   disallowedConstructs: string[];
   questionConstructOverrides: QuestionConstructOverridesMap;
@@ -1919,6 +2095,8 @@ export async function saveAssessmentIntegritySettings({
     assessment_id: assessmentId,
     is_baseline: isBaseline,
     scoring_preset: scoringPreset,
+    auto_analysis_enabled: autoAnalysisEnabled,
+    require_verified_craft_for_crowns: requireVerifiedCraftForCrowns,
     allowed_constructs_json: JSON.stringify(allowedConstructs),
     disallowed_constructs_json: JSON.stringify(disallowedConstructs),
     question_construct_overrides_json: JSON.stringify(questionConstructOverrides),
@@ -2005,6 +2183,96 @@ export async function updateStudentSignalReview({
       reviewed_by_user_id: reviewerUserId,
     });
 
+    const recalcRow = await sqldb.queryOptionalRow(
+      sql.select_signal_for_craft_recalc,
+      { signal_id: signalId, assessment_id: assessmentId },
+      z.object({
+        id: IdSchema,
+        question_id: IdSchema,
+        submission_score: z.number().nullable(),
+        risk_score: z.number().int(),
+        max_similarity: z.number(),
+        total_pasted_chars: z.number().int(),
+        max_single_paste_chars: z.number().int(),
+        total_typed_chars: z.number().int(),
+        snapshot_count: z.number().int(),
+        unexplained_chars: z.number().int(),
+        active_solve_seconds: z.number().int().nullable(),
+        foreign_watermark_uids: z.array(z.string()).default([]),
+        process_metrics_json: z.record(z.string(), z.unknown()).default({}),
+        stylometry_json: StylometrySchema.default({
+          var_count: 0,
+          avg_var_len: 0,
+          naming_style: 'unknown',
+          comment_lines: 0,
+          code_lines: 0,
+          comment_density: 0,
+          comment_lang: 'none',
+          pep8_spacing_ratio: 0,
+          quote_style: 'none',
+          string_format_style: 'none',
+          blank_line_ratio: 0,
+          input_idiom: 'other',
+          cyclomatic_complexity: 0,
+          max_nesting_depth: 0,
+          func_count: 0,
+          early_return_ratio: 0,
+          ast_node_count: 0,
+          construct_codes: [],
+        }),
+        review_status: SignalReviewStatusSchema,
+        mass_convergence_alerts: z
+          .array(z.object({ question_id: IdSchema }))
+          .default([]),
+        scoring_preset: ScoringPresetSchema.default('standard_homework'),
+        allowed_constructs_json: z.array(z.string()).default([]),
+        disallowed_constructs_json: z.array(z.string()).default([]),
+        question_construct_overrides_json: QuestionConstructOverridesMapSchema.default({}),
+      }),
+    );
+
+    if (recalcRow) {
+      const effectiveDisallowed = resolveEffectiveDisallowedConstructs(
+        recalcRow.allowed_constructs_json,
+        recalcRow.disallowed_constructs_json,
+        recalcRow.question_construct_overrides_json[recalcRow.question_id] ?? null,
+      );
+      const syllabusViolations = matchSyllabusViolations(
+        recalcRow.stylometry_json.construct_codes.map((code) => ({ code, line: 1 })),
+        effectiveDisallowed,
+      );
+      const netGrowthRaw = recalcRow.process_metrics_json.net_code_growth;
+      const netCodeGrowth = typeof netGrowthRaw === 'number' ? netGrowthRaw : recalcRow.total_typed_chars + recalcRow.total_pasted_chars;
+      const inMassConvergence = recalcRow.mass_convergence_alerts.some(
+        (a) => a.question_id === recalcRow.question_id,
+      );
+      const craftEval = evaluateVerifiedCraftEligibility({
+        submissionScore: recalcRow.submission_score,
+        reviewStatus: recalcRow.review_status,
+        riskScore: recalcRow.risk_score,
+        maxSimilarity: recalcRow.max_similarity,
+        inMassConvergence,
+        foreignWatermarkCount: recalcRow.foreign_watermark_uids.length,
+        syllabusViolationCount: syllabusViolations.length,
+        scoringPreset: recalcRow.scoring_preset,
+        codeLength: netCodeGrowth,
+        netCodeGrowth,
+        codeLines: recalcRow.stylometry_json.code_lines,
+        totalTyped: recalcRow.total_typed_chars,
+        totalPasted: recalcRow.total_pasted_chars,
+        maxSinglePaste: recalcRow.max_single_paste_chars,
+        snapshotCount: recalcRow.snapshot_count,
+        unexplainedChars: recalcRow.unexplained_chars,
+        activeSolveSeconds: recalcRow.active_solve_seconds,
+      });
+      await sqldb.execute(sql.update_signal_craft_status, {
+        signal_id: signalId,
+        assessment_id: assessmentId,
+        craft_verified: craftEval.craftVerified,
+        craft_ineligible_reason: craftEval.reasonCode,
+      });
+    }
+
     if (existing) {
       await sqldb.execute(sql.insert_integrity_review_audit_log, {
         course_instance_id: existing.course_instance_id,
@@ -2026,7 +2294,10 @@ export async function updateStudentSignalReview({
   });
 
   if (prev) {
-    await invalidateStudentGamificationCache(prev.course_instance_id, prev.user_id);
+    await Promise.all([
+      cache.del(`sh-efficiency-bundle:${prev.course_instance_id}`).catch(() => {}),
+      invalidateStudentGamificationCache(prev.course_instance_id, prev.user_id),
+    ]);
   }
 }
 
@@ -2077,6 +2348,7 @@ export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
     rawWhitelistedPairs,
     rawAuditLogs,
     rawAwardedKudos,
+    pendingChangesRow,
   ] = await Promise.all([
     sqldb.queryOptionalRow(
       sql.select_assessment_module_name,
@@ -2086,8 +2358,11 @@ export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
         module_number: z.number().int().nullable(),
         course_instance_id: IdSchema,
         course_id: IdSchema,
+        course_path: z.string(),
         is_baseline: z.boolean().default(false),
         scoring_preset: ScoringPresetSchema.default('standard_homework'),
+        auto_analysis_enabled: z.boolean().default(true),
+        require_verified_craft_for_crowns: z.boolean().default(true),
         allowed_constructs_json: z.array(z.string()).default([]),
         disallowed_constructs_json: z.array(z.string()).default([]),
         question_construct_overrides_json: QuestionConstructOverridesMapSchema.default({}),
@@ -2152,6 +2427,11 @@ export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
       sql.select_assessment_clean_code_kudos,
       { assessment_id: assessmentId },
       AssessmentCleanCodeKudosDbRowSchema,
+    ),
+    sqldb.queryOptionalRow(
+      sql.select_assessment_pending_changes_since_last_run,
+      { assessment_id: assessmentId },
+      z.object({ new_submissions_count: z.number().int().default(0) }),
     ),
   ]);
 
@@ -2235,6 +2515,9 @@ export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
     return {
       isBaseline: metaRow?.is_baseline ?? false,
       scoringPreset: metaRow?.scoring_preset ?? 'standard_homework',
+      autoAnalysisEnabled: metaRow?.auto_analysis_enabled ?? true,
+      requireVerifiedCraftForCrowns: metaRow?.require_verified_craft_for_crowns ?? true,
+      pendingNewSubmissionsCount: pendingChangesRow?.new_submissions_count ?? 0,
       allowedConstructs: metaRow?.allowed_constructs_json ?? [],
       disallowedConstructs: metaRow?.disallowed_constructs_json ?? [],
       questionConstructOverrides: metaRow?.question_construct_overrides_json ?? {},
@@ -2284,6 +2567,9 @@ export async function loadAssessmentIntegrityDashboard(assessmentId: string) {
   return {
     isBaseline: metaRow?.is_baseline ?? false,
     scoringPreset: metaRow?.scoring_preset ?? 'standard_homework',
+    autoAnalysisEnabled: metaRow?.auto_analysis_enabled ?? true,
+    requireVerifiedCraftForCrowns: metaRow?.require_verified_craft_for_crowns ?? true,
+    pendingNewSubmissionsCount: pendingChangesRow?.new_submissions_count ?? 0,
     allowedConstructs: metaRow?.allowed_constructs_json ?? [],
     disallowedConstructs: metaRow?.disallowed_constructs_json ?? [],
     questionConstructOverrides: metaRow?.question_construct_overrides_json ?? {},

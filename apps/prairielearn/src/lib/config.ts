@@ -213,6 +213,7 @@ export const ConfigSchema = z.object({
   cronIntervalServerLoadSec: z.number().default(8),
   cronIntervalServerUsageSec: z.number().default(8),
   cronIntervalCalculateAssessmentQuestionStatsSec: z.number().default(10 * 60),
+  cronIntervalAutoIntegrityAnalysisSec: z.number().default(10 * 60),
   cronIntervalWorkspaceTimeoutStopSec: z.number().default(60),
   cronIntervalWorkspaceTimeoutWarnSec: z.number().default(60),
   cronIntervalWorkspaceHostLoadsSec: z.number().default(10),

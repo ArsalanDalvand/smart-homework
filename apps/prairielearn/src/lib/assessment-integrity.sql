@@ -4,14 +4,18 @@ SELECT
   am.number AS module_number,
   a.course_instance_id,
   ci.course_id,
+  c.path AS course_path,
   COALESCE(ais.is_baseline, FALSE) AS is_baseline,
   COALESCE(ais.scoring_preset, 'standard_homework') AS scoring_preset,
+  COALESCE(ais.auto_analysis_enabled, TRUE) AS auto_analysis_enabled,
+  COALESCE(ais.require_verified_craft_for_crowns, TRUE) AS require_verified_craft_for_crowns,
   COALESCE(ais.allowed_constructs_json, '[]'::jsonb) AS allowed_constructs_json,
   COALESCE(ais.disallowed_constructs_json, '[]'::jsonb) AS disallowed_constructs_json,
   COALESCE(ais.question_construct_overrides_json, '{}'::jsonb) AS question_construct_overrides_json
 FROM
   assessments AS a
   JOIN course_instances AS ci ON (ci.id = a.course_instance_id)
+  JOIN courses AS c ON (c.id = ci.course_id)
   LEFT JOIN assessment_modules AS am ON (am.id = a.assessment_module_id)
   LEFT JOIN assessment_integrity_settings AS ais ON (ais.assessment_id = a.id)
 WHERE
@@ -34,6 +38,8 @@ INSERT INTO
     assessment_id,
     is_baseline,
     scoring_preset,
+    auto_analysis_enabled,
+    require_verified_craft_for_crowns,
     allowed_constructs_json,
     disallowed_constructs_json,
     question_construct_overrides_json,
@@ -44,6 +50,8 @@ VALUES
     $assessment_id,
     $is_baseline,
     $scoring_preset,
+    $auto_analysis_enabled,
+    $require_verified_craft_for_crowns,
     $allowed_constructs_json,
     $disallowed_constructs_json,
     $question_construct_overrides_json,
@@ -53,6 +61,8 @@ ON CONFLICT (assessment_id) DO UPDATE
 SET
   is_baseline = EXCLUDED.is_baseline,
   scoring_preset = EXCLUDED.scoring_preset,
+  auto_analysis_enabled = EXCLUDED.auto_analysis_enabled,
+  require_verified_craft_for_crowns = EXCLUDED.require_verified_craft_for_crowns,
   allowed_constructs_json = EXCLUDED.allowed_constructs_json,
   disallowed_constructs_json = EXCLUDED.disallowed_constructs_json,
   question_construct_overrides_json = EXCLUDED.question_construct_overrides_json,
@@ -858,6 +868,7 @@ INSERT INTO
     assessment_id,
     authn_user_id,
     status,
+    trigger_source,
     threshold_pct,
     summary_json
   )
@@ -866,6 +877,7 @@ VALUES
     $assessment_id,
     $authn_user_id,
     'running',
+    $trigger_source,
     $threshold_pct,
     $summary_json
   )
@@ -891,11 +903,33 @@ SET
 WHERE
   id = $run_id;
 
+-- BLOCK prune_old_auto_integrity_runs
+DELETE FROM assessment_integrity_runs
+WHERE
+  assessment_id = $assessment_id
+  AND status = 'completed'
+  AND trigger_source IN ('auto_cron', 'debounce')
+  AND id NOT IN (
+    SELECT
+      r.id
+    FROM
+      assessment_integrity_runs AS r
+    WHERE
+      r.assessment_id = $assessment_id
+      AND r.status = 'completed'
+    ORDER BY
+      r.created_at DESC,
+      r.id DESC
+    LIMIT
+      5
+  );
+
 -- BLOCK select_integrity_run_status
 SELECT
   id,
   assessment_id,
   status,
+  trigger_source,
   threshold_pct,
   summary_json,
   created_at,
@@ -1026,6 +1060,8 @@ INSERT INTO
     stylometry_json,
     ai_signals_json,
     reasons_json,
+    craft_verified,
+    craft_ineligible_reason,
     review_status,
     review_stale,
     reviewer_notes,
@@ -1064,6 +1100,8 @@ SELECT
   t.stylometry_json,
   t.ai_signals_json,
   t.reasons_json,
+  t.craft_verified,
+  t.craft_ineligible_reason,
   t.review_status,
   t.review_stale,
   t.reviewer_notes,
@@ -1100,6 +1138,8 @@ FROM
     $stylometry_list::jsonb[],
     $ai_signals_list::jsonb[],
     $reasons_list::jsonb[],
+    $craft_verified_list::boolean[],
+    $craft_ineligible_reasons::text[],
     $review_statuses::text[],
     $review_stales::boolean[],
     $reviewer_notes_list::text[],
@@ -1135,6 +1175,8 @@ FROM
     stylometry_json,
     ai_signals_json,
     reasons_json,
+    craft_verified,
+    craft_ineligible_reason,
     review_status,
     review_stale,
     reviewer_notes,
@@ -1147,6 +1189,7 @@ SELECT
   r.id,
   r.assessment_id,
   r.status,
+  r.trigger_source,
   r.threshold_pct,
   r.summary_json,
   r.created_at,
@@ -1167,6 +1210,7 @@ SELECT
   r.id,
   r.assessment_id,
   r.status,
+  r.trigger_source,
   r.threshold_pct,
   r.summary_json,
   r.created_at,
@@ -1180,6 +1224,43 @@ ORDER BY
   r.id DESC
 LIMIT
   1;
+
+-- BLOCK select_assessment_pending_changes_since_last_run
+WITH
+  last_run AS (
+    SELECT
+      COALESCE(r.completed_at, r.created_at) AS cutoff
+    FROM
+      assessment_integrity_runs AS r
+    WHERE
+      r.assessment_id = $assessment_id
+      AND r.status = 'completed'
+    ORDER BY
+      r.created_at DESC,
+      r.id DESC
+    LIMIT
+      1
+  )
+SELECT
+  COUNT(*)::int AS new_submissions_count
+FROM
+  submissions AS s
+  JOIN variants AS v ON v.id = s.variant_id
+  JOIN instance_questions AS iq ON iq.id = v.instance_question_id
+  JOIN assessment_instances AS ai ON ai.id = iq.assessment_instance_id
+WHERE
+  ai.assessment_id = $assessment_id
+  AND COALESCE(s.broken, FALSE) IS FALSE
+  AND COALESCE(v.broken, FALSE) IS FALSE
+  AND s.date > COALESCE(
+    (
+      SELECT
+        cutoff
+      FROM
+        last_run
+    ),
+    TO_TIMESTAMP(0)
+  );
 
 -- BLOCK select_student_signals_for_run
 SELECT
@@ -1217,6 +1298,8 @@ SELECT
   s.stylometry_json,
   s.ai_signals_json,
   s.reasons_json,
+  s.craft_verified,
+  s.craft_ineligible_reason,
   s.review_status,
   s.review_stale,
   s.reviewer_notes,
@@ -1259,6 +1342,45 @@ SET
   reviewer_notes = $reviewer_notes,
   reviewed_by_user_id = $reviewed_by_user_id,
   reviewed_at = CURRENT_TIMESTAMP
+WHERE
+  id = $signal_id
+  AND assessment_id = $assessment_id;
+
+-- BLOCK select_signal_for_craft_recalc
+SELECT
+  s.id,
+  s.question_id,
+  s.submission_score,
+  s.risk_score,
+  s.max_similarity,
+  s.total_pasted_chars,
+  s.max_single_paste_chars,
+  s.total_typed_chars,
+  s.snapshot_count,
+  s.unexplained_chars,
+  s.active_solve_seconds,
+  s.foreign_watermark_uids,
+  s.process_metrics_json,
+  s.stylometry_json,
+  s.review_status,
+  COALESCE(r.summary_json -> 'mass_convergence_alerts', '[]'::jsonb) AS mass_convergence_alerts,
+  COALESCE(ais.scoring_preset, 'standard_homework') AS scoring_preset,
+  COALESCE(ais.allowed_constructs_json, '[]'::jsonb) AS allowed_constructs_json,
+  COALESCE(ais.disallowed_constructs_json, '[]'::jsonb) AS disallowed_constructs_json,
+  COALESCE(ais.question_construct_overrides_json, '{}'::jsonb) AS question_construct_overrides_json
+FROM
+  integrity_student_signals AS s
+  JOIN assessment_integrity_runs AS r ON r.id = s.run_id
+  LEFT JOIN assessment_integrity_settings AS ais ON ais.assessment_id = s.assessment_id
+WHERE
+  s.id = $signal_id
+  AND s.assessment_id = $assessment_id;
+
+-- BLOCK update_signal_craft_status
+UPDATE integrity_student_signals
+SET
+  craft_verified = $craft_verified,
+  craft_ineligible_reason = $craft_ineligible_reason
 WHERE
   id = $signal_id
   AND assessment_id = $assessment_id;

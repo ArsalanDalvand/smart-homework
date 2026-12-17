@@ -5,7 +5,19 @@ import { logger } from '@prairielearn/logger';
 import * as sqldb from '@prairielearn/postgres';
 import { IdSchema } from '@prairielearn/zod';
 
-import type { DetectedConstructEntry } from './integrity/syllabus-constructs.js';
+import { scheduleDebouncedIntegrityAnalysis } from './assessment-integrity.js';
+import {
+  type CraftStatus,
+  formatCraftReasonForStudent,
+} from './integrity/craft-eligibility.js';
+import {
+  type DetectedConstructEntry,
+  type QuestionConstructOverridesMap,
+  QuestionConstructOverridesMapSchema,
+  type SyllabusViolationItem,
+  matchSyllabusViolations,
+  resolveEffectiveDisallowedConstructs,
+} from './integrity/syllabus-constructs.js';
 
 const sql = sqldb.loadSqlEquiv(import.meta.url);
 
@@ -29,6 +41,23 @@ export interface EfficiencyPersonalImprovement {
   nestingReducedBy: number | null;
 }
 
+export interface CleanScoreBreakdown {
+  ccTerm: number;
+  nestingTerm: number;
+  slocTerm: number;
+  stylePenaltyTerm: number;
+  kudosBonus: number;
+  totalScore: number;
+}
+
+export interface UserQuestionCraftStatus {
+  status: CraftStatus;
+  reasonCode: string | null;
+  reasonFa: string | null;
+  requiresCraftForCrowns: boolean;
+  scoringPreset: string;
+}
+
 export interface QuestionEfficiencyComparison {
   runtimeMs: number | null;
   cpuMs: number | null;
@@ -39,6 +68,27 @@ export interface QuestionEfficiencyComparison {
   memoryCohortCount: number;
   speedIsBaselineTier: boolean;
   memoryIsBaselineTier: boolean;
+  speedRank: number | null;
+  speedMedianMs: number | null;
+  speedBestMs: number | null;
+  speedGapToCrownMs: number | null;
+  speedMarginOverSecondMs: number | null;
+  isSpeedCrownHolder: boolean;
+  memoryRank: number | null;
+  memoryMedianKb: number | null;
+  memoryBestKb: number | null;
+  memoryGapToCrownKb: number | null;
+  isMemoryCrownHolder: boolean;
+  myCleanScore: number | null;
+  bestCleanScore: number | null;
+  cleanRank: number | null;
+  cleanCohortCount: number;
+  cleanGapToCrown: number | null;
+  isCleanCrownHolder: boolean;
+  cleanIneligibleTooShort: boolean;
+  cleanScoreBreakdown: CleanScoreBreakdown | null;
+  beatsCrownButIneligible: ('speed' | 'memory' | 'clean')[];
+  nextActionHintFa: string | null;
   metricsVersion: number;
   stylePenalty: number;
   codeHints: string[];
@@ -95,8 +145,16 @@ const GradingContextRowSchema = z.object({
 });
 
 const CohortMetricRowSchema = z.object({
+  submission_id: IdSchema.default('0'),
   user_id: IdSchema,
   is_real_student: z.boolean(),
+  question_id: IdSchema.default('0'),
+  require_verified_craft_for_crowns: z.boolean().default(false),
+  allowed_constructs_json: z.array(z.string()).default([]),
+  disallowed_constructs_json: z.array(z.string()).default([]),
+  question_construct_overrides_json: QuestionConstructOverridesMapSchema.default({}),
+  craft_verified: z.boolean().default(false),
+  review_status: z.string().default('none'),
   runtime_ms: z.coerce.number().nullable(),
   cpu_ms: z.coerce.number().nullable(),
   peak_memory_kb: z.coerce.number().int().nullable(),
@@ -109,6 +167,8 @@ const CohortMetricRowSchema = z.object({
   style_penalty: z.coerce.number().int().default(0),
   code_hints: z.unknown().default([]),
   detected_constructs: z.unknown().default([]),
+  created_at: z.date().default(() => new Date(0)),
+  has_clean_kudos: z.boolean().default(false),
 });
 
 const UserHistoryRowSchema = z.object({
@@ -126,6 +186,7 @@ const CourseAcceptedMetricRowSchema = z.object({
   assessment_question_id: IdSchema,
   submission_id: IdSchema,
   user_id: IdSchema,
+  question_id: IdSchema.default('0'),
   display_name: z.string(),
   avatar_preset: z.string(),
   avatar_color: z.string(),
@@ -137,15 +198,25 @@ const CourseAcceptedMetricRowSchema = z.object({
   max_nesting_depth: z.coerce.number().int().nullable(),
   metrics_version: z.coerce.number().int().default(1),
   style_penalty: z.coerce.number().int().default(0),
+  detected_constructs: z.unknown().default([]),
   created_at: z.date(),
+  require_verified_craft_for_crowns: z.boolean().default(false),
+  allowed_constructs_json: z.array(z.string()).default([]),
+  disallowed_constructs_json: z.array(z.string()).default([]),
+  question_construct_overrides_json: QuestionConstructOverridesMapSchema.default({}),
+  craft_verified: z.boolean().default(false),
+  review_status: z.string().default('none'),
   has_clean_kudos: z.boolean(),
 });
 
-const VerifiedCraftRowSchema = z.object({
+const UserCraftStatusRowSchema = z.object({
+  latest_accepted_submission_id: z.string().nullable(),
+  signal_submission_id: z.string().nullable(),
+  craft_verified: z.boolean(),
+  craft_ineligible_reason: z.string().nullable(),
   review_status: z.string(),
-  risk_score: z.coerce.number().nullable(),
-  snap_count: z.coerce.number().int(),
-  max_typed: z.coerce.number().int(),
+  require_verified_craft_for_crowns: z.boolean(),
+  scoring_preset: z.string(),
 });
 
 function toNullablePositiveFloat(raw: unknown): number | null {
@@ -418,10 +489,112 @@ export async function recordSubmissionEfficiencyMetrics({
 
     if (isAccepted) {
       await invalidateCourseEfficiencyCache(ctx.course_instance_id);
+      scheduleDebouncedIntegrityAnalysis(ctx.assessment_id);
     }
   } catch (err) {
     logger.warn('Failed to record submission efficiency metrics', { gradingJobId, err });
   }
+}
+
+function parseDetectedConstructs(raw: unknown): DetectedConstructEntry[] {
+  const parsed = z
+    .array(
+      z.object({
+        code: z.string(),
+        line: z.coerce.number().int().default(1),
+      }),
+    )
+    .safeParse(raw);
+  return parsed.success ? parsed.data : [];
+}
+
+function computeMedian(sortedValues: number[]): number | null {
+  if (sortedValues.length === 0) return null;
+  const mid = Math.floor(sortedValues.length / 2);
+  return sortedValues.length % 2 === 1
+    ? sortedValues[mid]
+    : (sortedValues[mid - 1] + sortedValues[mid]) / 2;
+}
+
+export function computeCleanCodeScoreBreakdown(params: {
+  cyclomaticComplexity: number | null;
+  maxNestingDepth: number | null;
+  sloc: number | null;
+  stylePenalty: number;
+  hasCleanKudos?: boolean;
+}): CleanScoreBreakdown | null {
+  if (
+    params.cyclomaticComplexity === null ||
+    params.maxNestingDepth === null ||
+    params.sloc === null
+  ) {
+    return null;
+  }
+  const ccTerm = params.cyclomaticComplexity * 3;
+  const nestingTerm = params.maxNestingDepth * 2;
+  const slocTerm = Math.floor(params.sloc / 15);
+  const stylePenaltyTerm = params.stylePenalty * 2;
+  const kudosBonus = params.hasCleanKudos ? 10 : 0;
+  return {
+    ccTerm,
+    nestingTerm,
+    slocTerm,
+    stylePenaltyTerm,
+    kudosBonus,
+    totalScore: ccTerm + nestingTerm + slocTerm + stylePenaltyTerm - kudosBonus,
+  };
+}
+
+function hasSubmissionSyllabusViolation(params: {
+  detectedConstructs: unknown;
+  allowedConstructs: string[];
+  disallowedConstructs: string[];
+  overrides: QuestionConstructOverridesMap;
+  questionId: string;
+}): boolean {
+  const detected = parseDetectedConstructs(params.detectedConstructs);
+  if (detected.length === 0) return false;
+  const effectiveDisallowed = resolveEffectiveDisallowedConstructs(
+    params.allowedConstructs,
+    params.disallowedConstructs,
+    params.overrides[params.questionId] ?? null,
+  );
+  return matchSyllabusViolations(detected, effectiveDisallowed).length > 0;
+}
+
+function isRowCrownEligible(r: {
+  review_status?: string;
+  require_verified_craft_for_crowns?: boolean;
+  craft_verified?: boolean;
+  detected_constructs?: unknown;
+  allowed_constructs_json?: string[];
+  disallowed_constructs_json?: string[];
+  question_construct_overrides_json?: QuestionConstructOverridesMap;
+  question_id?: string;
+}): boolean {
+  const reviewStatus = r.review_status ?? 'none';
+  if (
+    reviewStatus === 'confirmed' ||
+    reviewStatus === 'suspicious' ||
+    reviewStatus === 'oral_invited'
+  ) {
+    return false;
+  }
+  if (
+    hasSubmissionSyllabusViolation({
+      detectedConstructs: r.detected_constructs ?? [],
+      allowedConstructs: r.allowed_constructs_json ?? [],
+      disallowedConstructs: r.disallowed_constructs_json ?? [],
+      overrides: r.question_construct_overrides_json ?? {},
+      questionId: r.question_id ?? '0',
+    })
+  ) {
+    return false;
+  }
+  if (r.require_verified_craft_for_crowns && !r.craft_verified) {
+    return false;
+  }
+  return true;
 }
 
 export async function getQuestionEfficiencyComparison({
@@ -433,7 +606,7 @@ export async function getQuestionEfficiencyComparison({
   assessmentQuestionId: string;
   userId: string;
 }): Promise<QuestionEfficiencyComparison | null> {
-  const rows = await sqldb.queryRows(
+  const allAcceptedRows = await sqldb.queryRows(
     sql.select_question_efficiency_cohort,
     {
       course_instance_id: courseInstanceId,
@@ -442,13 +615,61 @@ export async function getQuestionEfficiencyComparison({
     CohortMetricRowSchema,
   );
 
-  const viewer = rows.find((r) => r.user_id === userId);
-  if (!viewer) return null;
+  // Pick viewer's best accepted submission (preferring crown-eligible & latest metrics version).
+  const viewerRows = allAcceptedRows.filter((r) => r.user_id === userId);
+  if (viewerRows.length === 0) return null;
+  const sortSubmissionPreference = (
+    a: z.infer<typeof CohortMetricRowSchema>,
+    b: z.infer<typeof CohortMetricRowSchema>,
+  ) => {
+    const eligA = isRowCrownEligible(a) ? 1 : 0;
+    const eligB = isRowCrownEligible(b) ? 1 : 0;
+    if (eligB !== eligA) return eligB - eligA;
+    if (b.metrics_version !== a.metrics_version) return b.metrics_version - a.metrics_version;
+    const rtA = a.runtime_ms ?? Number.MAX_SAFE_INTEGER;
+    const rtB = b.runtime_ms ?? Number.MAX_SAFE_INTEGER;
+    if (rtA !== rtB) return rtA - rtB;
+    const memA = a.peak_memory_kb ?? Number.MAX_SAFE_INTEGER;
+    const memB = b.peak_memory_kb ?? Number.MAX_SAFE_INTEGER;
+    if (memA !== memB) return memA - memB;
+    return a.created_at.getTime() - b.created_at.getTime();
+  };
+  const viewer = [...viewerRows].sort(sortSubmissionPreference)[0];
+  const viewerEligible = isRowCrownEligible(viewer);
 
-  const versionPeers = rows.filter(
-    (r) =>
-      r.is_real_student && r.user_id !== userId && r.metrics_version === viewer.metrics_version,
-  );
+  // Build one canonical representative row per real student (matching bundle crown logic).
+  const rowsByStudent = new Map<string, z.infer<typeof CohortMetricRowSchema>[]>();
+  for (const r of allAcceptedRows) {
+    if (!r.is_real_student || r.user_id === userId) continue;
+    const list = rowsByStudent.get(r.user_id) ?? [];
+    list.push(r);
+    rowsByStudent.set(r.user_id, list);
+  }
+  const canonicalPeers: z.infer<typeof CohortMetricRowSchema>[] = [];
+  for (const sRows of rowsByStudent.values()) {
+    const eligibleRows = sRows.filter((r) => isRowCrownEligible(r));
+    const pool = eligibleRows.length > 0 ? eligibleRows : sRows;
+    canonicalPeers.push([...pool].sort(sortSubmissionPreference)[0]);
+  }
+
+  const eligibleCohort: z.infer<typeof CohortMetricRowSchema>[] = [
+    ...canonicalPeers.filter((p) => isRowCrownEligible(p)),
+    ...(viewer.is_real_student && viewerEligible ? [viewer] : []),
+  ];
+
+  // For class percentile distribution & histogram, include all real students matching metrics_version
+  // (excluding confirmed/suspicious), while crown winners strictly come from `eligibleCohort`.
+  const percentileCohort = [
+    ...canonicalPeers.filter(
+      (p) =>
+        p.metrics_version === viewer.metrics_version &&
+        p.review_status !== 'confirmed' &&
+        p.review_status !== 'suspicious',
+    ),
+    ...(viewer.is_real_student ? [viewer] : []),
+  ];
+
+  const versionPeers = percentileCohort.filter((p) => p.user_id !== userId);
   const runtimePeers = versionPeers
     .map((p) => p.runtime_ms)
     .filter((v): v is number => v !== null && v > 0);
@@ -501,6 +722,168 @@ export async function getQuestionEfficiencyComparison({
     }
   }
 
+  // Class Speed Rank / Median / Gap-to-Crown (computed across eligible crown cohort)
+  const crownActiveVersion =
+    eligibleCohort.length > 0
+      ? Math.max(...eligibleCohort.map((r) => r.metrics_version))
+      : viewer.metrics_version;
+  const crownVersionRows = eligibleCohort.filter((r) => r.metrics_version === crownActiveVersion);
+  const eligibleSpeedRows = crownVersionRows
+    .filter((r) => r.runtime_ms !== null && r.runtime_ms > 0)
+    .sort((a, b) => {
+      if (a.runtime_ms! !== b.runtime_ms!) return a.runtime_ms! - b.runtime_ms!;
+      const memA = a.peak_memory_kb ?? Number.MAX_SAFE_INTEGER;
+      const memB = b.peak_memory_kb ?? Number.MAX_SAFE_INTEGER;
+      if (memA !== memB) return memA - memB;
+      return a.created_at.getTime() - b.created_at.getTime();
+    });
+  const eligibleSpeedMeaningful =
+    eligibleSpeedRows.length >= MIN_CROWN_COHORT &&
+    isSpeedSpreadMeaningful(
+      eligibleSpeedRows.map((r) => r.runtime_ms!),
+      crownActiveVersion,
+    );
+  const sortedRuntimesAsc = percentileCohort
+    .map((r) => r.runtime_ms)
+    .filter((v): v is number => v !== null && v > 0)
+    .sort((a, b) => a - b);
+  const speedMedianMs = computeMedian(sortedRuntimesAsc);
+  const speedWinner = eligibleSpeedMeaningful ? eligibleSpeedRows[0] : null;
+  const speedBestMs = speedWinner?.runtime_ms ?? null;
+  const isSpeedCrownHolder = speedWinner?.user_id === userId;
+  const speedRank =
+    viewer.runtime_ms !== null && viewer.runtime_ms > 0 && sortedRuntimesAsc.length > 0
+      ? sortedRuntimesAsc.filter((v) => v < viewer.runtime_ms! - 1e-6).length + 1
+      : null;
+  const speedGapToCrownMs =
+    speedBestMs !== null &&
+    viewer.runtime_ms !== null &&
+    viewer.metrics_version === crownActiveVersion &&
+    !isSpeedCrownHolder &&
+    viewer.runtime_ms > speedBestMs
+      ? Math.round((viewer.runtime_ms - speedBestMs) * 1000) / 1000
+      : null;
+  const speedMarginOverSecondMs =
+    isSpeedCrownHolder && eligibleSpeedRows.length >= 2
+      ? Math.max(0, Math.round((eligibleSpeedRows[1].runtime_ms! - speedBestMs!) * 1000) / 1000)
+      : null;
+
+  // Class Memory Rank / Median / Gap-to-Crown
+  const eligibleMemRows = crownVersionRows
+    .filter((r) => r.peak_memory_kb !== null && r.peak_memory_kb > 0)
+    .sort((a, b) => {
+      if (a.peak_memory_kb! !== b.peak_memory_kb!) return a.peak_memory_kb! - b.peak_memory_kb!;
+      return a.created_at.getTime() - b.created_at.getTime();
+    });
+  const eligibleMemMeaningful =
+    eligibleMemRows.length >= MIN_CROWN_COHORT &&
+    isMemorySpreadMeaningful(
+      eligibleMemRows.map((r) => r.peak_memory_kb!),
+      crownActiveVersion,
+    );
+  const sortedMemoriesAsc = percentileCohort
+    .map((r) => r.peak_memory_kb)
+    .filter((v): v is number => v !== null && v > 0)
+    .sort((a, b) => a - b);
+  const memoryMedianKb = computeMedian(sortedMemoriesAsc);
+  const memoryWinner = eligibleMemMeaningful ? eligibleMemRows[0] : null;
+  const memoryBestKb = memoryWinner?.peak_memory_kb ?? null;
+  const isMemoryCrownHolder = memoryWinner?.user_id === userId;
+  const memoryRank =
+    viewer.peak_memory_kb !== null && viewer.peak_memory_kb > 0 && sortedMemoriesAsc.length > 0
+      ? sortedMemoriesAsc.filter((v) => v < viewer.peak_memory_kb!).length + 1
+      : null;
+  const memoryGapToCrownKb =
+    memoryBestKb !== null &&
+    viewer.peak_memory_kb !== null &&
+    viewer.metrics_version === crownActiveVersion &&
+    !isMemoryCrownHolder &&
+    viewer.peak_memory_kb > memoryBestKb
+      ? viewer.peak_memory_kb - memoryBestKb
+      : null;
+
+  // Class Clean Code Score Rank / Best / Gap-to-Crown
+  const cleanScoreBreakdown = computeCleanCodeScoreBreakdown({
+    cyclomaticComplexity: viewer.cyclomatic_complexity,
+    maxNestingDepth: viewer.max_nesting_depth,
+    sloc: viewer.sloc,
+    stylePenalty: viewer.style_penalty,
+    hasCleanKudos: viewer.has_clean_kudos,
+  });
+  const myCleanScore = cleanScoreBreakdown?.totalScore ?? null;
+  const cleanIneligibleTooShort = viewer.sloc !== null && viewer.sloc < 3;
+
+  const eligibleCleanScored = eligibleCohort
+    .map((r) => ({
+      row: r,
+      breakdown: computeCleanCodeScoreBreakdown({
+        cyclomaticComplexity: r.cyclomatic_complexity,
+        maxNestingDepth: r.max_nesting_depth,
+        sloc: r.sloc,
+        stylePenalty: r.style_penalty,
+        hasCleanKudos: r.has_clean_kudos,
+      }),
+    }))
+    .filter(
+      (
+        item,
+      ): item is {
+        row: z.infer<typeof CohortMetricRowSchema>;
+        breakdown: CleanScoreBreakdown;
+      } => (item.row.sloc ?? 0) >= 3 && item.breakdown !== null,
+    )
+    .sort((a, b) => {
+      if (a.breakdown.totalScore !== b.breakdown.totalScore) {
+        return a.breakdown.totalScore - b.breakdown.totalScore;
+      }
+      return a.row.created_at.getTime() - b.row.created_at.getTime();
+    });
+  const cleanCohortCount = eligibleCleanScored.length;
+  const cleanWinner = cleanCohortCount >= MIN_CROWN_COHORT ? (eligibleCleanScored.at(0) ?? null) : null;
+  const firstCleanEntry = eligibleCleanScored.at(0) ?? null;
+  const bestCleanScore = cleanWinner
+    ? cleanWinner.breakdown.totalScore
+    : firstCleanEntry
+      ? firstCleanEntry.breakdown.totalScore
+      : null;
+  const isCleanCrownHolder = cleanWinner?.row.user_id === userId;
+  const cleanRank =
+    myCleanScore !== null && !cleanIneligibleTooShort && eligibleCleanScored.length > 0
+      ? eligibleCleanScored.filter((item) => item.breakdown.totalScore < myCleanScore).length + 1
+      : null;
+  const cleanGapToCrown =
+    myCleanScore !== null && bestCleanScore !== null && !cleanIneligibleTooShort && !isCleanCrownHolder
+      ? Math.max(0, myCleanScore - bestCleanScore)
+      : null;
+
+  const beatsCrownButIneligible: ('speed' | 'memory' | 'clean')[] = [];
+  if (!viewerEligible) {
+    if (
+      speedBestMs !== null &&
+      viewer.runtime_ms !== null &&
+      viewer.metrics_version === crownActiveVersion &&
+      viewer.runtime_ms <= speedBestMs
+    ) {
+      beatsCrownButIneligible.push('speed');
+    }
+    if (
+      memoryBestKb !== null &&
+      viewer.peak_memory_kb !== null &&
+      viewer.metrics_version === crownActiveVersion &&
+      viewer.peak_memory_kb <= memoryBestKb
+    ) {
+      beatsCrownButIneligible.push('memory');
+    }
+    if (
+      bestCleanScore !== null &&
+      myCleanScore !== null &&
+      !cleanIneligibleTooShort &&
+      myCleanScore <= bestCleanScore
+    ) {
+      beatsCrownButIneligible.push('clean');
+    }
+  }
+
   const parsedViewerHints = z.array(z.string()).safeParse(viewer.code_hints);
   const codeHints = parsedViewerHints.success
     ? parsedViewerHints.data
@@ -508,17 +891,7 @@ export async function getQuestionEfficiencyComparison({
         .filter((h) => h.length > 0)
         .slice(0, 3)
     : [];
-  const parsedDetectedConstructs = z
-    .array(
-      z.object({
-        code: z.string(),
-        line: z.coerce.number().int().default(1),
-      }),
-    )
-    .safeParse(viewer.detected_constructs);
-  const detectedConstructs = parsedDetectedConstructs.success
-    ? parsedDetectedConstructs.data
-    : [];
+  const detectedConstructs = parseDetectedConstructs(viewer.detected_constructs);
 
   let personalImprovement: EfficiencyPersonalImprovement | null = null;
   try {
@@ -574,6 +947,21 @@ export async function getQuestionEfficiencyComparison({
     stylePenalty: viewer.style_penalty,
   });
 
+  let nextActionHintFa: string | null = null;
+  if (viewerEligible && !isCleanCrownHolder && !isSpeedCrownHolder && !isMemoryCrownHolder) {
+    if (cleanGapToCrown !== null && cleanGapToCrown > 0 && cleanGapToCrown <= 6) {
+      if (viewer.style_penalty > 0) {
+        nextActionHintFa = `فقط ${cleanGapToCrown} امتیاز تا رکورد تمیزترین کد فاصله دارید؛ برطرف کردن تذکرهای خوانایی می‌تواند تا ${Math.min(cleanGapToCrown, viewer.style_penalty * 2)} امتیاز کمک کند.`;
+      } else if ((viewer.max_nesting_depth ?? 0) >= 2) {
+        nextActionHintFa = `فقط ${cleanGapToCrown} امتیاز تا رکورد تمیزترین کد فاصله دارید؛ کم کردن عمق شرط‌های تودرتو می‌تواند جایگاه شما را به نفر اول برساند.`;
+      } else {
+        nextActionHintFa = `فقط ${cleanGapToCrown} امتیاز ساختار تا رکورد تمیزترین کد فاصله دارید.`;
+      }
+    } else if (speedGapToCrownMs !== null && speedGapToCrownMs > 0) {
+      nextActionHintFa = `برای رسیدن به رکورد سرعت کلاس حدود ${formatRuntimeMs(speedGapToCrownMs)} جای بهبود وجود دارد.`;
+    }
+  }
+
   return {
     runtimeMs: viewer.runtime_ms,
     cpuMs: viewer.cpu_ms,
@@ -584,6 +972,27 @@ export async function getQuestionEfficiencyComparison({
     memoryCohortCount: totalMemoryCohort,
     speedIsBaselineTier,
     memoryIsBaselineTier,
+    speedRank,
+    speedMedianMs,
+    speedBestMs,
+    speedGapToCrownMs,
+    speedMarginOverSecondMs,
+    isSpeedCrownHolder,
+    memoryRank,
+    memoryMedianKb,
+    memoryBestKb,
+    memoryGapToCrownKb,
+    isMemoryCrownHolder,
+    myCleanScore,
+    bestCleanScore,
+    cleanRank,
+    cleanCohortCount,
+    cleanGapToCrown,
+    isCleanCrownHolder,
+    cleanIneligibleTooShort,
+    cleanScoreBreakdown,
+    beatsCrownButIneligible,
+    nextActionHintFa,
     metricsVersion: viewer.metrics_version,
     stylePenalty: viewer.style_penalty,
     codeHints,
@@ -599,32 +1008,105 @@ export async function getQuestionEfficiencyComparison({
   };
 }
 
-export async function isUserQuestionVerifiedCraft({
+export async function getUserQuestionCraftStatus({
   assessmentId,
   assessmentQuestionId,
   questionId,
   userId,
+  syllabusWarnings = [],
 }: {
   assessmentId: string;
   assessmentQuestionId: string;
   questionId: string;
   userId: string;
-}): Promise<boolean> {
+  syllabusWarnings?: SyllabusViolationItem[];
+}): Promise<UserQuestionCraftStatus> {
   const row = await sqldb.queryOptionalRow(
-    sql.check_verified_craft_for_question,
+    sql.select_user_question_craft_status,
     {
       assessment_id: assessmentId,
       assessment_question_id: assessmentQuestionId,
       question_id: questionId,
       user_id: userId,
     },
-    VerifiedCraftRowSchema,
+    UserCraftStatusRowSchema,
   );
-  if (!row) return false;
-  if (row.review_status === 'confirmed' || row.review_status === 'suspicious') return false;
-  if (row.review_status === 'cleared') return true;
-  if (row.risk_score !== null && row.risk_score >= 40) return false;
-  return row.snap_count >= 2 || row.max_typed >= 25;
+
+  if (!row) {
+    return {
+      status: 'ineligible',
+      reasonCode: 'unsolved',
+      reasonFa: formatCraftReasonForStudent('unsolved'),
+      requiresCraftForCrowns: true,
+      scoringPreset: 'standard_homework',
+    };
+  }
+
+  if (syllabusWarnings.length > 0) {
+    return {
+      status: 'ineligible',
+      reasonCode: 'syllabus_violation',
+      reasonFa: formatCraftReasonForStudent('syllabus_violation'),
+      requiresCraftForCrowns: row.require_verified_craft_for_crowns,
+      scoringPreset: row.scoring_preset,
+    };
+  }
+
+  if (
+    row.review_status === 'confirmed' ||
+    row.review_status === 'suspicious' ||
+    row.review_status === 'oral_invited'
+  ) {
+    return {
+      status: 'ineligible',
+      reasonCode: 'review_flagged',
+      reasonFa: formatCraftReasonForStudent('review_flagged'),
+      requiresCraftForCrowns: row.require_verified_craft_for_crowns,
+      scoringPreset: row.scoring_preset,
+    };
+  }
+
+  if (!row.latest_accepted_submission_id) {
+    return {
+      status: 'ineligible',
+      reasonCode: 'unsolved',
+      reasonFa: formatCraftReasonForStudent('unsolved'),
+      requiresCraftForCrowns: row.require_verified_craft_for_crowns,
+      scoringPreset: row.scoring_preset,
+    };
+  }
+
+  const latestIdNum = Number(row.latest_accepted_submission_id);
+  const signalIdNum = row.signal_submission_id ? Number(row.signal_submission_id) : 0;
+  if (!row.signal_submission_id || latestIdNum > signalIdNum) {
+    return {
+      status: 'pending',
+      reasonCode: null,
+      reasonFa:
+        'روند نگارش در VS Code پس از ثبت این ارسال به‌صورت خودکار ظرف حدود ۲ دقیقه بررسی می‌شود.',
+      requiresCraftForCrowns: row.require_verified_craft_for_crowns,
+      scoringPreset: row.scoring_preset,
+    };
+  }
+
+  if (row.craft_verified) {
+    return {
+      status: 'verified',
+      reasonCode: null,
+      reasonFa: null,
+      requiresCraftForCrowns: row.require_verified_craft_for_crowns,
+      scoringPreset: row.scoring_preset,
+    };
+  }
+
+  const reasonCode = row.craft_ineligible_reason ?? 'insufficient_snapshots';
+  return {
+    status: 'ineligible',
+    reasonCode,
+    reasonFa: formatCraftReasonForStudent(reasonCode),
+    requiresCraftForCrowns: row.require_verified_craft_for_crowns,
+    scoringPreset: row.scoring_preset,
+  };
 }
 
 export interface CourseEfficiencyBundle {
@@ -632,9 +1114,20 @@ export interface CourseEfficiencyBundle {
   leaderboard: EfficiencyLeaderboardEntry[];
 }
 
+export type CourseAcceptedMetricInput = z.input<typeof CourseAcceptedMetricRowSchema>;
+
 export function computeCourseEfficiencyBundleFromRows(
-  rows: z.infer<typeof CourseAcceptedMetricRowSchema>[],
+  rawRows: CourseAcceptedMetricInput[],
 ): CourseEfficiencyBundle {
+  const rows = rawRows.map((r) => CourseAcceptedMetricRowSchema.parse(r));
+  const allByAqStudent = new Map<string, z.infer<typeof CourseAcceptedMetricRowSchema>[]>();
+  for (const r of rows) {
+    const key = `${r.assessment_question_id}:${r.user_id}`;
+    const list = allByAqStudent.get(key) ?? [];
+    list.push(r);
+    allByAqStudent.set(key, list);
+  }
+
   const byAq = new Map<string, z.infer<typeof CourseAcceptedMetricRowSchema>[]>();
   const userMeta = new Map<
     string,
@@ -652,18 +1145,17 @@ export function computeCourseEfficiencyBundleFromRows(
     }
   >();
 
-  for (const r of rows) {
-    const list = byAq.get(r.assessment_question_id) ?? [];
-    list.push(r);
-    byAq.set(r.assessment_question_id, list);
+  for (const aqStudentRows of allByAqStudent.values()) {
+    const eligibleRows = aqStudentRows.filter((r) => isRowCrownEligible(r));
+    const rep = eligibleRows[0] ?? aqStudentRows[0];
 
-    let meta = userMeta.get(r.user_id);
+    let meta = userMeta.get(rep.user_id);
     if (!meta) {
       meta = {
-        displayName: r.display_name,
-        avatarPreset: r.avatar_preset,
-        avatarColor: r.avatar_color,
-        avatarVersion: r.avatar_version,
+        displayName: rep.display_name,
+        avatarPreset: rep.avatar_preset,
+        avatarColor: rep.avatar_color,
+        avatarVersion: rep.avatar_version,
         speedCrowns: 0,
         memoryCrowns: 0,
         cleanCrowns: 0,
@@ -671,16 +1163,23 @@ export function computeCourseEfficiencyBundleFromRows(
         percentiles: [],
         complexities: [],
       };
-      userMeta.set(r.user_id, meta);
+      userMeta.set(rep.user_id, meta);
     }
     meta.codedSolvedCount += 1;
-    if (r.cyclomatic_complexity !== null && r.max_nesting_depth !== null && r.sloc !== null) {
-      meta.complexities.push(
-        r.cyclomatic_complexity * 3 +
-          r.max_nesting_depth * 2 +
-          Math.floor(r.sloc / 15) +
-          r.style_penalty * 2,
-      );
+
+    if (eligibleRows.length === 0) continue;
+    const list = byAq.get(rep.assessment_question_id) ?? [];
+    list.push(eligibleRows[0]);
+    byAq.set(rep.assessment_question_id, list);
+
+    const breakdown = computeCleanCodeScoreBreakdown({
+      cyclomaticComplexity: eligibleRows[0].cyclomatic_complexity,
+      maxNestingDepth: eligibleRows[0].max_nesting_depth,
+      sloc: eligibleRows[0].sloc,
+      stylePenalty: eligibleRows[0].style_penalty,
+    });
+    if (breakdown) {
+      meta.complexities.push(breakdown.totalScore);
     }
   }
 
@@ -772,11 +1271,13 @@ export function computeCourseEfficiencyBundleFromRows(
     );
     if (cleanEligible.length >= MIN_CROWN_COHORT) {
       const scoreFn = (r: z.infer<typeof CourseAcceptedMetricRowSchema>) =>
-        r.cyclomatic_complexity! * 3 +
-        r.max_nesting_depth! * 2 +
-        Math.floor((r.sloc ?? 0) / 15) +
-        r.style_penalty * 2 -
-        (r.has_clean_kudos ? 10 : 0);
+        computeCleanCodeScoreBreakdown({
+          cyclomaticComplexity: r.cyclomatic_complexity,
+          maxNestingDepth: r.max_nesting_depth,
+          sloc: r.sloc,
+          stylePenalty: r.style_penalty,
+          hasCleanKudos: r.has_clean_kudos,
+        })?.totalScore ?? Number.MAX_SAFE_INTEGER;
       const sortedClean = [...cleanEligible].sort((a, b) => {
         const sA = scoreFn(a);
         const sB = scoreFn(b);

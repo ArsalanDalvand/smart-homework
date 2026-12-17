@@ -40,6 +40,7 @@ import type {
 import {
   type QuestionEfficiencyComparison,
   type QuestionEfficiencyCrowns,
+  type UserQuestionCraftStatus,
   formatMemoryKb,
   formatRuntimeMs,
 } from '../../lib/submission-efficiency.js';
@@ -89,10 +90,11 @@ export function StudentInstanceQuestion({
   questionStat = null,
   delightConfig = null,
   firstBloodOwner = null,
+  isFirstBloodPending = false,
   showFirstBloodBadge = false,
   nextUnlock = null,
   efficiencyComparison = null,
-  isVerifiedCraft = false,
+  craftStatus = null,
   efficiencyCrowns = null,
   instanceKudos = [],
   spotlightSolutions = [],
@@ -115,10 +117,11 @@ export function StudentInstanceQuestion({
   questionStat?: QuestionClassStat | null;
   delightConfig?: QuestionDelightConfig | null;
   firstBloodOwner?: FirstBloodOwner | null;
+  isFirstBloodPending?: boolean;
   showFirstBloodBadge?: boolean;
   nextUnlock?: NextUnlockHint | null;
   efficiencyComparison?: QuestionEfficiencyComparison | null;
-  isVerifiedCraft?: boolean;
+  craftStatus?: UserQuestionCraftStatus | null;
   efficiencyCrowns?: QuestionEfficiencyCrowns | null;
   instanceKudos?: SubmissionKudosItem[];
   spotlightSolutions?: CommunitySpotlightSolution[];
@@ -196,6 +199,66 @@ export function StudentInstanceQuestion({
           : ''}
       `
     : '';
+
+  const firstBloodChipHtml = showFirstBloodBadge
+    ? firstBloodOwner && firstBloodOwner.userId === resLocals.user.id
+      ? html`<span class="sh-fb-mine-chip" dir="rtl">
+          <i class="bi bi-lightning-fill" aria-hidden="true"></i>
+          <bdi dir="ltr" class="sh-en-term">First Blood</bdi>
+          <span>: شما!</span>
+        </span>`
+      : firstBloodOwner
+        ? html`<span class="sh-fb-claimed-chip" dir="rtl">
+            <i class="bi bi-trophy-fill text-warning" aria-hidden="true"></i>
+            <bdi dir="ltr" class="sh-en-term">First Blood</bdi>
+            <span>: ${firstBloodOwner.displayName}</span>
+          </span>`
+        : isFirstBloodPending
+          ? html`<span
+              class="sh-craft-pending-chip"
+              dir="rtl"
+              title="اولین حل کامل ثبت شده و در انتظار تایید خودکار کدنویسی در VS Code است"
+            >
+              <i class="bi bi-hourglass-split" aria-hidden="true"></i>
+              <bdi dir="ltr" class="sh-en-term">First Blood</bdi>
+              <span>: در انتظار تایید خودکار</span>
+            </span>`
+          : resLocals.assessment_instance.open && resLocals.authz_result.active
+            ? html`<span class="sh-fb-open-chip" dir="rtl">
+                <i class="bi bi-lightning-charge-fill" aria-hidden="true"></i>
+                <span>شکار اول</span>
+                (<bdi dir="ltr" class="sh-en-term">+${toPersianDigits(60)} XP</bdi>)
+              </span>`
+            : ''
+    : '';
+
+  const badgeGuideHtml =
+    showFirstBloodBadge || Boolean(crownsHtml)
+      ? html`<details class="sh-badge-guide-popover" dir="rtl">
+          <summary title="راهنمای نشان‌های بالای سوال و شرایط ثبت رکورد">
+            <i class="bi bi-question-circle" aria-hidden="true"></i>
+          </summary>
+          <div class="sh-badge-guide-body small">
+            <div class="fw-bold mb-1">راهنمای نشان‌ها و شرایط رکورد زدن</div>
+            <ul class="mb-0 ps-3 d-flex flex-column gap-1">
+              <li>
+                <strong><bdi dir="ltr">First Blood</bdi>:</strong> اولین نفری که سوال را با نمره
+                کامل حل کند (+۶۰ XP).
+              </li>
+              <li><strong>سریع‌ترین کد:</strong> کمترین زمان اجرای خالص بین حل‌کنندگان واجد شرایط.</li>
+              <li><strong>کم‌مصرف‌ترین حافظه:</strong> کمترین اوج حافظه هنگام اجرا (در صورت تفاوت معنادار).</li>
+              <li>
+                <strong>تمیزترین کد:</strong> پایین‌ترین امتیاز پیچیدگی و ساختار، بدون تذکرهای خوانایی
+                (حداقل ۳ خط کد).
+              </li>
+              <li>
+                <strong>شرط مشترک در تمرین‌های استاندارد:</strong> حل کامل، کدنویسی تدریجی واقعی در
+                VS Code و رعایت کامل مباحث مجاز تمرین (سیلابس).
+              </li>
+            </ul>
+          </div>
+        </details>`
+      : '';
 
   const questionContext =
     resLocals.assessment.type === 'Exam' ? 'student_exam' : 'student_homework';
@@ -336,32 +399,9 @@ export function StudentInstanceQuestion({
                     <div
                       class="d-flex flex-wrap align-items-center gap-2 small text-body-secondary"
                     >
-                      ${
-                        showFirstBloodBadge
-                          ? firstBloodOwner && firstBloodOwner.userId === resLocals.user.id
-                            ? html`<span class="sh-fb-mine-chip" dir="rtl">
-                                <i class="bi bi-lightning-fill" aria-hidden="true"></i>
-                                <bdi dir="ltr" class="sh-en-term">First Blood</bdi>
-                                <span>: شما!</span>
-                              </span>`
-                            : firstBloodOwner
-                              ? html`<span class="sh-fb-claimed-chip" dir="rtl">
-                                  <i class="bi bi-trophy-fill text-warning" aria-hidden="true"></i>
-                                  <bdi dir="ltr" class="sh-en-term">First Blood</bdi>
-                                  <span>: ${firstBloodOwner.displayName}</span>
-                                </span>`
-                              : resLocals.assessment_instance.open && resLocals.authz_result.active
-                                ? html`<span class="sh-fb-open-chip" dir="rtl">
-                                    <i class="bi bi-lightning-charge-fill" aria-hidden="true"></i>
-                                    <span>شکار اول</span>
-                                    (<bdi dir="ltr" class="sh-en-term"
-                                      >+${toPersianDigits(60)} XP</bdi
-                                    >)
-                                  </span>`
-                                : ''
-                          : ''
-                      }
+                      ${firstBloodChipHtml}
                       ${crownsHtml}
+                      ${badgeGuideHtml}
                       <span class="badge sh-chip-neutral sh-tabular">
                         ${toPersianDigits(stepperQuestions.filter((q) => q.isSolved).length)} از
                         ${toPersianDigits(stepperQuestions.length)} کامل
@@ -376,32 +416,9 @@ export function StudentInstanceQuestion({
               : showFirstBloodBadge || Boolean(efficiencyCrowns)
                 ? html`
                     <div class="d-flex flex-wrap align-items-center justify-content-end gap-2 mb-2">
-                      ${
-                        showFirstBloodBadge
-                          ? firstBloodOwner && firstBloodOwner.userId === resLocals.user.id
-                            ? html`<span class="sh-fb-mine-chip" dir="rtl">
-                                <i class="bi bi-lightning-fill" aria-hidden="true"></i>
-                                <bdi dir="ltr" class="sh-en-term">First Blood</bdi>
-                                <span>: شما!</span>
-                              </span>`
-                            : firstBloodOwner
-                              ? html`<span class="sh-fb-claimed-chip" dir="rtl">
-                                  <i class="bi bi-trophy-fill text-warning" aria-hidden="true"></i>
-                                  <bdi dir="ltr" class="sh-en-term">First Blood</bdi>
-                                  <span>: ${firstBloodOwner.displayName}</span>
-                                </span>`
-                              : resLocals.assessment_instance.open && resLocals.authz_result.active
-                                ? html`<span class="sh-fb-open-chip" dir="rtl">
-                                    <i class="bi bi-lightning-charge-fill" aria-hidden="true"></i>
-                                    <span>شکار اول</span>
-                                    (<bdi dir="ltr" class="sh-en-term"
-                                      >+${toPersianDigits(60)} XP</bdi
-                                    >)
-                                  </span>`
-                                : ''
-                          : ''
-                      }
+                      ${firstBloodChipHtml}
                       ${crownsHtml}
+                      ${badgeGuideHtml}
                     </div>
                   `
                 : ''
@@ -428,9 +445,9 @@ export function StudentInstanceQuestion({
               : ''
           }
           ${
-            efficiencyComparison || isVerifiedCraft
+            efficiencyComparison || craftStatus
               ? html`
-                  <div class="sh-code-craft-card mb-3">
+                  <div class="sh-code-craft-card mb-3" dir="rtl">
                     <div
                       class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2"
                     >
@@ -439,17 +456,123 @@ export function StudentInstanceQuestion({
                         <span>عملکرد و خوانایی کد</span>
                       </span>
                       ${
-                        isVerifiedCraft
-                          ? html`<span
-                              class="sh-verified-craft-chip"
-                              title="تشخیص خودکار سامانه: حل کامل در محیط VS Code بدون مورد مشکوک"
-                            >
-                              <i class="bi bi-patch-check-fill" aria-hidden="true"></i>
-                              <span>ثبت خودکار در VS Code (+۲۵ XP)</span>
-                            </span>`
+                        craftStatus
+                          ? craftStatus.status === 'verified'
+                            ? html`<span
+                                class="sh-verified-craft-chip"
+                                title="تشخیص خودکار سامانه: حل کامل در محیط VS Code همراه با رعایت مباحث مجاز"
+                              >
+                                <i class="bi bi-patch-check-fill" aria-hidden="true"></i>
+                                <span>کدنویسی در VS Code تأیید شد (+۲۵ XP)</span>
+                              </span>`
+                            : craftStatus.status === 'pending'
+                              ? html`<span
+                                  class="sh-craft-pending-chip"
+                                  title="روند کدنویسی شما به‌صورت خودکار ظرف حدود ۲ دقیقه بررسی می‌شود"
+                                >
+                                  <i class="bi bi-hourglass-split" aria-hidden="true"></i>
+                                  <span>در انتظار بررسی خودکار (~۲ دقیقه)</span>
+                                </span>`
+                              : html`<span
+                                  class="sh-craft-ineligible-chip"
+                                  title="${craftStatus.reasonFa ?? ''}"
+                                >
+                                  <i class="bi bi-info-circle" aria-hidden="true"></i>
+                                  <span>نشان VS Code فعال نشد</span>
+                                </span>`
                           : ''
                       }
                     </div>
+                    ${
+                      craftStatus
+                        ? html`
+                            <div class="sh-eligibility-strip mb-2">
+                              <span class="sh-elig-item is-pass">
+                                <i class="bi bi-check-circle-fill" aria-hidden="true"></i>
+                                <span>حل کامل ۱۰۰٪</span>
+                              </span>
+                              <span
+                                class="sh-elig-item ${syllabusWarnings.length === 0 ? 'is-pass' : 'is-fail'}"
+                              >
+                                <i
+                                  class="bi ${syllabusWarnings.length === 0 ? 'bi-check-circle-fill' : 'bi-x-circle-fill'}"
+                                  aria-hidden="true"
+                                ></i>
+                                <span>رعایت سیلابس</span>
+                              </span>
+                              <span
+                                class="sh-elig-item ${
+                                  craftStatus.status === 'verified'
+                                    ? 'is-pass'
+                                    : craftStatus.status === 'pending'
+                                      ? 'is-pending'
+                                      : craftStatus.reasonCode === 'syllabus_violation'
+                                        ? 'is-neutral'
+                                        : 'is-fail'
+                                }"
+                              >
+                                <i
+                                  class="bi ${
+                                    craftStatus.status === 'verified'
+                                      ? 'bi-check-circle-fill'
+                                      : craftStatus.status === 'pending'
+                                        ? 'bi-hourglass-split'
+                                        : craftStatus.reasonCode === 'syllabus_violation'
+                                          ? 'bi-dash-circle'
+                                          : 'bi-x-circle-fill'
+                                  }"
+                                  aria-hidden="true"
+                                ></i>
+                                <span>نگارش تدریجی در VS Code</span>
+                              </span>
+                              ${
+                                craftStatus.requiresCraftForCrowns
+                                  ? html`<span
+                                      class="sh-elig-item ${
+                                        craftStatus.status === 'verified'
+                                          ? 'is-pass'
+                                          : craftStatus.status === 'pending'
+                                            ? 'is-pending'
+                                            : 'is-fail'
+                                      }"
+                                    >
+                                      <i
+                                        class="bi ${
+                                          craftStatus.status === 'verified'
+                                            ? 'bi-trophy-fill'
+                                            : craftStatus.status === 'pending'
+                                              ? 'bi-hourglass-split'
+                                              : 'bi-lock-fill'
+                                        }"
+                                        aria-hidden="true"
+                                      ></i>
+                                      <span>صلاحیت رکوردهای بالای سوال</span>
+                                    </span>`
+                                  : ''
+                              }
+                            </div>
+                            ${
+                              craftStatus.status !== 'verified' && craftStatus.reasonFa
+                                ? html`<div class="small text-body-secondary mb-2">
+                                    ${craftStatus.reasonFa}
+                                  </div>`
+                                : ''
+                            }
+                          `
+                        : ''
+                    }
+                    ${
+                      efficiencyComparison &&
+                      efficiencyComparison.beatsCrownButIneligible.length > 0 &&
+                      craftStatus?.status !== 'verified'
+                        ? html`<div class="alert alert-light border py-2 px-3 small mb-2">
+                            <i class="bi bi-info-circle text-primary me-1" aria-hidden="true"></i>
+                            عدد کارایی این ارسال در حد رکورد کلاس است، اما به دلیل عدم احراز شرط
+                            کدنویسی تدریجی در VS Code یا رعایت سیلابس، نام آن در تاج‌های بالای سوال
+                            ثبت نشده است.
+                          </div>`
+                        : ''
+                    }
                     ${
                       efficiencyComparison
                         ? html`
@@ -460,7 +583,7 @@ export function StudentInstanceQuestion({
                                     class="text-body-secondary mb-1"
                                     title="زمان اجرای خالص کد شما در تست‌ها (بدون سربار راه‌اندازی گریدر)"
                                   >
-                                    <i class="bi bi-lightning-charge me-1" aria-hidden="true"></i>سرعت اجرا
+                                    <i class="bi bi-speedometer2 me-1" aria-hidden="true"></i>سرعت اجرا
                                   </div>
                                   <div class="fw-bold sh-tabular" dir="ltr">
                                     ${
@@ -475,12 +598,50 @@ export function StudentInstanceQuestion({
                                     efficiencyComparison.speedBeatsPerc !== null
                                       ? html`<div class="text-success mt-1" style="font-size: 0.74rem;">
                                           سریع‌تر از ${toPersianDigits(efficiencyComparison.speedBeatsPerc)}٪ از ${toPersianDigits(efficiencyComparison.speedCohortCount)} حل‌کننده
+                                          ${
+                                            efficiencyComparison.speedRank !== null
+                                              ? html` (رتبه ${toPersianDigits(efficiencyComparison.speedRank)})`
+                                              : ''
+                                          }
                                         </div>`
                                       : efficiencyComparison.speedIsBaselineTier
                                         ? html`<div class="text-body-secondary mt-1" style="font-size: 0.74rem;">
-                                            هم‌سطح استاندارد کلاس
+                                            سرعت همه حل‌کنندگان تقریباً یکسان است؛ برای سرعت تاج تعریف نمی‌شود.
                                           </div>`
                                         : ''
+                                  }
+                                  ${
+                                    efficiencyComparison.speedMedianMs !== null ||
+                                    efficiencyComparison.speedBestMs !== null
+                                      ? html`<div class="sh-eff-gap-line mt-1 text-body-secondary">
+                                          ${
+                                            efficiencyComparison.speedMedianMs !== null
+                                              ? html`<span>میانه: <bdi dir="ltr">${toPersianDigits(formatRuntimeMs(efficiencyComparison.speedMedianMs))}</bdi></span>`
+                                              : ''
+                                          }
+                                          ${
+                                            efficiencyComparison.speedBestMs !== null
+                                              ? html` · <span>رکورد کلاس: <bdi dir="ltr">${toPersianDigits(formatRuntimeMs(efficiencyComparison.speedBestMs))}</bdi></span>`
+                                              : ''
+                                          }
+                                          ${
+                                            efficiencyComparison.isSpeedCrownHolder
+                                              ? html`<div class="text-success fw-semibold mt-1">
+                                                  شما رکورددار فعلی هستید${
+                                                    efficiencyComparison.speedMarginOverSecondMs !== null &&
+                                                    efficiencyComparison.speedMarginOverSecondMs > 0
+                                                      ? html` (<bdi dir="ltr">${toPersianDigits(formatRuntimeMs(efficiencyComparison.speedMarginOverSecondMs))}</bdi> سریع‌تر از نفر دوم)`
+                                                      : ''
+                                                  }
+                                                </div>`
+                                              : efficiencyComparison.speedGapToCrownMs !== null
+                                                ? html`<div class="text-body mt-1">
+                                                    فاصله تا رکورد: <bdi dir="ltr">${toPersianDigits(formatRuntimeMs(efficiencyComparison.speedGapToCrownMs))}</bdi>
+                                                  </div>`
+                                                : ''
+                                          }
+                                        </div>`
+                                      : ''
                                   }
                                   ${
                                     efficiencyComparison.speedHistogram &&
@@ -525,19 +686,53 @@ export function StudentInstanceQuestion({
                                     efficiencyComparison.memoryBeatsPerc !== null
                                       ? html`<div class="text-info mt-1" style="font-size: 0.74rem;">
                                           بهینه‌تر از ${toPersianDigits(efficiencyComparison.memoryBeatsPerc)}٪ کلاس
+                                          ${
+                                            efficiencyComparison.memoryRank !== null
+                                              ? html` (رتبه ${toPersianDigits(efficiencyComparison.memoryRank)} از ${toPersianDigits(efficiencyComparison.memoryCohortCount)})`
+                                              : ''
+                                          }
                                         </div>`
                                       : efficiencyComparison.memoryIsBaselineTier
                                         ? html`<div class="text-body-secondary mt-1" style="font-size: 0.74rem;">
-                                            هم‌سطح استاندارد کلاس
+                                            مصرف حافظه همه حل‌کنندگان تقریباً یکسان است؛ در این سوال تاج حافظه تعریف نمی‌شود.
                                           </div>`
                                         : ''
+                                  }
+                                  ${
+                                    efficiencyComparison.memoryMedianKb !== null ||
+                                    efficiencyComparison.memoryBestKb !== null
+                                      ? html`<div class="sh-eff-gap-line mt-1 text-body-secondary">
+                                          ${
+                                            efficiencyComparison.memoryMedianKb !== null
+                                              ? html`<span>میانه: <bdi dir="ltr">${toPersianDigits(formatMemoryKb(efficiencyComparison.memoryMedianKb))}</bdi></span>`
+                                              : ''
+                                          }
+                                          ${
+                                            efficiencyComparison.memoryBestKb !== null
+                                              ? html` · <span>رکورد کلاس: <bdi dir="ltr">${toPersianDigits(formatMemoryKb(efficiencyComparison.memoryBestKb))}</bdi></span>`
+                                              : ''
+                                          }
+                                          ${
+                                            efficiencyComparison.isMemoryCrownHolder
+                                              ? html`<div class="text-info fw-semibold mt-1">
+                                                  شما رکورددار حافظه هستید
+                                                </div>`
+                                              : efficiencyComparison.memoryGapToCrownKb !== null &&
+                                                  efficiencyComparison.memoryGapToCrownKb > 0
+                                                ? html`<div class="text-body mt-1">
+                                                    فاصله تا رکورد: <bdi dir="ltr">${toPersianDigits(formatMemoryKb(efficiencyComparison.memoryGapToCrownKb))}</bdi>
+                                                  </div>`
+                                                : ''
+                                          }
+                                        </div>`
+                                      : ''
                                   }
                                 </div>
                               </div>
                               <div class="col-md-4">
                                 <div class="sh-craft-metric">
                                   <div class="d-flex align-items-center justify-content-between mb-1">
-                                    <span class="text-body-secondary"><i class="bi bi-code-square me-1" aria-hidden="true"></i>ساختار کد</span>
+                                    <span class="text-body-secondary"><i class="bi bi-code-square me-1" aria-hidden="true"></i>ساختار و تمیزی کد</span>
                                     <span
                                       class="badge ${
                                         efficiencyComparison.craftQuality === 'excellent'
@@ -568,6 +763,47 @@ export function StudentInstanceQuestion({
                                     }
                                   </div>
                                   ${
+                                    efficiencyComparison.myCleanScore !== null
+                                      ? html`<div class="sh-eff-gap-line mt-1 text-body-secondary">
+                                          <span>امتیاز ساختار شما: <strong>${toPersianDigits(efficiencyComparison.myCleanScore)}</strong></span>
+                                          ${
+                                            efficiencyComparison.bestCleanScore !== null
+                                              ? html` · <span>رکورد کلاس: <strong>${toPersianDigits(efficiencyComparison.bestCleanScore)}</strong></span>`
+                                              : ''
+                                          }
+                                          ${
+                                            efficiencyComparison.cleanRank !== null &&
+                                            efficiencyComparison.cleanCohortCount > 0
+                                              ? html` · <span>رتبه ${toPersianDigits(efficiencyComparison.cleanRank)} از ${toPersianDigits(efficiencyComparison.cleanCohortCount)}</span>`
+                                              : ''
+                                          }
+                                          ${
+                                            efficiencyComparison.cleanScoreBreakdown
+                                              ? html`<div style="font-size: 0.69rem;">
+                                                  (پیچیدگی ${toPersianDigits(efficiencyComparison.cleanScoreBreakdown.ccTerm)} + عمق ${toPersianDigits(efficiencyComparison.cleanScoreBreakdown.nestingTerm)} + طول ${toPersianDigits(efficiencyComparison.cleanScoreBreakdown.slocTerm)}${efficiencyComparison.cleanScoreBreakdown.stylePenaltyTerm > 0 ? ` + خوانایی ${toPersianDigits(efficiencyComparison.cleanScoreBreakdown.stylePenaltyTerm)}` : ''}${efficiencyComparison.cleanScoreBreakdown.kudosBonus > 0 ? ` − تحسین ${toPersianDigits(efficiencyComparison.cleanScoreBreakdown.kudosBonus)}` : ''} — کمتر بهتر)
+                                                </div>`
+                                              : ''
+                                          }
+                                          ${
+                                            efficiencyComparison.cleanIneligibleTooShort
+                                              ? html`<div class="text-warning-emphasis mt-1">
+                                                  کدهای کمتر از ۳ خط در رقابت تمیزترین کد حساب نمی‌شوند.
+                                                </div>`
+                                              : efficiencyComparison.isCleanCrownHolder
+                                                ? html`<div class="text-success fw-semibold mt-1">
+                                                    شما رکورددار تمیزترین کد هستید
+                                                  </div>`
+                                                : efficiencyComparison.cleanGapToCrown !== null &&
+                                                    efficiencyComparison.cleanGapToCrown > 0
+                                                  ? html`<div class="text-body mt-1">
+                                                      فاصله تا رکورد تمیزی: ${toPersianDigits(efficiencyComparison.cleanGapToCrown)} امتیاز
+                                                    </div>`
+                                                  : ''
+                                          }
+                                        </div>`
+                                      : ''
+                                  }
+                                  ${
                                     efficiencyComparison.codeHints.length > 0
                                       ? html`<ul class="sh-eff-hints list-unstyled mb-0 mt-1">
                                           ${efficiencyComparison.codeHints.map(
@@ -581,6 +817,14 @@ export function StudentInstanceQuestion({
                                 </div>
                               </div>
                             </div>
+                            ${
+                              efficiencyComparison.nextActionHintFa
+                                ? html`<div class="sh-eff-delta mt-2 small text-primary-emphasis">
+                                    <i class="bi bi-signpost-split me-1" aria-hidden="true"></i>
+                                    <span>${efficiencyComparison.nextActionHintFa}</span>
+                                  </div>`
+                                : ''
+                            }
                             ${
                               efficiencyComparison.personalImprovement
                                 ? html`<div class="sh-eff-delta mt-2 small text-body-secondary">
@@ -605,6 +849,17 @@ export function StudentInstanceQuestion({
                                   </div>`
                                 : ''
                             }
+                            <details class="mt-2 small text-body-secondary">
+                              <summary style="cursor: pointer;">
+                                قوانین رکورد زدن (ارسال مجدد به نمره و رکورد قبلی آسیب نمی‌زند)
+                              </summary>
+                              <div class="mt-1 ps-3">
+                                سامانه همیشه <strong>بهترین ارسال ۱۰۰٪</strong> شما را حفظ می‌کند، پس می‌توانید
+                                با خیال راحت کدتان را بهینه‌تر و خواناتر کنید. تاج هر محور از میان حل‌کنندگان
+                                واجد شرایط (حداقل ۳ نفر، دارای نشان کدنویسی در VS Code و بدون ساختار خارج از
+                                سیلابس در تمرین‌های استاندارد) انتخاب می‌شود و در تساوی‌ها ارسال زودتر برنده است.
+                              </div>
+                            </details>
                           `
                         : ''
                     }

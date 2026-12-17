@@ -158,6 +158,7 @@ export interface StudentGamificationProfile {
   oneshotAqIds: string[];
   firstBloodAqIds: string[];
   firstBloodByAqId: Record<string, FirstBloodOwner>;
+  firstBloodPendingAqIds: Record<string, boolean>;
   masteredTopicsCount: number;
   taKudosCount: number;
   dailyPulseCorrectCount: number;
@@ -247,6 +248,7 @@ export interface CohortGamificationBundle {
     craftScore: number;
   }[];
   firstBloodByAqId: Record<string, FirstBloodOwner>;
+  firstBloodPendingAqIds: Record<string, boolean>;
   weeklyLeagues: WeeklyLeaguesBundle;
 }
 
@@ -297,6 +299,7 @@ const CourseAqRowSchema = z.object({
   solved_count: z.coerce.number(),
   first_blood_user_id: z.string().nullable(),
   first_blood_display_name: z.string().nullable(),
+  first_blood_pending: z.boolean().default(false),
 });
 
 const CanonicalSqlSignalsSchema = z.object({
@@ -1223,6 +1226,7 @@ export interface AqDifficultyMeta {
   attempted: number;
   firstBloodUserId: string | null;
   firstBloodDisplayName: string | null;
+  firstBloodPending?: boolean;
 }
 
 export interface CanonicalGamificationSignals {
@@ -1676,9 +1680,11 @@ export async function getStudentSkillTreeData({
 function buildAqMetaMap(courseAqRows: z.infer<typeof CourseAqRowSchema>[]): {
   aqMeta: Map<string, AqDifficultyMeta>;
   firstBloodByAqId: Record<string, FirstBloodOwner>;
+  firstBloodPendingAqIds: Record<string, boolean>;
 } {
   const aqMeta = new Map<string, AqDifficultyMeta>();
   const firstBloodByAqId: Record<string, FirstBloodOwner> = {};
+  const firstBloodPendingAqIds: Record<string, boolean> = {};
 
   for (const row of courseAqRows) {
     const solveRatePerc =
@@ -1688,16 +1694,19 @@ function buildAqMetaMap(courseAqRows: z.infer<typeof CourseAqRowSchema>[]): {
       attempted: row.attempted_count,
       firstBloodUserId: row.first_blood_user_id,
       firstBloodDisplayName: row.first_blood_display_name,
+      firstBloodPending: row.first_blood_pending,
     });
     if (row.first_blood_user_id && row.first_blood_display_name) {
       firstBloodByAqId[row.assessment_question_id] = {
         userId: row.first_blood_user_id,
         displayName: row.first_blood_display_name,
       };
+    } else if (row.first_blood_pending) {
+      firstBloodPendingAqIds[row.assessment_question_id] = true;
     }
   }
 
-  return { aqMeta, firstBloodByAqId };
+  return { aqMeta, firstBloodByAqId, firstBloodPendingAqIds };
 }
 
 export async function getStudentWeeklyQuests({
@@ -1788,7 +1797,7 @@ export async function getStudentGamificationProfile({
       getCourseEfficiencyBundle(courseInstanceId).catch(() => null),
     ]);
 
-    const { aqMeta, firstBloodByAqId } = buildAqMetaMap(courseAqRows);
+    const { aqMeta, firstBloodByAqId, firstBloodPendingAqIds } = buildAqMetaMap(courseAqRows);
     const firstBloodAqIds: string[] = [];
     for (const [aqId, owner] of Object.entries(firstBloodByAqId)) {
       if (owner.userId === userId) firstBloodAqIds.push(aqId);
@@ -1862,6 +1871,7 @@ export async function getStudentGamificationProfile({
       oneshotAqIds: signals.oneshot_aq_ids,
       firstBloodAqIds,
       firstBloodByAqId,
+      firstBloodPendingAqIds,
       masteredTopicsCount: signals.mastered_topics_count,
       taKudosCount: signals.ta_kudos_count,
       dailyPulseCorrectCount: signals.daily_pulse_correct_count,
@@ -1926,7 +1936,7 @@ export async function getCohortGamificationBundle({
       crownsCountByUser.set(entry.userId, entry.totalCrowns);
     }
 
-    const { aqMeta, firstBloodByAqId } = buildAqMetaMap(courseAqRows);
+    const { aqMeta, firstBloodByAqId, firstBloodPendingAqIds } = buildAqMetaMap(courseAqRows);
     const firstBloodAqIdsByUser = new Map<string, string[]>();
     for (const [aqId, owner] of Object.entries(firstBloodByAqId)) {
       const arr = firstBloodAqIdsByUser.get(owner.userId) ?? [];
@@ -2132,6 +2142,7 @@ export async function getCohortGamificationBundle({
       },
       craftLeaderboard,
       firstBloodByAqId,
+      firstBloodPendingAqIds,
       weeklyLeagues,
     };
   });

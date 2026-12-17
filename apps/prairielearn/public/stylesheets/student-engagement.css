@@ -1325,6 +1325,126 @@ html[data-surface='student'][data-bs-theme='dark'] .sh-verified-craft-chip {
   color: #6ee7b7;
 }
 
+.sh-craft-pending-chip,
+.sh-craft-ineligible-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+}
+
+.sh-craft-pending-chip {
+  background-color: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  border: 1px solid rgba(245, 158, 11, 0.38);
+}
+
+.sh-craft-ineligible-chip {
+  background-color: rgba(100, 116, 139, 0.12);
+  color: #475569;
+  border: 1px solid rgba(100, 116, 139, 0.32);
+}
+
+html[data-surface='student'][data-bs-theme='dark'] .sh-craft-pending-chip {
+  color: #fcd34d;
+}
+
+html[data-surface='student'][data-bs-theme='dark'] .sh-craft-ineligible-chip {
+  color: #cbd5e1;
+}
+
+.sh-eligibility-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.9rem;
+  font-size: 0.74rem;
+  padding: 0.4rem 0.65rem;
+  border-radius: 8px;
+  background-color: rgba(15, 23, 42, 0.04);
+}
+
+html[data-surface='student'][data-bs-theme='dark'] .sh-eligibility-strip {
+  background-color: rgba(255, 255, 255, 0.04);
+}
+
+.sh-elig-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.sh-elig-item.is-pass {
+  color: #047857;
+}
+
+.sh-elig-item.is-fail {
+  color: #b91c1c;
+}
+
+.sh-elig-item.is-pending {
+  color: #b45309;
+}
+
+.sh-elig-item.is-neutral {
+  color: #64748b;
+}
+
+html[data-surface='student'][data-bs-theme='dark'] .sh-elig-item.is-pass {
+  color: #6ee7b7;
+}
+
+html[data-surface='student'][data-bs-theme='dark'] .sh-elig-item.is-fail {
+  color: #fca5a5;
+}
+
+html[data-surface='student'][data-bs-theme='dark'] .sh-elig-item.is-pending {
+  color: #fcd34d;
+}
+
+.sh-eff-gap-line {
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.sh-badge-guide-popover {
+  position: relative;
+  display: inline-block;
+}
+
+.sh-badge-guide-popover summary {
+  list-style: none;
+  cursor: pointer;
+  color: inherit;
+  opacity: 0.75;
+  padding: 0 0.2rem;
+}
+
+.sh-badge-guide-popover summary::-webkit-details-marker {
+  display: none;
+}
+
+.sh-badge-guide-popover summary:hover {
+  opacity: 1;
+}
+
+.sh-badge-guide-body {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 100%;
+  margin-top: 0.35rem;
+  z-index: 30;
+  width: min(360px, 85vw);
+  padding: 0.75rem 0.9rem;
+  border-radius: 10px;
+  border: 1px solid var(--bs-border-color);
+  background-color: var(--bs-body-bg);
+  color: var(--bs-body-color);
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.16);
+}
+
 .sh-crown-chip {
   display: inline-flex;
   align-items: center;

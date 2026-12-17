@@ -48,16 +48,32 @@ WITH
       ir.assessment_id,
       ir.id DESC
   ),
-  confirmed_violations AS (
+  latest_signals AS (
     SELECT DISTINCT
-      lr.assessment_id,
+      ON (lr.assessment_id, iss.question_id, iss.user_id) lr.assessment_id,
       iss.question_id,
-      iss.user_id
+      iss.user_id,
+      iss.submission_id,
+      iss.review_status,
+      iss.craft_verified
     FROM
       latest_run_per_hw AS lr
       JOIN integrity_student_signals AS iss ON iss.run_id = lr.run_id
+    ORDER BY
+      lr.assessment_id,
+      iss.question_id,
+      iss.user_id,
+      iss.id DESC
+  ),
+  confirmed_violations AS (
+    SELECT DISTINCT
+      ls.assessment_id,
+      ls.question_id,
+      ls.user_id
+    FROM
+      latest_signals AS ls
     WHERE
-      iss.review_status = 'confirmed'
+      ls.review_status = 'confirmed'
   ),
   aq_stats AS (
     SELECT
@@ -96,9 +112,14 @@ WITH
       JOIN variants AS v ON v.id = s.variant_id
       JOIN instance_questions AS iq ON iq.id = v.instance_question_id
       JOIN assessment_questions AS aq ON aq.id = iq.assessment_question_id
+      JOIN questions AS q ON q.id = aq.question_id
       JOIN assessment_instances AS ai ON ai.id = iq.assessment_instance_id
       JOIN visible_hw AS vh ON vh.id = ai.assessment_id
       JOIN real_students AS rs ON rs.user_id = COALESCE(v.user_id, ai.user_id)
+      LEFT JOIN assessment_integrity_settings AS ais ON ais.assessment_id = ai.assessment_id
+      LEFT JOIN latest_signals AS ls ON ls.assessment_id = ai.assessment_id
+      AND ls.question_id = aq.question_id
+      AND ls.user_id = COALESCE(v.user_id, ai.user_id)
     WHERE
       COALESCE(v.broken, FALSE) IS FALSE
       AND COALESCE(s.broken, FALSE) IS FALSE
@@ -107,20 +128,48 @@ WITH
         s.score >= 0.9999
         OR s.correct IS TRUE
       )
-      AND NOT EXISTS (
-        SELECT
-          1
-        FROM
-          confirmed_violations AS cv
-        WHERE
-          cv.assessment_id = ai.assessment_id
-          AND cv.question_id = aq.question_id
-          AND cv.user_id = COALESCE(v.user_id, ai.user_id)
+      AND COALESCE(ls.review_status, 'none') NOT IN ('confirmed', 'suspicious', 'oral_invited')
+      AND (
+        q.grading_method <> 'External'
+        OR COALESCE(ais.require_verified_craft_for_crowns, TRUE) IS FALSE
+        OR COALESCE(ls.craft_verified, FALSE) IS TRUE
       )
     ORDER BY
       iq.assessment_question_id,
       s.date ASC,
       s.id ASC
+  ),
+  pending_first_blood AS (
+    SELECT DISTINCT
+      iq.assessment_question_id
+    FROM
+      submissions AS s
+      JOIN variants AS v ON v.id = s.variant_id
+      JOIN instance_questions AS iq ON iq.id = v.instance_question_id
+      JOIN assessment_questions AS aq ON aq.id = iq.assessment_question_id
+      JOIN questions AS q ON q.id = aq.question_id
+      JOIN assessment_instances AS ai ON ai.id = iq.assessment_instance_id
+      JOIN visible_hw AS vh ON vh.id = ai.assessment_id
+      JOIN real_students AS rs ON rs.user_id = COALESCE(v.user_id, ai.user_id)
+      LEFT JOIN assessment_integrity_settings AS ais ON ais.assessment_id = ai.assessment_id
+      LEFT JOIN latest_signals AS ls ON ls.assessment_id = ai.assessment_id
+      AND ls.question_id = aq.question_id
+      AND ls.user_id = COALESCE(v.user_id, ai.user_id)
+    WHERE
+      COALESCE(v.broken, FALSE) IS FALSE
+      AND COALESCE(s.broken, FALSE) IS FALSE
+      AND s.gradable IS TRUE
+      AND (
+        s.score >= 0.9999
+        OR s.correct IS TRUE
+      )
+      AND q.grading_method = 'External'
+      AND COALESCE(ais.require_verified_craft_for_crowns, TRUE) IS TRUE
+      AND COALESCE(ls.review_status, 'none') NOT IN ('confirmed', 'suspicious', 'oral_invited')
+      AND (
+        ls.submission_id IS NULL
+        OR s.id > ls.submission_id
+      )
   )
 SELECT
   aq.id::text AS assessment_question_id,
@@ -133,12 +182,17 @@ SELECT
       NULLIF(BTRIM(u.name), ''),
       split_part(u.uid, '@', 1)
     )
-  END AS first_blood_display_name
+  END AS first_blood_display_name,
+  (
+    fb.first_blood_user_id IS NULL
+    AND pfb.assessment_question_id IS NOT NULL
+  ) AS first_blood_pending
 FROM
   assessment_questions AS aq
   JOIN visible_hw AS vh ON vh.id = aq.assessment_id
   LEFT JOIN aq_stats AS aqs ON aqs.assessment_question_id = aq.id
   LEFT JOIN first_blood AS fb ON fb.assessment_question_id = aq.id
+  LEFT JOIN pending_first_blood AS pfb ON pfb.assessment_question_id = aq.id
   LEFT JOIN users AS u ON u.id = fb.first_blood_user_id
 WHERE
   aq.deleted_at IS NULL;
@@ -212,7 +266,8 @@ WITH
       iss.user_id,
       iss.review_status,
       iss.risk_score,
-      iss.total_pasted_chars
+      iss.total_pasted_chars,
+      iss.craft_verified
     FROM
       latest_run_per_hw AS lr
       JOIN integrity_student_signals AS iss ON iss.run_id = lr.run_id
@@ -311,34 +366,7 @@ WITH
           COALESCE(iq.highest_submission_score, 0) >= 0.9999
           OR COALESCE(iq.score_perc, 0) >= 99.99
         )
-        AND COALESCE(iflg.review_status, 'none') NOT IN ('confirmed', 'suspicious')
-        AND (
-          iflg.review_status = 'cleared'
-          OR (
-            COALESCE(iflg.risk_score, 0) < 40
-            AND (
-              EXISTS (
-                SELECT
-                  1
-                FROM
-                  variants AS v2
-                  JOIN workspace_code_snapshots AS wcs ON wcs.workspace_id = v2.workspace_id
-                WHERE
-                  v2.instance_question_id = iq.id
-              )
-              OR EXISTS (
-                SELECT
-                  1
-                FROM
-                  variants AS v3
-                  JOIN workspace_telemetry_events AS wte ON wte.workspace_id = v3.workspace_id
-                WHERE
-                  v3.instance_question_id = iq.id
-                  AND wte.typed_chars >= 25
-              )
-            )
-          )
-        )
+        AND COALESCE(iflg.craft_verified, FALSE) IS TRUE
       ) AS is_verified_craft
     FROM
       instance_questions AS iq
@@ -1147,7 +1175,8 @@ WITH
       iss.user_id,
       iss.review_status,
       iss.risk_score,
-      iss.total_pasted_chars
+      iss.total_pasted_chars,
+      iss.craft_verified
     FROM
       latest_run_per_hw AS lr
       JOIN integrity_student_signals AS iss ON iss.run_id = lr.run_id
@@ -1246,34 +1275,7 @@ WITH
           COALESCE(iq.highest_submission_score, 0) >= 0.9999
           OR COALESCE(iq.score_perc, 0) >= 99.99
         )
-        AND COALESCE(iflg.review_status, 'none') NOT IN ('confirmed', 'suspicious')
-        AND (
-          iflg.review_status = 'cleared'
-          OR (
-            COALESCE(iflg.risk_score, 0) < 40
-            AND (
-              EXISTS (
-                SELECT
-                  1
-                FROM
-                  variants AS v2
-                  JOIN workspace_code_snapshots AS wcs ON wcs.workspace_id = v2.workspace_id
-                WHERE
-                  v2.instance_question_id = iq.id
-              )
-              OR EXISTS (
-                SELECT
-                  1
-                FROM
-                  variants AS v3
-                  JOIN workspace_telemetry_events AS wte ON wte.workspace_id = v3.workspace_id
-                WHERE
-                  v3.instance_question_id = iq.id
-                  AND wte.typed_chars >= 25
-              )
-            )
-          )
-        )
+        AND COALESCE(iflg.craft_verified, FALSE) IS TRUE
       ) AS is_verified_craft
     FROM
       real_students AS rs

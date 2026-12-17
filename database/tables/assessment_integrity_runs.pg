@@ -7,6 +7,7 @@ columns
     status: text not null default 'completed'::text
     summary_json: jsonb not null default '{}'::jsonb
     threshold_pct: double precision not null default 75
+    trigger_source: text not null default 'manual'::text
 
 indexes
     assessment_integrity_runs_pkey: PRIMARY KEY (id) USING btree (id)
@@ -15,6 +16,7 @@ indexes
 
 check constraints
     assessment_integrity_runs_status_check: CHECK (status = ANY (ARRAY['running'::text, 'completed'::text, 'failed'::text]))
+    assessment_integrity_runs_trigger_source_check: CHECK (trigger_source = ANY (ARRAY['manual'::text, 'auto_cron'::text, 'post_deadline'::text, 'debounce'::text]))
 
 foreign-key constraints
     assessment_integrity_runs_assessment_id_fkey: FOREIGN KEY (assessment_id) REFERENCES assessments(id) ON DELETE CASCADE

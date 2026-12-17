@@ -1,6 +1,7 @@
 import { assert, describe, it } from 'vitest';
 
 import {
+  computeCleanCodeScoreBreakdown,
   computeCourseEfficiencyBundleFromRows,
   computeDistributionHistogram,
   computeTieFairPercentile,
@@ -241,5 +242,146 @@ describe('submission-efficiency', () => {
     assert.equal(bundle.crownsByAqId['3']?.cleanCrown?.userId, '20');
 
     assert.isUndefined(bundle.crownsByAqId['2']);
+  });
+
+  it('computes clean code score breakdown and gates crowns by Verified Craft & syllabus compliance', () => {
+    const breakdown = computeCleanCodeScoreBreakdown({
+      cyclomaticComplexity: 2,
+      maxNestingDepth: 1,
+      sloc: 18,
+      stylePenalty: 1,
+      hasCleanKudos: true,
+    });
+    assert.deepEqual(breakdown, {
+      ccTerm: 6,
+      nestingTerm: 2,
+      slocTerm: 1,
+      stylePenaltyTerm: 2,
+      kudosBonus: 10,
+      totalScore: 1,
+    });
+
+    const baseTime = new Date('2026-12-17T10:00:00Z');
+    const gatedBundle = computeCourseEfficiencyBundleFromRows([
+      // User 10 is fastest/cleanest overall, but craft_verified = false -> must NOT win crowns
+      {
+        assessment_question_id: '5',
+        submission_id: '501',
+        user_id: '10',
+        question_id: '50',
+        display_name: 'Student Fast Unverified',
+        avatar_preset: 'initials',
+        avatar_color: 'cobalt',
+        avatar_version: null,
+        runtime_ms: 1.0,
+        peak_memory_kb: 100,
+        sloc: 6,
+        cyclomatic_complexity: 1,
+        max_nesting_depth: 0,
+        metrics_version: 2,
+        style_penalty: 0,
+        created_at: baseTime,
+        require_verified_craft_for_crowns: true,
+        craft_verified: false,
+        has_clean_kudos: false,
+      },
+      // User 20 first violated syllabus with fast for_loop (502), then submitted compliant slower solution (503)
+      {
+        assessment_question_id: '5',
+        submission_id: '502',
+        user_id: '20',
+        question_id: '50',
+        display_name: 'Student B',
+        avatar_preset: 'initials',
+        avatar_color: 'cobalt',
+        avatar_version: null,
+        runtime_ms: 2.0,
+        peak_memory_kb: 200,
+        sloc: 5,
+        cyclomatic_complexity: 2,
+        max_nesting_depth: 1,
+        metrics_version: 2,
+        style_penalty: 0,
+        detected_constructs: [{ code: 'for_loop', line: 2 }],
+        disallowed_constructs_json: ['for_loop'],
+        created_at: baseTime,
+        require_verified_craft_for_crowns: true,
+        craft_verified: true,
+        has_clean_kudos: false,
+      },
+      {
+        assessment_question_id: '5',
+        submission_id: '503',
+        user_id: '20',
+        question_id: '50',
+        display_name: 'Student B',
+        avatar_preset: 'initials',
+        avatar_color: 'cobalt',
+        avatar_version: null,
+        runtime_ms: 8.5,
+        peak_memory_kb: 240,
+        sloc: 7,
+        cyclomatic_complexity: 2,
+        max_nesting_depth: 1,
+        metrics_version: 2,
+        style_penalty: 0,
+        detected_constructs: [],
+        disallowed_constructs_json: ['for_loop'],
+        created_at: new Date(baseTime.getTime() + 1000),
+        require_verified_craft_for_crowns: true,
+        craft_verified: true,
+        has_clean_kudos: false,
+      },
+      {
+        assessment_question_id: '5',
+        submission_id: '504',
+        user_id: '30',
+        question_id: '50',
+        display_name: 'Student C',
+        avatar_preset: 'initials',
+        avatar_color: 'cobalt',
+        avatar_version: null,
+        runtime_ms: 14.0,
+        peak_memory_kb: 320,
+        sloc: 12,
+        cyclomatic_complexity: 4,
+        max_nesting_depth: 2,
+        metrics_version: 2,
+        style_penalty: 0,
+        disallowed_constructs_json: ['for_loop'],
+        created_at: baseTime,
+        require_verified_craft_for_crowns: true,
+        craft_verified: true,
+        has_clean_kudos: false,
+      },
+      {
+        assessment_question_id: '5',
+        submission_id: '505',
+        user_id: '40',
+        question_id: '50',
+        display_name: 'Student D',
+        avatar_preset: 'initials',
+        avatar_color: 'cobalt',
+        avatar_version: null,
+        runtime_ms: 20.0,
+        peak_memory_kb: 400,
+        sloc: 15,
+        cyclomatic_complexity: 5,
+        max_nesting_depth: 2,
+        metrics_version: 2,
+        style_penalty: 0,
+        disallowed_constructs_json: ['for_loop'],
+        created_at: baseTime,
+        require_verified_craft_for_crowns: true,
+        craft_verified: true,
+        has_clean_kudos: false,
+      },
+    ]);
+
+    // Student B's compliant submission 503 wins (not unverified User 10, and not User 20's violating 502)
+    assert.equal(gatedBundle.crownsByAqId['5']?.speedCrown?.userId, '20');
+    assert.equal(gatedBundle.crownsByAqId['5']?.speedCrown?.metricLabel, '8.50 ms');
+    assert.equal(gatedBundle.crownsByAqId['5']?.memoryCrown?.userId, '20');
+    assert.equal(gatedBundle.crownsByAqId['5']?.cleanCrown?.userId, '20');
   });
 });

@@ -84,6 +84,12 @@ export async function init() {
         config.cronIntervalCalculateAssessmentQuestionStatsSec,
     },
     {
+      name: 'autoRunIntegrityAnalysis',
+      module: await import('./autoRunIntegrityAnalysis.js'),
+      intervalSec:
+        config.cronOverrideAllIntervalsSec || config.cronIntervalAutoIntegrityAnalysisSec,
+    },
+    {
       name: 'workspaceTimeoutStop',
       module: await import('./workspaceTimeoutStop.js'),
       intervalSec: config.cronOverrideAllIntervalsSec || config.cronIntervalWorkspaceTimeoutStopSec,

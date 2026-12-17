@@ -104,92 +104,97 @@ WITH
           AND cp.course_role <> 'None'
       )
   ),
+  aq_meta AS (
+    SELECT
+      aq.id AS assessment_question_id,
+      aq.assessment_id,
+      aq.question_id,
+      COALESCE(ais.require_verified_craft_for_crowns, TRUE) AS require_verified_craft_for_crowns,
+      COALESCE(ais.allowed_constructs_json, '[]'::jsonb) AS allowed_constructs_json,
+      COALESCE(ais.disallowed_constructs_json, '[]'::jsonb) AS disallowed_constructs_json,
+      COALESCE(ais.question_construct_overrides_json, '{}'::jsonb) AS question_construct_overrides_json
+    FROM
+      assessment_questions AS aq
+      LEFT JOIN assessment_integrity_settings AS ais ON ais.assessment_id = aq.assessment_id
+    WHERE
+      aq.id = $assessment_question_id
+  ),
   latest_completed_run AS (
     SELECT
       MAX(ir.id) AS run_id
     FROM
       assessment_integrity_runs AS ir
-      JOIN assessment_questions AS aq ON aq.assessment_id = ir.assessment_id
+      JOIN aq_meta AS am ON am.assessment_id = ir.assessment_id
     WHERE
-      aq.id = $assessment_question_id
-      AND ir.status = 'completed'
+      ir.status = 'completed'
   ),
-  confirmed_cheaters AS (
+  latest_signals AS (
     SELECT DISTINCT
-      iss.user_id
+      ON (iss.user_id) iss.user_id,
+      iss.craft_verified,
+      iss.review_status,
+      iss.risk_score
     FROM
       integrity_student_signals AS iss
       JOIN latest_completed_run AS lcr ON lcr.run_id = iss.run_id
-      JOIN assessment_questions AS aq ON aq.id = $assessment_question_id
-    WHERE
-      iss.question_id = aq.question_id
-      AND iss.review_status = 'confirmed'
-  ),
-  best_user_accepted AS (
-    SELECT DISTINCT
-      ON (sem.user_id) sem.user_id,
-      sem.runtime_ms,
-      sem.cpu_ms,
-      sem.peak_memory_kb,
-      sem.sloc,
-      sem.cyclomatic_complexity,
-      sem.max_nesting_depth,
-      sem.ast_node_count,
-      sem.function_count,
-      sem.metrics_version,
-      sem.style_penalty,
-      sem.code_hints,
-      sem.detected_constructs,
-      sem.created_at
-    FROM
-      submission_efficiency_metrics AS sem
-    WHERE
-      sem.course_instance_id = $course_instance_id
-      AND sem.assessment_question_id = $assessment_question_id
-      AND sem.is_accepted IS TRUE
-      AND NOT EXISTS (
-        SELECT
-          1
-        FROM
-          confirmed_cheaters AS cc
-        WHERE
-          cc.user_id = sem.user_id
-      )
+      JOIN aq_meta AS am ON am.question_id = iss.question_id
     ORDER BY
-      sem.user_id,
-      sem.metrics_version DESC,
-      sem.runtime_ms ASC NULLS LAST,
-      sem.peak_memory_kb ASC NULLS LAST,
-      (
-        COALESCE(sem.cyclomatic_complexity, 0) + COALESCE(sem.max_nesting_depth, 0) + COALESCE(sem.style_penalty, 0)
-      ) ASC,
-      sem.created_at ASC,
-      sem.submission_id ASC
+      iss.user_id,
+      iss.id DESC
   )
 SELECT
-  bua.user_id::text,
+  sem.submission_id::text,
+  sem.user_id::text,
   EXISTS (
     SELECT
       1
     FROM
       real_students AS rs
     WHERE
-      rs.user_id = bua.user_id
+      rs.user_id = sem.user_id
   ) AS is_real_student,
-  bua.runtime_ms,
-  bua.cpu_ms,
-  bua.peak_memory_kb,
-  bua.sloc,
-  bua.cyclomatic_complexity,
-  bua.max_nesting_depth,
-  bua.ast_node_count,
-  bua.function_count,
-  bua.metrics_version,
-  bua.style_penalty,
-  bua.code_hints,
-  bua.detected_constructs
+  am.question_id::text,
+  am.require_verified_craft_for_crowns,
+  am.allowed_constructs_json,
+  am.disallowed_constructs_json,
+  am.question_construct_overrides_json,
+  COALESCE(ls.craft_verified, FALSE) AS craft_verified,
+  COALESCE(ls.review_status, 'none') AS review_status,
+  sem.runtime_ms,
+  sem.cpu_ms,
+  sem.peak_memory_kb,
+  sem.sloc,
+  sem.cyclomatic_complexity,
+  sem.max_nesting_depth,
+  sem.ast_node_count,
+  sem.function_count,
+  sem.metrics_version,
+  sem.style_penalty,
+  sem.code_hints,
+  sem.detected_constructs,
+  sem.created_at,
+  EXISTS (
+    SELECT
+      1
+    FROM
+      student_submission_kudos AS k
+    WHERE
+      k.submission_id = sem.submission_id
+      AND k.kudos_type = 'clean_code'
+  ) AS has_clean_kudos
 FROM
-  best_user_accepted AS bua;
+  submission_efficiency_metrics AS sem
+  CROSS JOIN aq_meta AS am
+  LEFT JOIN latest_signals AS ls ON ls.user_id = sem.user_id
+WHERE
+  sem.course_instance_id = $course_instance_id
+  AND sem.assessment_question_id = $assessment_question_id
+  AND sem.is_accepted IS TRUE
+ORDER BY
+  sem.user_id,
+  sem.metrics_version DESC,
+  sem.created_at DESC,
+  sem.submission_id DESC;
 
 -- BLOCK select_user_question_accepted_history
 SELECT
@@ -264,68 +269,27 @@ WITH
       ir.assessment_id,
       ir.id DESC
   ),
-  confirmed_flags AS (
+  latest_signals AS (
     SELECT DISTINCT
-      lr.assessment_id,
+      ON (lr.assessment_id, iss.question_id, iss.user_id) lr.assessment_id,
       iss.question_id,
-      iss.user_id
+      iss.user_id,
+      iss.craft_verified,
+      iss.review_status
     FROM
       latest_run_per_assessment AS lr
       JOIN integrity_student_signals AS iss ON iss.run_id = lr.run_id
-    WHERE
-      iss.review_status = 'confirmed'
-  ),
-  best_user_aq_accepted AS (
-    SELECT DISTINCT
-      ON (sem.assessment_question_id, sem.user_id) sem.assessment_question_id,
-      sem.submission_id,
-      sem.user_id,
-      sem.runtime_ms,
-      sem.cpu_ms,
-      sem.peak_memory_kb,
-      sem.sloc,
-      sem.cyclomatic_complexity,
-      sem.max_nesting_depth,
-      sem.metrics_version,
-      sem.style_penalty,
-      sem.created_at
-    FROM
-      submission_efficiency_metrics AS sem
-      JOIN assessment_questions AS aq ON aq.id = sem.assessment_question_id
-      AND aq.deleted_at IS NULL
-      JOIN questions AS q ON q.id = aq.question_id
-      AND q.grading_method = 'External'
-      JOIN visible_hw AS vh ON vh.id = aq.assessment_id
-      JOIN real_students AS rs ON rs.user_id = sem.user_id
-    WHERE
-      sem.course_instance_id = $course_instance_id
-      AND sem.is_accepted IS TRUE
-      AND NOT EXISTS (
-        SELECT
-          1
-        FROM
-          confirmed_flags AS cf
-        WHERE
-          cf.assessment_id = aq.assessment_id
-          AND cf.question_id = aq.question_id
-          AND cf.user_id = sem.user_id
-      )
     ORDER BY
-      sem.assessment_question_id,
-      sem.user_id,
-      sem.metrics_version DESC,
-      sem.runtime_ms ASC NULLS LAST,
-      sem.peak_memory_kb ASC NULLS LAST,
-      (
-        COALESCE(sem.cyclomatic_complexity, 0) + COALESCE(sem.max_nesting_depth, 0) + COALESCE(sem.style_penalty, 0)
-      ) ASC,
-      sem.created_at ASC,
-      sem.submission_id ASC
+      lr.assessment_id,
+      iss.question_id,
+      iss.user_id,
+      iss.id DESC
   )
 SELECT
-  bua.assessment_question_id::text,
-  bua.submission_id::text,
-  bua.user_id::text,
+  sem.assessment_question_id::text,
+  sem.submission_id::text,
+  sem.user_id::text,
+  aq.question_id::text,
   COALESCE(NULLIF(BTRIM(u.name), ''), split_part(u.uid, '@', 1)) AS display_name,
   COALESCE(spp.avatar_preset, 'initials') AS avatar_preset,
   COALESCE(spp.avatar_color, 'cobalt') AS avatar_color,
@@ -339,30 +303,85 @@ SELECT
     )::bigint::text
     ELSE NULL
   END AS avatar_version,
-  bua.runtime_ms,
-  bua.peak_memory_kb,
-  bua.sloc,
-  bua.cyclomatic_complexity,
-  bua.max_nesting_depth,
-  bua.metrics_version,
-  bua.style_penalty,
-  bua.created_at,
+  sem.runtime_ms,
+  sem.peak_memory_kb,
+  sem.sloc,
+  sem.cyclomatic_complexity,
+  sem.max_nesting_depth,
+  sem.metrics_version,
+  sem.style_penalty,
+  sem.detected_constructs,
+  sem.created_at,
+  COALESCE(ais.require_verified_craft_for_crowns, TRUE) AS require_verified_craft_for_crowns,
+  COALESCE(ais.allowed_constructs_json, '[]'::jsonb) AS allowed_constructs_json,
+  COALESCE(ais.disallowed_constructs_json, '[]'::jsonb) AS disallowed_constructs_json,
+  COALESCE(ais.question_construct_overrides_json, '{}'::jsonb) AS question_construct_overrides_json,
+  COALESCE(ls.craft_verified, FALSE) AS craft_verified,
+  COALESCE(ls.review_status, 'none') AS review_status,
   EXISTS (
     SELECT
       1
     FROM
       student_submission_kudos AS k
     WHERE
-      k.submission_id = bua.submission_id
+      k.submission_id = sem.submission_id
       AND k.kudos_type = 'clean_code'
   ) AS has_clean_kudos
 FROM
-  best_user_aq_accepted AS bua
-  JOIN users AS u ON u.id = bua.user_id
-  LEFT JOIN student_public_profiles AS spp ON spp.user_id = u.id;
+  submission_efficiency_metrics AS sem
+  JOIN assessment_questions AS aq ON aq.id = sem.assessment_question_id
+  AND aq.deleted_at IS NULL
+  JOIN questions AS q ON q.id = aq.question_id
+  AND q.grading_method = 'External'
+  JOIN visible_hw AS vh ON vh.id = aq.assessment_id
+  JOIN real_students AS rs ON rs.user_id = sem.user_id
+  JOIN users AS u ON u.id = sem.user_id
+  LEFT JOIN assessment_integrity_settings AS ais ON ais.assessment_id = aq.assessment_id
+  LEFT JOIN latest_signals AS ls ON ls.assessment_id = aq.assessment_id
+  AND ls.question_id = aq.question_id
+  AND ls.user_id = sem.user_id
+  LEFT JOIN student_public_profiles AS spp ON spp.user_id = u.id
+WHERE
+  sem.course_instance_id = $course_instance_id
+  AND sem.is_accepted IS TRUE
+  AND COALESCE(ls.review_status, 'none') <> 'confirmed'
+ORDER BY
+  sem.assessment_question_id,
+  sem.user_id,
+  sem.metrics_version DESC,
+  sem.runtime_ms ASC NULLS LAST,
+  sem.peak_memory_kb ASC NULLS LAST,
+  (
+    COALESCE(sem.cyclomatic_complexity, 0) + COALESCE(sem.max_nesting_depth, 0) + COALESCE(sem.style_penalty, 0)
+  ) ASC,
+  sem.created_at ASC,
+  sem.submission_id ASC;
 
--- BLOCK check_verified_craft_for_question
+-- BLOCK select_user_question_craft_status
 WITH
+  latest_accepted_sub AS (
+    SELECT
+      s.id AS submission_id
+    FROM
+      submissions AS s
+      JOIN variants AS v ON v.id = s.variant_id
+      JOIN instance_questions AS iq ON iq.id = v.instance_question_id
+    WHERE
+      iq.assessment_question_id = $assessment_question_id
+      AND COALESCE(v.user_id, $user_id) = $user_id
+      AND COALESCE(s.broken, FALSE) IS FALSE
+      AND COALESCE(v.broken, FALSE) IS FALSE
+      AND s.gradable IS TRUE
+      AND (
+        s.score >= 0.9999
+        OR s.correct IS TRUE
+      )
+    ORDER BY
+      s.date DESC,
+      s.id DESC
+    LIMIT
+      1
+  ),
   latest_completed_run AS (
     SELECT
       MAX(ir.id) AS run_id
@@ -374,9 +393,10 @@ WITH
   ),
   latest_signal AS (
     SELECT
-      iss.review_status,
-      iss.risk_score,
-      iss.total_pasted_chars
+      iss.submission_id,
+      iss.craft_verified,
+      iss.craft_ineligible_reason,
+      iss.review_status
     FROM
       integrity_student_signals AS iss
       JOIN latest_completed_run AS lcr ON lcr.run_id = iss.run_id
@@ -385,21 +405,35 @@ WITH
       AND iss.user_id = $user_id
     LIMIT
       1
-  ),
-  ws_activity AS (
-    SELECT
-      COUNT(DISTINCT wcs.id)::int AS snap_count,
-      COALESCE(MAX(wte.typed_chars), 0)::int AS max_typed
-    FROM
-      variants AS v
-      JOIN instance_questions AS iq ON iq.id = v.instance_question_id
-      LEFT JOIN workspace_code_snapshots AS wcs ON wcs.workspace_id = v.workspace_id
-      LEFT JOIN workspace_telemetry_events AS wte ON wte.workspace_id = v.workspace_id
-    WHERE
-      iq.assessment_question_id = $assessment_question_id
-      AND COALESCE(v.user_id, $user_id) = $user_id
   )
 SELECT
+  (
+    SELECT
+      submission_id::text
+    FROM
+      latest_accepted_sub
+  ) AS latest_accepted_submission_id,
+  (
+    SELECT
+      submission_id::text
+    FROM
+      latest_signal
+  ) AS signal_submission_id,
+  COALESCE(
+    (
+      SELECT
+        craft_verified
+      FROM
+        latest_signal
+    ),
+    FALSE
+  ) AS craft_verified,
+  (
+    SELECT
+      craft_ineligible_reason
+    FROM
+      latest_signal
+  ) AS craft_ineligible_reason,
   COALESCE(
     (
       SELECT
@@ -409,21 +443,25 @@ SELECT
     ),
     'none'
   ) AS review_status,
-  (
-    SELECT
-      risk_score
-    FROM
-      latest_signal
-  ) AS risk_score,
-  (
-    SELECT
-      snap_count
-    FROM
-      ws_activity
-  ) AS snap_count,
-  (
-    SELECT
-      max_typed
-    FROM
-      ws_activity
-  ) AS max_typed;
+  COALESCE(
+    (
+      SELECT
+        ais.require_verified_craft_for_crowns
+      FROM
+        assessment_integrity_settings AS ais
+      WHERE
+        ais.assessment_id = $assessment_id
+    ),
+    TRUE
+  ) AS require_verified_craft_for_crowns,
+  COALESCE(
+    (
+      SELECT
+        ais.scoring_preset
+      FROM
+        assessment_integrity_settings AS ais
+      WHERE
+        ais.assessment_id = $assessment_id
+    ),
+    'standard_homework'
+  ) AS scoring_preset;

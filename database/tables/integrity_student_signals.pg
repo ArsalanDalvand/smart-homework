@@ -3,6 +3,8 @@ columns
     ai_canary_similarity: double precision not null default 0
     ai_signals_json: jsonb not null default '[]'::jsonb
     assessment_id: bigint not null
+    craft_ineligible_reason: text
+    craft_verified: boolean not null default false
     created_at: timestamp with time zone not null default CURRENT_TIMESTAMP
     cross_term_match_json: jsonb
     cross_term_similarity: double precision not null default 0

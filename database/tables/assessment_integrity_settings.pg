@@ -1,9 +1,11 @@
 columns
     allowed_constructs_json: jsonb not null default '[]'::jsonb
     assessment_id: bigint not null
+    auto_analysis_enabled: boolean not null default true
     disallowed_constructs_json: jsonb not null default '[]'::jsonb
     is_baseline: boolean not null default false
     question_construct_overrides_json: jsonb not null default '{}'::jsonb
+    require_verified_craft_for_crowns: boolean not null default true
     scoring_preset: text not null default 'standard_homework'::text
     updated_at: timestamp with time zone not null default CURRENT_TIMESTAMP
     updated_by_user_id: bigint

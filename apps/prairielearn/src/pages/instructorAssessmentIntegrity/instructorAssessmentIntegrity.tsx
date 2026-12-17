@@ -73,6 +73,8 @@ const SaveSettingsBodySchema = z.object({
     'week1_short_code',
     'ai_assisted_allowed',
   ]),
+  auto_analysis_enabled: z.boolean().default(true),
+  require_verified_craft_for_crowns: z.boolean().default(true),
   allowed_constructs: z.array(z.string().max(64)).max(30).default([]),
   disallowed_constructs: z.array(z.string().max(64)).max(30).default([]),
   question_construct_overrides: QuestionConstructOverridesMapSchema.default({}),
@@ -123,6 +125,9 @@ router.get(
               canEdit={pageContext.authz_data.has_course_instance_permission_edit}
               isBaseline={dashboard.isBaseline}
               scoringPreset={dashboard.scoringPreset}
+              autoAnalysisEnabled={dashboard.autoAnalysisEnabled}
+              requireVerifiedCraftForCrowns={dashboard.requireVerifiedCraftForCrowns}
+              pendingNewSubmissionsCount={dashboard.pendingNewSubmissionsCount}
               allowedConstructs={dashboard.allowedConstructs}
               disallowedConstructs={dashboard.disallowedConstructs}
               questionConstructOverrides={dashboard.questionConstructOverrides}
@@ -131,6 +136,7 @@ router.get(
                 dashboard.latestRun
                   ? {
                       id: dashboard.latestRun.id,
+                      trigger_source: dashboard.latestRun.trigger_source,
                       threshold_pct: dashboard.latestRun.threshold_pct,
                       summary_json: dashboard.latestRun.summary_json,
                       created_at: dashboard.latestRun.created_at.toISOString(),
@@ -798,6 +804,8 @@ router.post(
         assessmentId: pageContext.assessment.id,
         isBaseline: parsed.data.is_baseline,
         scoringPreset: parsed.data.scoring_preset,
+        autoAnalysisEnabled: parsed.data.auto_analysis_enabled,
+        requireVerifiedCraftForCrowns: parsed.data.require_verified_craft_for_crowns,
         allowedConstructs: parsed.data.allowed_constructs,
         disallowedConstructs: parsed.data.disallowed_constructs,
         questionConstructOverrides: parsed.data.question_construct_overrides,

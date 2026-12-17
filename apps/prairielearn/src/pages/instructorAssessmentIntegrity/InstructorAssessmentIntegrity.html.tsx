@@ -18,6 +18,7 @@ import type {
   AssessmentQuestionOption,
   ErrorHeatmapRow,
   IntegrityAuditLogRow,
+  IntegrityRunTriggerSource,
   MassConvergenceAlert,
   PatientZeroInfo,
   QuestionReferenceRow,
@@ -32,6 +33,7 @@ import type {
   WhitelistedPairRow,
 } from '../../lib/assessment-integrity.js';
 import { buildDeterministicBlindMap } from '../../lib/integrity-blind.shared.js';
+import { formatCraftReasonForStaff } from '../../lib/integrity/craft-eligibility.js';
 import { computeLineDiff } from '../../lib/integrity/line-diff.js';
 import type {
   AuthenticityAxis,
@@ -155,11 +157,19 @@ interface WatermarkUser {
 
 interface LatestRunInfo {
   id: string;
+  trigger_source?: IntegrityRunTriggerSource;
   threshold_pct: number;
   summary_json: Record<string, unknown>;
   created_at: string;
   completed_at?: string | null;
 }
+
+const TRIGGER_SOURCE_LABELS: Record<IntegrityRunTriggerSource, string> = {
+  manual: 'اجرای دستی',
+  auto_cron: 'تحلیل خودکار',
+  post_deadline: 'تحلیل نهایی پس از مهلت',
+  debounce: 'تحلیل خودکار پس از ارسال',
+};
 
 interface ActiveRunInfo {
   id: string;
@@ -1427,6 +1437,9 @@ export function InstructorAssessmentIntegrity({
   canEdit,
   isBaseline: initialIsBaseline,
   scoringPreset: initialScoringPreset = 'standard_homework',
+  autoAnalysisEnabled: initialAutoAnalysisEnabled = true,
+  requireVerifiedCraftForCrowns: initialRequireVerifiedCraftForCrowns = true,
+  pendingNewSubmissionsCount = 0,
   allowedConstructs: initialAllowedConstructs = [],
   disallowedConstructs: initialDisallowedConstructs = [],
   questionConstructOverrides: initialQuestionConstructOverrides = {},
@@ -1455,6 +1468,9 @@ export function InstructorAssessmentIntegrity({
   canEdit: boolean;
   isBaseline: boolean;
   scoringPreset?: ScoringPreset;
+  autoAnalysisEnabled?: boolean;
+  requireVerifiedCraftForCrowns?: boolean;
+  pendingNewSubmissionsCount?: number;
   allowedConstructs?: string[];
   disallowedConstructs?: string[];
   questionConstructOverrides?: QuestionConstructOverridesMap;
@@ -1496,6 +1512,10 @@ export function InstructorAssessmentIntegrity({
   const [blindMode, setBlindMode] = useState(false);
   const [isBaseline, setIsBaseline] = useState(initialIsBaseline);
   const [scoringPreset, setScoringPreset] = useState<ScoringPreset>(initialScoringPreset);
+  const [autoAnalysisEnabled, setAutoAnalysisEnabled] = useState(initialAutoAnalysisEnabled);
+  const [requireVerifiedCraftForCrowns, setRequireVerifiedCraftForCrowns] = useState(
+    initialRequireVerifiedCraftForCrowns,
+  );
   const [allowedConstructs, setAllowedConstructs] = useState<string[]>(initialAllowedConstructs);
   const [disallowedConstructs, setDisallowedConstructs] = useState<string[]>(
     initialDisallowedConstructs,
@@ -1921,6 +1941,8 @@ export function InstructorAssessmentIntegrity({
           __action: 'save_assessment_integrity_settings',
           is_baseline: isBaseline,
           scoring_preset: scoringPreset,
+          auto_analysis_enabled: autoAnalysisEnabled,
+          require_verified_craft_for_crowns: requireVerifiedCraftForCrowns,
           allowed_constructs: allowedConstructs,
           disallowed_constructs: disallowedConstructs,
           question_construct_overrides: questionConstructOverrides,
@@ -2538,14 +2560,25 @@ export function InstructorAssessmentIntegrity({
       <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
         <div>
           <h1 className="h4 mb-1">یکپارچگی، ضدتقلب و تحلیل تکلیف</h1>
-          <div className="text-muted small">
-            {assessmentTitle}
+          <div className="text-muted small d-flex flex-wrap align-items-center gap-2">
+            <span>{assessmentTitle}</span>
             {latestRun && (
-              <>
-                {' '}
-                — آخرین تحلیل: {new Date(latestRun.created_at).toLocaleString('fa-IR')} (آستانه
-                تشابه: {latestRun.threshold_pct}٪)
-              </>
+              <span>
+                — آخرین تحلیل ({TRIGGER_SOURCE_LABELS[latestRun.trigger_source ?? 'manual']}):{' '}
+                {new Date(latestRun.completed_at ?? latestRun.created_at).toLocaleString('fa-IR')}{' '}
+                (آستانه تشابه: {latestRun.threshold_pct}٪)
+              </span>
+            )}
+            {pendingNewSubmissionsCount > 0 ? (
+              <Badge bg="warning" text="dark">
+                {pendingNewSubmissionsCount} ارسال جدید در صف تحلیل خودکار
+              </Badge>
+            ) : (
+              autoAnalysisEnabled && (
+                <Badge bg="success-subtle" text="success">
+                  به‌روز (تحلیل خودکار فعال)
+                </Badge>
+              )
             )}
           </div>
         </div>
@@ -3060,6 +3093,37 @@ export function InstructorAssessmentIntegrity({
                                   ? `${Math.round(sig.submission_score * 100)}٪`
                                   : '—'}
                               </div>
+                              {(sig.submission_score ?? 0) >= 0.9999 && (
+                                <div className="mt-1">
+                                  {sig.craft_verified ? (
+                                    <Badge
+                                      bg="success-subtle"
+                                      text="success"
+                                      style={{ fontSize: '0.66rem' }}
+                                      title="واجد شرایط نشان VS Code و تاج‌های بالای سوال"
+                                    >
+                                      تأیید VS Code
+                                    </Badge>
+                                  ) : (
+                                    <Badge
+                                      bg={
+                                        sig.craft_ineligible_reason === 'syllabus_violation'
+                                          ? 'warning'
+                                          : 'secondary'
+                                      }
+                                      text={
+                                        sig.craft_ineligible_reason === 'syllabus_violation'
+                                          ? 'dark'
+                                          : undefined
+                                      }
+                                      style={{ fontSize: '0.66rem' }}
+                                      title="نشان VS Code و تاج‌های بالای سوال برای این ارسال فعال نشد"
+                                    >
+                                      {formatCraftReasonForStaff(sig.craft_ineligible_reason)}
+                                    </Badge>
+                                  )}
+                                </div>
+                              )}
                             </td>
                             <td>
                               <div
@@ -4951,9 +5015,25 @@ export function InstructorAssessmentIntegrity({
               type="switch"
               id="settings-is-baseline"
               label="تنظیم این تکلیف به عنوان لنگر تمرین کلاسی حضوری (Baseline)"
-              className="small mb-3"
+              className="small mb-2"
               checked={isBaseline}
               onChange={(e) => setIsBaseline(e.target.checked)}
+            />
+            <Form.Check
+              type="switch"
+              id="settings-auto-analysis"
+              label="تحلیل خودکار اصالت برای این تکلیف فعال باشد (بعد از ارسال‌ها و پس از مهلت)"
+              className="small mb-2"
+              checked={autoAnalysisEnabled}
+              onChange={(e) => setAutoAnalysisEnabled(e.target.checked)}
+            />
+            <Form.Check
+              type="switch"
+              id="settings-require-craft-crowns"
+              label="شرط نشان کدنویسی در VS Code + رعایت سیلابس برای تاج‌های بالای سوال و First Blood"
+              className="small mb-3"
+              checked={requireVerifiedCraftForCrowns}
+              onChange={(e) => setRequireVerifiedCraftForCrowns(e.target.checked)}
             />
 
             <div className="mb-3 p-2 bg-body-tertiary rounded border">
@@ -5420,6 +5500,31 @@ export function InstructorAssessmentIntegrity({
                                 <div>
                                   <code className="fw-semibold">{sig.qid}</code>{' '}
                                   <RiskBadge score={sig.risk_score} />
+                                  {(sig.submission_score ?? 0) >= 0.9999 && (
+                                    <>
+                                      {' '}
+                                      {sig.craft_verified ? (
+                                        <Badge bg="success-subtle" text="success">
+                                          تأیید VS Code
+                                        </Badge>
+                                      ) : (
+                                        <Badge
+                                          bg={
+                                            sig.craft_ineligible_reason === 'syllabus_violation'
+                                              ? 'warning'
+                                              : 'secondary'
+                                          }
+                                          text={
+                                            sig.craft_ineligible_reason === 'syllabus_violation'
+                                              ? 'dark'
+                                              : undefined
+                                          }
+                                        >
+                                          {formatCraftReasonForStaff(sig.craft_ineligible_reason)}
+                                        </Badge>
+                                      )}
+                                    </>
+                                  )}
                                 </div>
                                 <Badge
                                   bg={reviewMeta.bg}

@@ -41,7 +41,7 @@ import {
 import {
   getCourseEfficiencyBundle,
   getQuestionEfficiencyComparison,
-  isUserQuestionVerifiedCraft,
+  getUserQuestionCraftStatus,
 } from '../../lib/submission-efficiency.js';
 import { getCanonicalHost } from '../../lib/url.js';
 import { getAssessmentIntegrityPreset } from '../../lib/workspace-integrity.js';
@@ -615,7 +615,6 @@ router.get(
       questionStatsMap,
       gamificationProfile,
       efficiencyComparison,
-      isVerifiedCraft,
       instanceKudos,
       spotlightSolutions,
       integrityPreset,
@@ -642,14 +641,6 @@ router.get(
             userId: res.locals.user.id,
           }).catch(() => null)
         : Promise.resolve(null),
-      isHomework && isExternalCodingQuestion && isCurrentQuestionSolved
-        ? isUserQuestionVerifiedCraft({
-            assessmentId: res.locals.assessment.id,
-            assessmentQuestionId: res.locals.assessment_question.id,
-            questionId: res.locals.question.id,
-            userId: res.locals.user.id,
-          }).catch(() => false)
-        : Promise.resolve(false),
       taKudosEnabled
         ? getInstanceQuestionKudos({
             courseInstanceId: res.locals.course_instance.id,
@@ -688,6 +679,17 @@ router.get(
           ),
         )
       : [];
+
+    const craftStatus =
+      isHomework && isExternalCodingQuestion && isCurrentQuestionSolved
+        ? await getUserQuestionCraftStatus({
+            assessmentId: res.locals.assessment.id,
+            assessmentQuestionId: res.locals.assessment_question.id,
+            questionId: res.locals.question.id,
+            userId: res.locals.user.id,
+            syllabusWarnings,
+          }).catch(() => null)
+        : null;
 
     const questionStat = questionStatsMap?.get(res.locals.assessment_question.id) ?? null;
     const isAssessmentCompleted =
@@ -766,13 +768,16 @@ router.get(
         firstBloodOwner: gamificationProfile
           ? (gamificationProfile.firstBloodByAqId[res.locals.assessment_question.id] ?? null)
           : null,
+        isFirstBloodPending: Boolean(
+          gamificationProfile?.firstBloodPendingAqIds[res.locals.assessment_question.id],
+        ),
         showFirstBloodBadge: isHomework && achievementsEnabled,
         nextUnlock:
           isHomework && achievementsEnabled && gamificationProfile
             ? gamificationProfile.nextUnlock
             : null,
         efficiencyComparison,
-        isVerifiedCraft,
+        craftStatus,
         efficiencyCrowns:
           efficiencyBundle?.crownsByAqId[res.locals.assessment_question.id] ?? null,
         instanceKudos,
