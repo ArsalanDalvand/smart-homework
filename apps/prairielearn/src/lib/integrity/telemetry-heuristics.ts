@@ -409,9 +409,9 @@ export function verifyPasteEventsAgainstSnapshots(
   // Cluster pastes within 45s so chunked external pastes are checked against combined snapshot evolution.
   const clusters: PasteEventForVerification[][] = [];
   for (const ev of editorPastes) {
-    const prevCluster: PasteEventForVerification[] | undefined = clusters[clusters.length - 1];
+    const prevCluster = clusters.at(-1);
     if (
-      prevCluster != null &&
+      prevCluster !== undefined &&
       ev.createdAtMs - prevCluster[prevCluster.length - 1].createdAtMs <= 45_000
     ) {
       prevCluster.push(ev);

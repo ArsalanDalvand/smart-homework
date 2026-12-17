@@ -6096,7 +6096,7 @@ export function InstructorAssessmentIntegrity({
                     pairsByQuestionUser.get(
                       `${replaySignal.question_id}:${replaySignal.user_id}`,
                     ) ?? [];
-                  const topPeer: StaffMatchedPeerInput | undefined = peers[0];
+                  const topPeer = peers.at(0);
                   return (
                     <>
                       {topPeer && (
