@@ -39,6 +39,7 @@ export interface CraftEligibilityInput {
   syllabusViolationCount: number;
   scoringPreset: string;
   codeLength: number;
+  activeCodeLen?: number;
   netCodeGrowth: number;
   codeLines: number;
   totalTyped: number;
@@ -101,14 +102,23 @@ export function evaluateVerifiedCraftEligibility(
   }
 
   if (input.scoringPreset !== 'local_ide_allowed') {
-    // Measure against net authored growth so instructor starter comments never inflate typing quotas.
-    const authoredLen =
-      input.netCodeGrowth > 0 ? input.netCodeGrowth : Math.max(0, input.codeLength);
+    // Measure against net authored or active code length so deleting starter comments never zeros quotas.
+    const authoredLen = Math.max(
+      input.netCodeGrowth,
+      input.activeCodeLen ?? 0,
+      input.netCodeGrowth === 0 ? Math.max(0, input.codeLength) : 0,
+    );
 
     const maxPaste = Math.max(40, Math.round(Math.max(authoredLen, input.totalTyped) * 0.3));
+    const trivialCleanPaste =
+      input.maxSinglePaste < 45 &&
+      (input.prePassMaxNovelJump ?? 0) < 60 &&
+      (input.familyScores?.process ?? 0) === 0 &&
+      input.totalPasted <= 65;
     const pasteFlagged =
       input.postPassNovelDump === true ||
       (!input.selfCopyVerifiedClean &&
+        !trivialCleanPaste &&
         (input.totalPasted > maxPaste ||
           input.maxSinglePaste >= 60 ||
           (input.maxBurstPaste60s ?? 0) >= 100));

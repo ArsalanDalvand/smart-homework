@@ -106,9 +106,11 @@ function HallOfFameCard({
     <div className="sh-hof-card">
       <div className="d-flex align-items-center gap-2 mb-1">
         <i className={`${iconClass} text-body-secondary`} aria-hidden="true" />
-        <span className="fw-bold small text-body sh-en-term">{title}</span>
+        <span className="fw-bold small text-body" dir="rtl">
+          {title}
+        </span>
       </div>
-      <div className="text-body-secondary mb-2" style={{ fontSize: '0.73rem' }}>
+      <div className="text-body-secondary mb-2" style={{ fontSize: '0.73rem' }} dir="rtl">
         {subtitle}
       </div>
       {entries.length === 0 ? (
@@ -127,7 +129,10 @@ function HallOfFameCard({
                   userId={entry.userId}
                 />
               </span>
-              <span className="badge bg-body-tertiary text-body border flex-shrink-0 sh-tabular">
+              <span
+                className="badge bg-body-tertiary text-body border flex-shrink-0 sh-tabular"
+                dir="rtl"
+              >
                 {entry.metricLabel}
               </span>
             </div>
@@ -785,8 +790,8 @@ export function StudentLeaderboard({
                     entries={cohortBundle.hallOfFame.verifiedCrafters}
                     iconClass="bi bi-patch-check"
                     showCodingPassport={showCodingPassport}
-                    subtitle="بیشترین حل خودکار در VS Code و تحسین TA"
-                    title="کدنویسی در VS Code"
+                    subtitle={'بیشترین حل خودکار در \u2066VS Code\u2069 و تحسین \u2066TA\u2069'}
+                    title={'کدنویسی در \u2066VS Code\u2069'}
                   />
                 </div>
               </section>

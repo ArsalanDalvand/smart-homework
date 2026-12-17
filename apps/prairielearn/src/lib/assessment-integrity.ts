@@ -47,6 +47,7 @@ import {
   analyzeStructuralProcess,
   computeAppendOnlyRatio,
   evaluateLinearTranscription,
+  extractActiveCodeLines,
   verifyPasteEventsAgainstSnapshots,
 } from './integrity/telemetry-heuristics.js';
 import { decodeUserWatermarks } from './integrity/watermark.js';
@@ -1266,11 +1267,16 @@ async function executeAssessmentIntegrityRun({
   const activeSolveBySubId = new Map<string, number | null>();
   const cohortActiveStatsByQuestion = new Map<
     string,
-    ReturnType<typeof computeActiveSolveBaselineStats>
+    ReturnType<typeof computeActiveSolveBaselineStats> & {
+      medianTypedChars: number;
+      medianSnapshots: number;
+    }
   >();
 
   for (const [questionId, qSubs] of byQuestion.entries()) {
     const passedActiveSecs: number[] = [];
+    const passedTypedChars: number[] = [];
+    const passedSnapshots: number[] = [];
     for (const sub of qSubs) {
       const tel = telemetryByVariant.get(sub.variant_id);
       let activeSec: number | null = null;
@@ -1294,8 +1300,19 @@ async function executeAssessmentIntegrityRun({
       if ((sub.score ?? 0) >= 1 && activeSec != null && activeSec > 0) {
         passedActiveSecs.push(activeSec);
       }
+      if ((sub.score ?? 0) >= 1 && tel && tel.snapshot_count > 0) {
+        passedTypedChars.push(tel.total_typed_chars);
+        passedSnapshots.push(tel.snapshot_count);
+      }
     }
-    cohortActiveStatsByQuestion.set(questionId, computeActiveSolveBaselineStats(passedActiveSecs));
+    const timeStats = computeActiveSolveBaselineStats(passedActiveSecs);
+    const typedStats = computeActiveSolveBaselineStats(passedTypedChars);
+    const snapStats = computeActiveSolveBaselineStats(passedSnapshots);
+    cohortActiveStatsByQuestion.set(questionId, {
+      ...timeStats,
+      medianTypedChars: typedStats.median,
+      medianSnapshots: snapStats.median,
+    });
   }
 
   const analyzerQuestions = [];
@@ -1594,6 +1611,11 @@ async function executeAssessmentIntegrityRun({
 
     const pyFiles = extractedFilesBySubId.get(sub.submission_id) ?? [];
     const codeLen = pyFiles.reduce((sum, f) => sum + f.code.length, 0);
+    const activeCodeLen = pyFiles.reduce(
+      (sum, f) =>
+        sum + extractActiveCodeLines(f.code).reduce((lineSum, ln) => lineSum + ln.length, 0),
+      0,
+    );
     const starterCharCount = starterCharCountByQuestion.get(sub.question_id) ?? 0;
 
     const { netCodeGrowth, unexplainedChars, telemetryMissing } = computeUnexplainedChars({
@@ -1638,6 +1660,8 @@ async function executeAssessmentIntegrityRun({
       median: 0,
       p10: 0,
       mad: 0,
+      medianTypedChars: 0,
+      medianSnapshots: 0,
     };
 
     const effectiveDisallowed = resolveEffectiveDisallowedConstructs(
@@ -1691,6 +1715,7 @@ async function executeAssessmentIntegrityRun({
       stylometry,
       canarySim,
       codeLen,
+      activeCodeLen,
       starterCharCount,
       netCodeGrowth,
       unexplainedChars,
@@ -1877,6 +1902,7 @@ async function executeAssessmentIntegrityRun({
       stylometry,
       canarySim,
       codeLen,
+      activeCodeLen,
       starterCharCount,
       netCodeGrowth,
       unexplainedChars,
@@ -1905,6 +1931,7 @@ async function executeAssessmentIntegrityRun({
       submissionScore: sub.score,
       numberAttempts: sub.number_attempts,
       codeLen,
+      activeCodeLen,
       netCodeGrowth,
       unexplainedChars,
       telemetryMissing,
@@ -1988,6 +2015,7 @@ async function executeAssessmentIntegrityRun({
       syllabusViolationCount: syllabusViolations.length,
       scoringPreset,
       codeLength: codeLen,
+      activeCodeLen,
       netCodeGrowth,
       codeLines: stylometry.code_lines,
       totalTyped,

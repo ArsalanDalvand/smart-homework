@@ -405,4 +405,107 @@ describe('computeStudentIntegrityScore', () => {
     );
     expect(selfReclassified.axes.find((a) => a.key === 'telemetry_align')?.score).toBe(100);
   });
+
+  it('scores cohort-relative timing (with activeCodeLen fallback) and linear zero-debug outliers on medium/long problems while aligning axes', () => {
+    const fastShortCommentDeleted = computeStudentIntegrityScore(
+      makeBaseInput({
+        passed: true,
+        codeLen: 140,
+        activeCodeLen: 140,
+        netCodeGrowth: 0,
+        activeSolveSeconds: 210,
+        cohortSolveStats: {
+          count: 20,
+          median: 975,
+          p10: 270,
+          mad: 180,
+          medianTypedChars: 437,
+          medianSnapshots: 44,
+        },
+      }),
+    );
+    expect(fastShortCommentDeleted.factors.some((f) => f.code === 'ultra_fast_active')).toBe(true);
+
+    const mediumLinearOutlier = computeStudentIntegrityScore(
+      makeBaseInput({
+        passed: true,
+        codeLen: 220,
+        activeCodeLen: 220,
+        netCodeGrowth: 220,
+        codeLines: 12,
+        totalTyped: 193,
+        totalPasted: 0,
+        snapshotCount: 16,
+        appendOnlyRatio: 1,
+        appendOnlyTransitions: 8,
+        structuralBacktracks: 0,
+        majorDeletes: 0,
+        totalUndos: 0,
+        terminalRuns: 0,
+        numberAttempts: 1,
+        activeSolveSeconds: 320,
+        questionMedianCodeLines: 12,
+        cohortSolveStats: {
+          count: 21,
+          median: 740,
+          p10: 220,
+          mad: 150,
+          medianTypedChars: 285,
+          medianSnapshots: 32,
+        },
+      }),
+    );
+    expect(
+      mediumLinearOutlier.factors.some((f) => f.code === 'cohort_linear_process_anomaly'),
+    ).toBe(true);
+
+    const shortFourLineClean = computeStudentIntegrityScore(
+      makeBaseInput({
+        passed: true,
+        codeLen: 117,
+        activeCodeLen: 117,
+        netCodeGrowth: 117,
+        codeLines: 4,
+        totalTyped: 110,
+        totalPasted: 0,
+        snapshotCount: 9,
+        appendOnlyRatio: 1,
+        appendOnlyTransitions: 5,
+        structuralBacktracks: 0,
+        majorDeletes: 0,
+        terminalRuns: 0,
+        numberAttempts: 1,
+        activeSolveSeconds: 182,
+        questionMedianCodeLines: 4,
+        cohortSolveStats: {
+          count: 24,
+          median: 343,
+          p10: 140,
+          mad: 90,
+          medianTypedChars: 168,
+          medianSnapshots: 16,
+        },
+      }),
+    );
+    expect(
+      shortFourLineClean.factors.some((f) => f.code === 'cohort_linear_process_anomaly'),
+    ).toBe(false);
+    expect(shortFourLineClean.axes.find((a) => a.key === 'debug_cycle')?.score).toBeGreaterThanOrEqual(
+      75,
+    );
+
+    const blindPaste = computeStudentIntegrityScore(
+      makeBaseInput({
+        passed: true,
+        totalTyped: 7,
+        totalPasted: 360,
+        maxSinglePaste: 360,
+        maxBurstPaste60s: 360,
+        netCodeGrowth: 334,
+        activeCodeLen: 334,
+        snapshotCount: 3,
+      }),
+    );
+    expect(blindPaste.axes.find((a) => a.key === 'incremental')?.score).toBeLessThanOrEqual(40);
+  });
 });

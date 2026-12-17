@@ -46,6 +46,8 @@ export interface ActiveSolveCohortStats {
   median: number;
   p10: number;
   mad: number;
+  medianTypedChars?: number;
+  medianSnapshots?: number;
 }
 
 export function computeActiveSolveBaselineStats(values: number[]): ActiveSolveCohortStats {
@@ -116,6 +118,7 @@ export interface StudentScoringInput {
   submissionScore: number | null;
   numberAttempts: number;
   codeLen: number;
+  activeCodeLen?: number;
   netCodeGrowth: number;
   unexplainedChars: number;
   telemetryMissing: boolean;
@@ -634,6 +637,46 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
     );
   }
 
+  const effectiveCodeLen = Math.max(input.netCodeGrowth, input.activeCodeLen ?? 0);
+  const medTyped = input.cohortSolveStats.medianTypedChars ?? 0;
+  const cohortNonTrivialQuestion =
+    input.cohortSolveStats.median >= 500 ||
+    (input.questionMedianCodeLines ?? 0) >= 10 ||
+    input.codeLines >= 10;
+  const cohortLinearAnomalyFlagged =
+    mult.processPaste > 0 &&
+    input.passed &&
+    linearEval.tier === 'none' &&
+    dataCoverage === 'full' &&
+    input.cohortSolveStats.count >= 8 &&
+    cohortNonTrivialQuestion &&
+    input.appendOnlyTransitions >= 3 &&
+    input.appendOnlyRatio >= 0.9 &&
+    (input.structuralBacktracks ?? 0) === 0 &&
+    (input.majorDeletes ?? 0) === 0 &&
+    input.totalUndos <= 1 &&
+    input.terminalRuns === 0 &&
+    input.numberAttempts <= 2 &&
+    ((input.activeSolveSeconds != null &&
+      input.activeSolveSeconds <= input.cohortSolveStats.median * 0.65) ||
+      (medTyped >= 180 && input.totalTyped <= medTyped * 0.72) ||
+      input.numberAttempts === 1);
+
+  if (cohortLinearAnomalyFlagged) {
+    const fastRelative =
+      input.activeSolveSeconds != null &&
+      input.cohortSolveStats.median > 0 &&
+      input.activeSolveSeconds <= input.cohortSolveStats.median * 0.4;
+    const medText = medTyped >= 50 ? ` در برابر میانه ${Math.round(medTyped)}` : '';
+    addFactor(
+      'process',
+      'cohort_linear_process_anomaly',
+      `فرآیند نگارش کاملاً خطی و کم‌دیباگ نسبت به کلاس (تایپ ${input.totalTyped}${medText}، بدون ترمینال و بدون عقب‌گرد — دو احتمال: رونویسی دستی یا نوشتن قبلی روی کاغذ/محیط دیگر)`,
+      (fastRelative ? 14 : 10) * mult.processPaste,
+      'medium',
+    );
+  }
+
   // 4. AI & Stylometry
   const healthyProcess =
     dataCoverage === 'full' &&
@@ -745,20 +788,23 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
     );
   }
 
-  // 5. Timing (Active solve velocity with P10/MAD and N >= 8 passed guard)
+  // 5. Timing (Active solve velocity with cohort-relative P10/median and N >= 8 passed guard)
   if (
     mult.timing > 0 &&
     input.passed &&
     input.activeSolveSeconds != null &&
     input.activeSolveSeconds > 0 &&
-    input.netCodeGrowth >= 100 &&
+    effectiveCodeLen >= 100 &&
     input.cohortSolveStats.count >= 8
   ) {
     const { p10, median } = input.cohortSolveStats;
-    const fastCeiling = Math.min(p10, median * 0.25);
-    const charsPerSec = input.netCodeGrowth / input.activeSolveSeconds;
+    const fastCeiling = Math.min(p10, median * 0.28);
+    const maxFastSec = Math.max(180, Math.min(360, Math.round(median * 0.3)));
+    const charsPerSec = effectiveCodeLen / input.activeSolveSeconds;
     const isUltraFast =
-      (input.activeSolveSeconds <= fastCeiling && input.activeSolveSeconds < 180) ||
+      (median >= 240 &&
+        input.activeSolveSeconds <= fastCeiling &&
+        input.activeSolveSeconds <= maxFastSec) ||
       (charsPerSec >= 6.0 && input.activeSolveSeconds < 90);
 
     if (isUltraFast) {
@@ -884,12 +930,22 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
           ? 95
           : input.snapshotCount * 25 + 15;
     details.push(`${input.snapshotCount} اسنپ‌شات`);
+    if (isNearTotalBlindPaste) {
+      base -= 60;
+      details.push('Paste تقریباً کامل کد بدون تایپ تدریجی (-۶۰)');
+    } else if ((input.prePassMaxNovelJump ?? 0) >= 180 && input.totalTyped < 150) {
+      base -= 30;
+      details.push('جهش ناگهانی کد جدید سمت سرور (-۳۰)');
+    }
     if (linearEval.tier === 'corroborated_transcription') {
       base -= 35;
       details.push('الگوی رونویسی خطی تاییدشده (-۳۵)');
     } else if (linearEval.tier === 'standalone_linear') {
       base -= 18;
       details.push('نگارش خطی بدون حذف ساختاری — دو احتمال (-۱۸)');
+    } else if (cohortLinearAnomalyFlagged) {
+      base -= 18;
+      details.push('نگارش کاملاً خطی و کم‌دیباگ نسبت به کلاس (-۱۸)');
     } else if (input.appendOnlyRatio >= 0.9 && input.appendOnlyTransitions >= 3) {
       base -= 10;
       details.push(`نسبت Append-Only ${Math.round(input.appendOnlyRatio * 100)}٪ (-۱۰)`);
@@ -926,6 +982,18 @@ export function computeStudentIntegrityScore(input: StudentScoringInput): Studen
     if (input.suspiciousCmds > 0) {
       base -= input.suspiciousCmds * 35;
       details.push(`${input.suspiciousCmds} دستور مشکوک (-${input.suspiciousCmds * 35})`);
+    }
+    if (
+      input.codeLines < 10 &&
+      effectiveCodeLen < 180 &&
+      input.passed &&
+      input.totalPasted < 40 &&
+      !isNearTotalBlindPaste &&
+      input.suspiciousCmds === 0 &&
+      base < 75
+    ) {
+      base = 75;
+      details.push('قبولی مستقیم روی سوال کوتاه (طبیعی)');
     }
     const score = Math.max(0, Math.min(100, base));
     axes.push({

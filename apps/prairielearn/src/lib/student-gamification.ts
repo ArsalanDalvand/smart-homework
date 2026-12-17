@@ -2100,7 +2100,7 @@ export async function getCohortGamificationBundle({
         craftCandidates.push({
           userId: row.user_id,
           displayName: row.display_name,
-          metricLabel: `${toPersianDigits(row.verified_craft_count)} حل VS Code · ${toPersianDigits(row.ta_kudos_count)} تحسین TA`,
+          metricLabel: `${toPersianDigits(row.verified_craft_count)} حل \u2066VS Code\u2069 · ${toPersianDigits(row.ta_kudos_count)} تحسین \u2066TA\u2069`,
           metricValue: craftScore,
         });
         craftLeaderboardRaw.push({

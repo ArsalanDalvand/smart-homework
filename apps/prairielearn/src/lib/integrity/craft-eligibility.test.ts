@@ -324,4 +324,24 @@ describe('craft-eligibility', () => {
     assert.equal(formatCraftReasonForStaff('corroborated_risk'), 'رد: ریسک ترکیبی');
     assert.equal(formatCraftReasonForStaff('process_risk'), 'رد: روند غیرطبیعی');
   });
+
+  it('uses activeCodeLen when starter comment deletion zeros netCodeGrowth and allows trivial self-line pastes cleanly', () => {
+    const res = evaluateVerifiedCraftEligibility(
+      baseValidInput({
+        codeLength: 136,
+        activeCodeLen: 136,
+        netCodeGrowth: 0,
+        codeLines: 4,
+        totalTyped: 77,
+        totalPasted: 56,
+        maxSinglePaste: 28,
+        maxBurstPaste60s: 56,
+        prePassMaxNovelJump: 31,
+        snapshotCount: 8,
+        activeSolveSeconds: 67,
+        familyScores: { process: 0, similarity: 15, ai_style: 0, timing: 0 },
+      }),
+    );
+    assert.deepEqual(res, { craftVerified: true, reasonCode: null });
+  });
 });

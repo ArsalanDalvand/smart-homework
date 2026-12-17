@@ -476,24 +476,31 @@ export function verifyPasteEventsAgainstSnapshots(
     }
 
     const searchStart = beforeIdx !== null ? beforeIdx + 1 : 0;
-    const candidateIndices: number[] = [];
+    // Compare against the immediate post-cluster snapshot so normal typing 30-45s later is not blamed on an earlier paste.
+    let targetAfterIdx: number | null = null;
     for (let k = searchStart; k < orderedSnapshots.length; k += 1) {
       const ts = orderedSnapshots[k].createdAtMs;
-      if (ts >= startMs - 2_000 && ts <= endMs + 45_000) {
-        candidateIndices.push(k);
-      } else if (ts > endMs + 45_000) {
+      if (ts >= endMs && ts <= endMs + 45_000) {
+        targetAfterIdx = k;
         break;
       }
+      if (ts > endMs + 45_000) break;
     }
 
-    if (candidateIndices.length === 0) {
+    if (targetAfterIdx === null) {
       for (let k = searchStart; k < orderedSnapshots.length; k += 1) {
         if (orderedSnapshots[k].createdAtMs <= endMs + 120_000) {
-          candidateIndices.push(k);
+          if (orderedSnapshots[k].createdAtMs >= startMs - 2_000) {
+            targetAfterIdx = k;
+          }
+          if (orderedSnapshots[k].createdAtMs >= endMs) break;
+        } else {
           break;
         }
       }
     }
+
+    const candidateIndices = targetAfterIdx !== null ? [targetAfterIdx] : [];
 
     if (candidateIndices.length === 0) {
       for (const ev of cluster) {

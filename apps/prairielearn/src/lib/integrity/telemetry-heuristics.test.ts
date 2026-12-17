@@ -352,4 +352,43 @@ describe('telemetry-heuristics', () => {
     assert.isAtLeast(proc.monotonicRatio, 0.88);
     assert.isTrue(proc.syntaxDebugMismatch);
   });
+
+  it('evaluates self-line duplicates against the immediate post-cluster snapshot without blaming later typing', () => {
+    const t0 = 1_765_749_000_000;
+    const snaps: SnapshotEntry[] = [
+      { content: '# راهنمای اولیه', createdAtMs: t0, isSubmit: false },
+      { content: 'name = input().capitalize()', createdAtMs: t0 + 20_000, isSubmit: false },
+      {
+        content: [
+          'name = input().capitalize()',
+          'last_name = input().capitalize()',
+          'major = input().capitalize()',
+          'print',
+        ].join('\n'),
+        createdAtMs: t0 + 45_000,
+        isSubmit: false,
+      },
+      {
+        content: [
+          'name = input().capitalize()',
+          'last_name = input().capitalize()',
+          'major = input().capitalize()',
+          'print(f"{last_name},{name[0]}")',
+        ].join('\n'),
+        createdAtMs: t0 + 70_000,
+        isSubmit: false,
+      },
+    ];
+    const res = verifyPasteEventsAgainstSnapshots(
+      snaps,
+      [
+        { id: 'p1', pastedChars: 28, createdAtMs: t0 + 29_000, sourceArea: 'other' },
+        { id: 'p2', pastedChars: 28, createdAtMs: t0 + 29_350, sourceArea: 'other' },
+      ],
+      t0 + 85_000,
+    );
+    assert.equal(res.verifiedPrePassTotalPasted, 0);
+    assert.equal(res.reclassifiedSelfPasteChars, 56);
+    assert.equal(res.verdicts[0]?.status, 'self_move_or_duplicate');
+  });
 });
