@@ -1927,6 +1927,14 @@ FROM
 ORDER BY
   hc.hour_bucket ASC;
 
+-- BLOCK delete_other_submission_kudos_type
+DELETE FROM student_submission_kudos AS k USING assessments AS a
+WHERE
+  k.submission_id = $submission_id
+  AND k.kudos_type <> $kudos_type
+  AND a.id = $assessment_id
+  AND k.course_instance_id = a.course_instance_id;
+
 -- BLOCK insert_clean_code_kudos
 INSERT INTO
   student_submission_kudos (
@@ -1944,7 +1952,7 @@ SELECT
   iq.assessment_question_id,
   ai.user_id,
   $awarded_by_user_id,
-  'clean_code',
+  $kudos_type,
   $note
 FROM
   submissions AS s
@@ -1964,7 +1972,6 @@ SET
 DELETE FROM student_submission_kudos AS k USING assessments AS a
 WHERE
   k.submission_id = $submission_id
-  AND k.kudos_type = 'clean_code'
   AND a.id = $assessment_id
   AND k.course_instance_id = a.course_instance_id
 RETURNING
@@ -1974,6 +1981,7 @@ RETURNING
 SELECT
   k.submission_id::text,
   k.student_user_id::text,
+  k.kudos_type,
   k.note,
   k.created_at,
   COALESCE(NULLIF(BTRIM(u.name), ''), split_part(u.uid, '@', 1)) AS awarded_by_name
@@ -1985,8 +1993,7 @@ FROM
   JOIN assessment_instances AS ai ON (ai.id = iq.assessment_instance_id)
   LEFT JOIN users AS u ON (u.id = k.awarded_by_user_id)
 WHERE
-  ai.assessment_id = $assessment_id
-  AND k.kudos_type = 'clean_code';
+  ai.assessment_id = $assessment_id;
 
 -- BLOCK select_student_stylometry_history
 WITH

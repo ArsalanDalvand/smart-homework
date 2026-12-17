@@ -1687,6 +1687,30 @@ export function InstructorAssessmentIntegrity({
     useState<AssessmentCleanCodeKudosRow[]>(initialAwardedKudos);
   const awardedKudosMap = new Map(awardedKudosList.map((k) => [k.submission_id, k]));
   const [awardingKudosId, setAwardingKudosId] = useState<string | null>(null);
+  const [kudosModalTarget, setKudosModalTarget] = useState<{
+    submissionId: string;
+    studentName: string;
+    qid: string;
+    isEdit: boolean;
+  } | null>(null);
+  const [kudosModalType, setKudosModalType] = useState<'clean_code' | 'creative_solution'>(
+    'clean_code',
+  );
+  const [kudosModalNote, setKudosModalNote] = useState('');
+  const [kudosModalError, setKudosModalError] = useState<string | null>(null);
+
+  const openKudosModal = (
+    params: { submissionId: string; studentName: string; qid: string },
+    existingKudos?: AssessmentCleanCodeKudosRow,
+  ) => {
+    setKudosModalTarget({
+      ...params,
+      isEdit: Boolean(existingKudos),
+    });
+    setKudosModalType(existingKudos?.kudos_type ?? 'clean_code');
+    setKudosModalNote(existingKudos?.note ?? '');
+    setKudosModalError(null);
+  };
 
   // Watermark Decoder state
   const [watermarkText, setWatermarkText] = useState('');
@@ -2353,9 +2377,18 @@ export function InstructorAssessmentIntegrity({
     }
   };
 
-  const handleAwardKudos = async (submissionId: string, customNote?: string) => {
+  const handleAwardKudos = async (
+    submissionId: string,
+    kudosType: 'clean_code' | 'creative_solution',
+    customNote: string,
+  ) => {
+    const noteText = customNote.trim();
+    if (noteText.length < 3) {
+      setKudosModalError('لطفاً دلیل دقیق تحسین (حداقل ۳ کاراکتر) را بنویسید.');
+      return;
+    }
+    setKudosModalError(null);
     setAwardingKudosId(submissionId);
-    const noteText = (customNote ?? '').trim() || 'کدنویسی اصیل و تمیز';
     try {
       const res = await fetch(baseUrl, {
         method: 'POST',
@@ -2367,22 +2400,35 @@ export function InstructorAssessmentIntegrity({
           __action: 'award_kudos',
           __csrf_token: csrfToken,
           submission_id: submissionId,
+          kudos_type: kudosType,
           note: noteText,
         }),
       });
-      if (res.ok) {
+      const payload = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        kudos_type?: 'clean_code' | 'creative_solution';
+        note?: string;
+        awarded_by_name?: string | null;
+        created_at?: string;
+      } | null;
+      if (res.ok && payload?.ok) {
         const sig = studentSignals.find((s) => s.submission_id === submissionId);
         setAwardedKudosList((prev) => [
           {
             submission_id: submissionId,
             student_user_id: sig?.user_id ?? '',
-            note: noteText,
-            awarded_by_name: null,
-            created_at: new Date().toISOString(),
+            kudos_type: payload.kudos_type ?? kudosType,
+            note: payload.note ?? noteText,
+            awarded_by_name: payload.awarded_by_name ?? null,
+            created_at: payload.created_at ?? new Date().toISOString(),
           },
           ...prev.filter((k) => k.submission_id !== submissionId),
         ]);
-        setActionToast({ variant: 'success', text: 'نشان تشویق کد اصیل ثبت شد.' });
+        setKudosModalTarget(null);
+        setActionToast({ variant: 'success', text: 'نشان تحسین و دلیل آن ثبت شد.' });
+      } else {
+        setKudosModalError(payload?.error ?? 'خطا در ثبت نشان تحسین.');
       }
     } finally {
       setAwardingKudosId(null);
@@ -3298,16 +3344,32 @@ export function InstructorAssessmentIntegrity({
                                   const submissionId = sig.submission_id;
                                   if (!submissionId) return null;
                                   const kudosEntry = awardedKudosMap.get(submissionId);
+                                  const targetMeta = {
+                                    submissionId,
+                                    studentName: formatStudentName(
+                                      sig.user_id,
+                                      sig.user_name,
+                                      sig.uid,
+                                    ),
+                                    qid: sig.qid,
+                                  };
                                   if (kudosEntry) {
+                                    const kudosTypeLabel =
+                                      kudosEntry.kudos_type === 'creative_solution'
+                                        ? 'راه‌حل خلاقانه'
+                                        : 'کد تمیز و خوانا';
                                     return (
                                       <span className="d-inline-flex align-items-center gap-1">
                                         <OverlayTrigger
                                           placement="top"
                                           popover={{
-                                            header: 'تشویق کد اصیل',
+                                            header: kudosTypeLabel,
                                             body: (
                                               <div className="small">
-                                                <div>{kudosEntry.note || 'کدنویسی اصیل و تمیز'}</div>
+                                                <div>
+                                                  <strong>دلیل:</strong>{' '}
+                                                  {kudosEntry.note || 'ثبت‌نشده'}
+                                                </div>
                                                 {kudosEntry.awarded_by_name && (
                                                   <div className="text-muted mt-1">
                                                     ثبت‌کننده: {kudosEntry.awarded_by_name}
@@ -3322,22 +3384,37 @@ export function InstructorAssessmentIntegrity({
                                             bg="success"
                                             className="py-1 px-2"
                                             style={{ cursor: 'pointer' }}
+                                            onClick={() => {
+                                              if (canEdit) openKudosModal(targetMeta, kudosEntry);
+                                            }}
                                           >
                                             <i className="bi bi-award me-1" aria-hidden="true" />
-                                            تشویق شد
+                                            تحسین شد
                                           </Badge>
                                         </OverlayTrigger>
                                         {canEdit && (
-                                          <Button
-                                            size="sm"
-                                            variant="outline-danger"
-                                            className="py-0 px-1"
-                                            title="لغو تشویق"
-                                            disabled={awardingKudosId === submissionId}
-                                            onClick={() => void handleRevokeKudos(submissionId)}
-                                          >
-                                            <i className="bi bi-x" aria-hidden="true" />
-                                          </Button>
+                                          <>
+                                            <Button
+                                              size="sm"
+                                              variant="outline-secondary"
+                                              className="py-0 px-1"
+                                              title="ویرایش دلیل تحسین"
+                                              disabled={awardingKudosId === submissionId}
+                                              onClick={() => openKudosModal(targetMeta, kudosEntry)}
+                                            >
+                                              <i className="bi bi-pencil" aria-hidden="true" />
+                                            </Button>
+                                            <Button
+                                              size="sm"
+                                              variant="outline-danger"
+                                              className="py-0 px-1"
+                                              title="لغو تحسین"
+                                              disabled={awardingKudosId === submissionId}
+                                              onClick={() => void handleRevokeKudos(submissionId)}
+                                            >
+                                              <i className="bi bi-x" aria-hidden="true" />
+                                            </Button>
+                                          </>
                                         )}
                                       </span>
                                     );
@@ -3351,10 +3428,10 @@ export function InstructorAssessmentIntegrity({
                                         size="sm"
                                         variant="outline-success"
                                         disabled={awardingKudosId === submissionId}
-                                        onClick={() => void handleAwardKudos(submissionId)}
+                                        onClick={() => openKudosModal(targetMeta)}
                                       >
                                         <i className="bi bi-award me-1" aria-hidden="true" />
-                                        تشویق
+                                        تحسین
                                       </Button>
                                     );
                                   }
@@ -5407,22 +5484,47 @@ export function InstructorAssessmentIntegrity({
                                 {canEdit &&
                                   sig.submission_id &&
                                   (kudosEntry ? (
-                                    <Button
-                                      size="sm"
-                                      variant="outline-danger"
-                                      disabled={awardingKudosId === sig.submission_id}
-                                      onClick={() => void handleRevokeKudos(sig.submission_id!)}
-                                    >
-                                      لغو تشویق
-                                    </Button>
+                                    <>
+                                      <Button
+                                        size="sm"
+                                        variant="outline-secondary"
+                                        disabled={awardingKudosId === sig.submission_id}
+                                        onClick={() =>
+                                          openKudosModal(
+                                            {
+                                              submissionId: sig.submission_id!,
+                                              studentName: displayName,
+                                              qid: sig.qid,
+                                            },
+                                            kudosEntry,
+                                          )
+                                        }
+                                      >
+                                        ویرایش تحسین
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        variant="outline-danger"
+                                        disabled={awardingKudosId === sig.submission_id}
+                                        onClick={() => void handleRevokeKudos(sig.submission_id!)}
+                                      >
+                                        لغو تحسین
+                                      </Button>
+                                    </>
                                   ) : (
                                     <Button
                                       size="sm"
                                       variant="outline-success"
                                       disabled={awardingKudosId === sig.submission_id}
-                                      onClick={() => void handleAwardKudos(sig.submission_id!)}
+                                      onClick={() =>
+                                        openKudosModal({
+                                          submissionId: sig.submission_id!,
+                                          studentName: displayName,
+                                          qid: sig.qid,
+                                        })
+                                      }
                                     >
-                                      تشویق کد اصیل
+                                      تحسین کد اصیل
                                     </Button>
                                   ))}
                               </div>
@@ -5467,6 +5569,121 @@ export function InstructorAssessmentIntegrity({
             );
           })}
       </Offcanvas>
+
+      {/* TA Kudos Modal */}
+      <Modal show={kudosModalTarget !== null} centered onHide={() => setKudosModalTarget(null)}>
+        <Modal.Header closeButton>
+          <Modal.Title as="h2" className="h5">
+            {kudosModalTarget?.isEdit ? 'ویرایش تحسین TA' : 'ثبت تحسین TA'}
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body>
+          {kudosModalTarget && (
+            <>
+              <div className="mb-3 small text-muted">
+                دانشجو: <strong className="text-body">{kudosModalTarget.studentName}</strong> — سوال{' '}
+                <code>{kudosModalTarget.qid}</code>
+              </div>
+
+              <Form.Group className="mb-3" controlId="integrity-kudos-type">
+                <Form.Label className="fw-semibold">دسته‌بندی تحسین</Form.Label>
+                <Form.Select
+                  size="sm"
+                  value={kudosModalType}
+                  onChange={(e) =>
+                    setKudosModalType(e.target.value as 'clean_code' | 'creative_solution')
+                  }
+                >
+                  <option value="clean_code">کد تمیز و خوانا</option>
+                  <option value="creative_solution">راه‌حل خلاقانه</option>
+                </Form.Select>
+              </Form.Group>
+
+              <div className="mb-2">
+                <div className="small text-muted mb-1">دلایل آماده (کلیک برای افزودن):</div>
+                <div className="d-flex flex-wrap gap-1">
+                  {[
+                    'نام‌گذاری واضح متغیرها و خوانایی بالا',
+                    'ساختار منظم بدون شرط‌های اضافی',
+                    'مدیریت دقیق حالت‌های مرزی',
+                    'راه‌حل کوتاه و خلاقانه',
+                  ].map((preset) => (
+                    <Button
+                      key={preset}
+                      type="button"
+                      size="sm"
+                      variant="outline-secondary"
+                      className="py-0 px-2"
+                      onClick={() =>
+                        setKudosModalNote((prev) =>
+                          prev.trim() ? `${prev.trim()}؛ ${preset}` : preset,
+                        )
+                      }
+                    >
+                      + {preset}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              <Form.Group className="mb-3" controlId="integrity-kudos-note">
+                <Form.Label className="fw-semibold">
+                  دلیل دقیق تحسین <span className="text-danger">*</span>
+                </Form.Label>
+                <Form.Control
+                  as="textarea"
+                  rows={3}
+                  maxLength={300}
+                  value={kudosModalNote}
+                  placeholder="دقیقاً بنویسید به چه دلیل این کد را تحسین می‌کنید..."
+                  onChange={(e) => {
+                    setKudosModalNote(e.target.value);
+                    if (kudosModalError) setKudosModalError(null);
+                  }}
+                />
+                <div className="d-flex justify-content-between small text-muted mt-1">
+                  <span>نام شما و این دلیل برای دانشجو نمایش داده می‌شود.</span>
+                  <span>{kudosModalNote.length} / ۳۰۰</span>
+                </div>
+              </Form.Group>
+
+              <Alert variant="info" className="small py-2 mb-0">
+                کد دانشجو تا پیش از پایان مهلت تکلیف به هیچ دانشجویی نمایش داده نخواهد شد.
+              </Alert>
+
+              {kudosModalError && (
+                <Alert variant="danger" className="small py-2 mt-2 mb-0">
+                  {kudosModalError}
+                </Alert>
+              )}
+            </>
+          )}
+        </Modal.Body>
+        <Modal.Footer>
+          <Button variant="secondary" size="sm" onClick={() => setKudosModalTarget(null)}>
+            انصراف
+          </Button>
+          <Button
+            variant="success"
+            size="sm"
+            disabled={
+              !kudosModalTarget ||
+              kudosModalNote.trim().length < 3 ||
+              awardingKudosId === kudosModalTarget.submissionId
+            }
+            onClick={() => {
+              if (!kudosModalTarget) return;
+              void handleAwardKudos(
+                kudosModalTarget.submissionId,
+                kudosModalType,
+                kudosModalNote,
+              );
+            }}
+          >
+            {awardingKudosId === kudosModalTarget?.submissionId ? 'در حال ثبت...' : 'ثبت تحسین'}
+          </Button>
+        </Modal.Footer>
+      </Modal>
     </div>
   );
 }

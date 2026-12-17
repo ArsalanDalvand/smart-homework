@@ -34,6 +34,7 @@ import {
   awardTaKudos,
   getCommunitySpotlightSolutions,
   getInstanceQuestionKudos,
+  isAssessmentDeadlinePassed,
   revokeTaKudos,
   setSpotlightOptIn,
 } from '../../lib/student-phase3.js';
@@ -239,7 +240,7 @@ async function validateAndProcessSubmission(req: Request, res: Response) {
 const AwardKudosBodySchema = z.object({
   submission_id: IdSchema,
   kudos_type: z.enum(['clean_code', 'creative_solution']),
-  note: z.string().max(180).optional(),
+  note: z.string().trim().min(3).max(300),
 });
 
 const RevokeKudosBodySchema = z.object({
@@ -583,10 +584,9 @@ router.get(
       await invalidateStudentGamificationCache(res.locals.course_instance.id, res.locals.user.id);
     }
 
-    const canSeeSpotlight =
-      isCurrentQuestionSolved ||
-      !res.locals.authz_result.active ||
-      Boolean(res.locals.authz_data.has_course_instance_permission_view);
+    const assessmentDeadlinePassed = taKudosEnabled
+      ? await isAssessmentDeadlinePassed(res.locals.assessment.id).catch(() => false)
+      : false;
 
     const hasInlineFileEditor = Boolean(renderState.questionHtml.includes('file-editor-'));
     const showFileEditorIntegrityNotice =
@@ -656,7 +656,7 @@ router.get(
             instanceQuestionId: res.locals.instance_question.id,
           }).catch(() => [])
         : Promise.resolve([]),
-      taKudosEnabled && canSeeSpotlight
+      taKudosEnabled && assessmentDeadlinePassed
         ? getCommunitySpotlightSolutions({
             courseInstanceId: res.locals.course_instance.id,
             assessmentQuestionId: res.locals.assessment_question.id,
@@ -777,6 +777,7 @@ router.get(
           efficiencyBundle?.crownsByAqId[res.locals.assessment_question.id] ?? null,
         instanceKudos,
         spotlightSolutions,
+        assessmentDeadlinePassed,
         canAwardKudos:
           taKudosEnabled &&
           Boolean(res.locals.authz_data.has_course_instance_permission_view) &&

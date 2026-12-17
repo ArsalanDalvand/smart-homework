@@ -246,6 +246,36 @@ ORDER BY
   k.created_at DESC,
   k.id DESC;
 
+-- BLOCK select_assessment_deadline_passed
+WITH
+  deadlines AS (
+    SELECT
+      COALESCE(ld.date, aacr.date_control_due_date) AS dt
+    FROM
+      assessment_access_control_rules AS aacr
+      LEFT JOIN assessment_access_control_late_deadlines AS ld ON ld.assessment_access_control_rule_id = aacr.id
+    WHERE
+      aacr.assessment_id = $assessment_id
+      AND aacr.target_type = 'none'
+      AND COALESCE(ld.date, aacr.date_control_due_date) IS NOT NULL
+    UNION ALL
+    SELECT
+      aar.end_date AS dt
+    FROM
+      assessment_access_rules AS aar
+    WHERE
+      aar.assessment_id = $assessment_id
+      AND aar.end_date IS NOT NULL
+  )
+SELECT
+  COALESCE(
+    MAX(dt) IS NOT NULL
+    AND MAX(dt) <= CURRENT_TIMESTAMP,
+    FALSE
+  ) AS deadline_passed
+FROM
+  deadlines;
+
 -- BLOCK select_community_spotlight_solutions
 SELECT
   k.id::text AS kudos_id,
@@ -255,16 +285,50 @@ SELECT
     NULLIF(BTRIM(u.name), ''),
     split_part(u.uid, '@', 1)
   ) AS student_display_name,
+  COALESCE(
+    NULLIF(BTRIM(awarder.name), ''),
+    split_part(awarder.uid, '@', 1)
+  ) AS awarder_display_name,
   (s.submitted_answer -> '_files') AS submitted_files
 FROM
   student_submission_kudos AS k
+  JOIN assessment_questions AS aq ON aq.id = k.assessment_question_id
   JOIN submissions AS s ON s.id = k.submission_id
   JOIN users AS u ON u.id = k.student_user_id
+  JOIN users AS awarder ON awarder.id = k.awarded_by_user_id
 WHERE
   k.course_instance_id = $course_instance_id
   AND k.assessment_question_id = $assessment_question_id
   AND k.student_spotlight_opt_in IS TRUE
   AND COALESCE(s.broken, FALSE) IS FALSE
+  AND COALESCE(
+    (
+      SELECT
+        MAX(d.dt) IS NOT NULL
+        AND MAX(d.dt) <= CURRENT_TIMESTAMP
+      FROM
+        (
+          SELECT
+            COALESCE(ld.date, aacr.date_control_due_date) AS dt
+          FROM
+            assessment_access_control_rules AS aacr
+            LEFT JOIN assessment_access_control_late_deadlines AS ld ON ld.assessment_access_control_rule_id = aacr.id
+          WHERE
+            aacr.assessment_id = aq.assessment_id
+            AND aacr.target_type = 'none'
+            AND COALESCE(ld.date, aacr.date_control_due_date) IS NOT NULL
+          UNION ALL
+          SELECT
+            aar.end_date AS dt
+          FROM
+            assessment_access_rules AS aar
+          WHERE
+            aar.assessment_id = aq.assessment_id
+            AND aar.end_date IS NOT NULL
+        ) AS d
+    ),
+    FALSE
+  )
 ORDER BY
   k.created_at DESC,
   k.id DESC

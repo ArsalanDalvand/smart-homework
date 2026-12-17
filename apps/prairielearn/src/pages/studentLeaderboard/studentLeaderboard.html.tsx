@@ -542,16 +542,19 @@ export function StudentLeaderboard({
                           </td>
                           <td className="text-center align-middle">
                             <div className="d-inline-flex flex-wrap gap-1 justify-content-center sh-tabular">
-                              <span className="sh-crown-chip sh-crown-speed" title="رکورد سرعت">
-                                <i className="bi bi-lightning-charge me-1" aria-hidden="true" />
+                              <span className="sh-crown-chip sh-crown-speed" title="رکورد سرعت اجرا">
+                                <i className="bi bi-speedometer2" aria-hidden="true" />
+                                <span className="sh-crown-label">سرعت:</span>
                                 {toPersianDigits(entry.speedCrowns)}
                               </span>
-                              <span className="sh-crown-chip sh-crown-memory" title="رکورد حافظه">
-                                <i className="bi bi-memory me-1" aria-hidden="true" />
+                              <span className="sh-crown-chip sh-crown-memory" title="رکورد مصرف حافظه">
+                                <i className="bi bi-memory" aria-hidden="true" />
+                                <span className="sh-crown-label">حافظه:</span>
                                 {toPersianDigits(entry.memoryCrowns)}
                               </span>
-                              <span className="sh-crown-chip sh-crown-clean" title="کد خوانا">
-                                <i className="bi bi-code-square me-1" aria-hidden="true" />
+                              <span className="sh-crown-chip sh-crown-clean" title="رکورد تمیزی کد">
+                                <i className="bi bi-code-square" aria-hidden="true" />
+                                <span className="sh-crown-label">تمیزی کد:</span>
                                 {toPersianDigits(entry.cleanCrowns)}
                               </span>
                             </div>

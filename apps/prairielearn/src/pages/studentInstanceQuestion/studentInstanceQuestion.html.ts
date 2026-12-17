@@ -96,6 +96,7 @@ export function StudentInstanceQuestion({
   efficiencyCrowns = null,
   instanceKudos = [],
   spotlightSolutions = [],
+  assessmentDeadlinePassed = false,
   canAwardKudos = false,
   canToggleSpotlight = false,
   showFileEditorIntegrityNotice = false,
@@ -121,6 +122,7 @@ export function StudentInstanceQuestion({
   efficiencyCrowns?: QuestionEfficiencyCrowns | null;
   instanceKudos?: SubmissionKudosItem[];
   spotlightSolutions?: CommunitySpotlightSolution[];
+  assessmentDeadlinePassed?: boolean;
   canAwardKudos?: boolean;
   canToggleSpotlight?: boolean;
   showFileEditorIntegrityNotice?: boolean;
@@ -131,38 +133,65 @@ export function StudentInstanceQuestion({
     ? html`
         ${efficiencyCrowns.speedCrown
           ? html`<span
-              class="sh-crown-chip sh-crown-speed"
+              class="sh-crown-chip sh-crown-speed ${efficiencyCrowns.speedCrown.userId ===
+              resLocals.user.id
+                ? 'sh-crown-mine'
+                : ''}"
               dir="rtl"
               title="سریع‌ترین کد: ${efficiencyCrowns.speedCrown.displayName} (${efficiencyCrowns.speedCrown.metricLabel})"
             >
-              <i class="bi bi-lightning-charge" aria-hidden="true"></i>
-              ${efficiencyCrowns.speedCrown.userId === resLocals.user.id
-                ? 'سریع‌ترین: شما'
-                : efficiencyCrowns.speedCrown.displayName}
+              <i class="bi bi-speedometer2" aria-hidden="true"></i>
+              <span class="sh-crown-label">سریع‌ترین کد:</span>
+              <span class="sh-crown-owner"
+                >${efficiencyCrowns.speedCrown.userId === resLocals.user.id
+                  ? 'شما'
+                  : efficiencyCrowns.speedCrown.displayName}</span
+              >
+              <bdi dir="ltr" class="sh-crown-metric"
+                >(${efficiencyCrowns.speedCrown.metricLabel})</bdi
+              >
             </span>`
           : ''}
         ${efficiencyCrowns.memoryCrown
           ? html`<span
-              class="sh-crown-chip sh-crown-memory"
+              class="sh-crown-chip sh-crown-memory ${efficiencyCrowns.memoryCrown.userId ===
+              resLocals.user.id
+                ? 'sh-crown-mine'
+                : ''}"
               dir="rtl"
               title="کم‌مصرف‌ترین حافظه: ${efficiencyCrowns.memoryCrown.displayName} (${efficiencyCrowns.memoryCrown.metricLabel})"
             >
               <i class="bi bi-memory" aria-hidden="true"></i>
-              ${efficiencyCrowns.memoryCrown.userId === resLocals.user.id
-                ? 'کم‌مصرف‌ترین: شما'
-                : efficiencyCrowns.memoryCrown.displayName}
+              <span class="sh-crown-label">کم‌مصرف‌ترین حافظه:</span>
+              <span class="sh-crown-owner"
+                >${efficiencyCrowns.memoryCrown.userId === resLocals.user.id
+                  ? 'شما'
+                  : efficiencyCrowns.memoryCrown.displayName}</span
+              >
+              <bdi dir="ltr" class="sh-crown-metric"
+                >(${efficiencyCrowns.memoryCrown.metricLabel})</bdi
+              >
             </span>`
           : ''}
         ${efficiencyCrowns.cleanCrown
           ? html`<span
-              class="sh-crown-chip sh-crown-clean"
+              class="sh-crown-chip sh-crown-clean ${efficiencyCrowns.cleanCrown.userId ===
+              resLocals.user.id
+                ? 'sh-crown-mine'
+                : ''}"
               dir="rtl"
-              title="خواناترین کد: ${efficiencyCrowns.cleanCrown.displayName} (${efficiencyCrowns.cleanCrown.metricLabel})"
+              title="تمیزترین کد: ${efficiencyCrowns.cleanCrown.displayName} (${efficiencyCrowns.cleanCrown.metricLabel})"
             >
               <i class="bi bi-code-square" aria-hidden="true"></i>
-              ${efficiencyCrowns.cleanCrown.userId === resLocals.user.id
-                ? 'خواناترین: شما'
-                : efficiencyCrowns.cleanCrown.displayName}
+              <span class="sh-crown-label">تمیزترین کد:</span>
+              <span class="sh-crown-owner"
+                >${efficiencyCrowns.cleanCrown.userId === resLocals.user.id
+                  ? 'شما'
+                  : efficiencyCrowns.cleanCrown.displayName}</span
+              >
+              <bdi dir="ltr" class="sh-crown-metric"
+                >(${efficiencyCrowns.cleanCrown.metricLabel})</bdi
+              >
             </span>`
           : ''}
       `
@@ -344,30 +373,33 @@ export function StudentInstanceQuestion({
                     </div>
                   </nav>
                 `
-              : showFirstBloodBadge
+              : showFirstBloodBadge || Boolean(efficiencyCrowns)
                 ? html`
-                    <div class="d-flex justify-content-end mb-2">
+                    <div class="d-flex flex-wrap align-items-center justify-content-end gap-2 mb-2">
                       ${
-                        firstBloodOwner && firstBloodOwner.userId === resLocals.user.id
-                          ? html`<span class="sh-fb-mine-chip" dir="rtl">
-                              <i class="bi bi-lightning-fill" aria-hidden="true"></i>
-                              <bdi dir="ltr" class="sh-en-term">First Blood</bdi>
-                              <span>: شما!</span>
-                            </span>`
-                          : firstBloodOwner
-                            ? html`<span class="sh-fb-claimed-chip" dir="rtl">
-                                <i class="bi bi-trophy-fill text-warning" aria-hidden="true"></i>
+                        showFirstBloodBadge
+                          ? firstBloodOwner && firstBloodOwner.userId === resLocals.user.id
+                            ? html`<span class="sh-fb-mine-chip" dir="rtl">
+                                <i class="bi bi-lightning-fill" aria-hidden="true"></i>
                                 <bdi dir="ltr" class="sh-en-term">First Blood</bdi>
-                                <span>: ${firstBloodOwner.displayName}</span>
+                                <span>: شما!</span>
                               </span>`
-                            : resLocals.assessment_instance.open && resLocals.authz_result.active
-                              ? html`<span class="sh-fb-open-chip" dir="rtl">
-                                  <i class="bi bi-lightning-charge-fill" aria-hidden="true"></i>
-                                  <span>شکار اول</span>
-                                  (<bdi dir="ltr" class="sh-en-term">+${toPersianDigits(60)} XP</bdi
-                                  >)
+                            : firstBloodOwner
+                              ? html`<span class="sh-fb-claimed-chip" dir="rtl">
+                                  <i class="bi bi-trophy-fill text-warning" aria-hidden="true"></i>
+                                  <bdi dir="ltr" class="sh-en-term">First Blood</bdi>
+                                  <span>: ${firstBloodOwner.displayName}</span>
                                 </span>`
-                              : ''
+                              : resLocals.assessment_instance.open && resLocals.authz_result.active
+                                ? html`<span class="sh-fb-open-chip" dir="rtl">
+                                    <i class="bi bi-lightning-charge-fill" aria-hidden="true"></i>
+                                    <span>شکار اول</span>
+                                    (<bdi dir="ltr" class="sh-en-term"
+                                      >+${toPersianDigits(60)} XP</bdi
+                                    >)
+                                  </span>`
+                                : ''
+                          : ''
                       }
                       ${crownsHtml}
                     </div>
@@ -586,66 +618,90 @@ export function StudentInstanceQuestion({
                   <div class="sh-kudos-banner mb-3">
                     ${instanceKudos.map((k) => {
                       const labelFa =
-                        k.kudosType === 'clean_code' ? 'کد تمیز' : 'راه‌حل خلاقانه';
+                        k.kudosType === 'clean_code' ? 'کد تمیز و خوانا' : 'راه‌حل خلاقانه';
                       return html`
                         <div
                           class="d-flex flex-wrap align-items-center justify-content-between gap-2 py-1"
                         >
                           <div class="small">
-                            <i
-                              class="bi bi-patch-check-fill text-warning me-1"
-                              aria-hidden="true"
-                            ></i>
-                            <strong class="text-body">تحسین‌شده توسط TA:</strong>
-                            <span>${labelFa}</span>
-                            <span class="text-body-secondary">· ثبت: ${k.awarderDisplayName}</span>
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                              <i
+                                class="bi bi-patch-check-fill text-warning"
+                                aria-hidden="true"
+                              ></i>
+                              <strong class="text-body">تحسین توسط ${k.awarderDisplayName}</strong>
+                              <span
+                                class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle"
+                              >
+                                ${labelFa}
+                              </span>
+                            </div>
                             ${
                               k.note
-                                ? html`<div class="text-body-secondary mt-1">«${k.note}»</div>`
+                                ? html`<div class="mt-1 text-body">
+                                    <span class="text-body-secondary">دلیل تحسین:</span> ${k.note}
+                                  </div>`
                                 : ''
                             }
                           </div>
                           ${
                             canToggleSpotlight
                               ? html`
-                                  <form method="POST" class="d-inline-flex align-items-center">
-                                    <input
-                                      type="hidden"
-                                      name="__csrf_token"
-                                      value="${resLocals.__csrf_token}"
-                                    />
-                                    <input
-                                      type="hidden"
-                                      name="__action"
-                                      value="toggle_spotlight_opt_in"
-                                    />
-                                    <input type="hidden" name="kudos_id" value="${k.kudosId}" />
-                                    <input
-                                      type="hidden"
-                                      name="opt_in"
-                                      value="${k.studentSpotlightOptIn ? 'false' : 'true'}"
-                                    />
-                                    <button
-                                      type="submit"
-                                      class="btn btn-xs ${
-                                        k.studentSpotlightOptIn
-                                          ? 'btn-success'
-                                          : 'btn-outline-secondary'
-                                      }"
-                                    >
-                                      <i
-                                        class="bi ${
-                                          k.studentSpotlightOptIn ? 'bi-eye-fill' : 'bi-eye'
-                                        } me-1"
-                                        aria-hidden="true"
-                                      ></i>
-                                      ${
-                                        k.studentSpotlightOptIn
-                                          ? 'در Spotlight نمایش داده می‌شود ✓'
-                                          : 'اجازه نمایش در Spotlight کلاس'
-                                      }
-                                    </button>
-                                  </form>
+                                  <div class="d-flex flex-column align-items-end">
+                                    <form method="POST" class="d-inline-flex align-items-center">
+                                      <input
+                                        type="hidden"
+                                        name="__csrf_token"
+                                        value="${resLocals.__csrf_token}"
+                                      />
+                                      <input
+                                        type="hidden"
+                                        name="__action"
+                                        value="toggle_spotlight_opt_in"
+                                      />
+                                      <input type="hidden" name="kudos_id" value="${k.kudosId}" />
+                                      <input
+                                        type="hidden"
+                                        name="opt_in"
+                                        value="${k.studentSpotlightOptIn ? 'false' : 'true'}"
+                                      />
+                                      <button
+                                        type="submit"
+                                        class="btn btn-xs ${
+                                          k.studentSpotlightOptIn
+                                            ? 'btn-success'
+                                            : 'btn-outline-secondary'
+                                        }"
+                                      >
+                                        <i
+                                          class="bi ${
+                                            k.studentSpotlightOptIn ? 'bi-eye-fill' : 'bi-eye'
+                                          } me-1"
+                                          aria-hidden="true"
+                                        ></i>
+                                        ${
+                                          assessmentDeadlinePassed
+                                            ? k.studentSpotlightOptIn
+                                              ? 'در راه‌حل‌های برگزیده نمایش داده می‌شود'
+                                              : 'اجازه نمایش در راه‌حل‌های برگزیده'
+                                            : k.studentSpotlightOptIn
+                                              ? 'اجازه نمایش پس از پایان مهلت ثبت شد'
+                                              : 'اجازه نمایش کد پس از پایان مهلت تکلیف'
+                                        }
+                                      </button>
+                                    </form>
+                                    ${
+                                      !assessmentDeadlinePassed
+                                        ? html`<div
+                                            class="text-body-secondary mt-1"
+                                            style="font-size: 0.72rem;"
+                                          >
+                                            کد شما تا پایان مهلت تکلیف به هیچ دانشجویی نشان داده
+                                            نمی‌شود.
+                                          </div>`
+                                        : ''
+                                    }
+                                  </div>
                                 `
                               : ''
                           }
@@ -774,7 +830,12 @@ export function StudentInstanceQuestion({
                                     <span
                                       class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle"
                                     >
-                                      ${sol.kudosType === 'clean_code' ? 'کد تمیز' : 'راه‌حل خلاقانه'}
+                                      ${sol.kudosType === 'clean_code'
+                                        ? 'کد تمیز و خوانا'
+                                        : 'راه‌حل خلاقانه'}
+                                    </span>
+                                    <span class="text-body-secondary">
+                                      تحسین توسط ${sol.awarderDisplayName}
                                     </span>
                                     <span class="text-body-secondary sh-en-term" dir="ltr">
                                       ${sol.fileName}
@@ -791,7 +852,7 @@ export function StudentInstanceQuestion({
                                 ${
                                   sol.note
                                     ? html`<div class="small text-body-secondary mb-2">
-                                        یادداشت TA: «${sol.note}»
+                                        دلیل تحسین: «${sol.note}»
                                       </div>`
                                     : ''
                                 }
@@ -1008,18 +1069,22 @@ export function StudentInstanceQuestion({
                           name="kudos_type"
                           class="form-select form-select-sm"
                         >
-                          <option value="clean_code">کد تمیز (Clean Code)</option>
-                          <option value="creative_solution">
-                            راه‌حل خلاقانه (Creative Solution)
-                          </option>
+                          <option value="clean_code">کد تمیز و خوانا</option>
+                          <option value="creative_solution">راه‌حل خلاقانه</option>
                         </select>
-                        <input
-                          type="text"
+                        <label class="form-label small mb-0" for="sh-kudos-note-input">
+                          دلیل تحسین (برای دانشجو نمایش داده می‌شود)
+                        </label>
+                        <textarea
+                          id="sh-kudos-note-input"
                           name="note"
-                          maxlength="180"
+                          rows="2"
+                          minlength="3"
+                          maxlength="300"
+                          required
                           class="form-control form-control-sm"
-                          placeholder="یادداشت کوتاه تشویقی (اختیاری)..."
-                        />
+                          placeholder="دلیل دقیق تحسین را بنویسید (مثلاً: خوانایی بالا، مدیریت دقیق حالت‌های مرزی و...)"
+                        ></textarea>
                         <button type="submit" class="btn btn-primary btn-sm">
                           ثبت نشان تحسین (+۱۰۰ XP)
                         </button>
@@ -1027,12 +1092,12 @@ export function StudentInstanceQuestion({
                       ${
                         instanceKudos.length > 0
                           ? html`
-                              <div class="mt-2 pt-2 border-top d-flex flex-column gap-1">
+                              <div class="mt-2 pt-2 border-top d-flex flex-column gap-2">
                                 ${instanceKudos.map(
                                   (k) => html`
                                     <form
                                       method="POST"
-                                      class="d-flex align-items-center justify-content-between gap-2 small"
+                                      class="d-flex align-items-start justify-content-between gap-2 small"
                                     >
                                       <input
                                         type="hidden"
@@ -1045,14 +1110,27 @@ export function StudentInstanceQuestion({
                                         value="revoke_ta_kudos"
                                       />
                                       <input type="hidden" name="kudos_id" value="${k.kudosId}" />
-                                      <span class="text-truncate">
+                                      <div class="text-wrap" style="min-width: 0;">
+                                        <div class="fw-semibold">
+                                          ${
+                                            k.kudosType === 'clean_code'
+                                              ? 'کد تمیز و خوانا'
+                                              : 'راه‌حل خلاقانه'
+                                          }
+                                          <span class="text-body-secondary fw-normal">
+                                            · ${k.awarderDisplayName}
+                                          </span>
+                                        </div>
                                         ${
-                                          k.kudosType === 'clean_code'
-                                            ? 'Clean Code'
-                                            : 'Creative Solution'
+                                          k.note
+                                            ? html`<div class="text-body-secondary">${k.note}</div>`
+                                            : ''
                                         }
-                                      </span>
-                                      <button type="submit" class="btn btn-xs btn-outline-danger">
+                                      </div>
+                                      <button
+                                        type="submit"
+                                        class="btn btn-xs btn-outline-danger flex-shrink-0"
+                                      >
                                         حذف
                                       </button>
                                     </form>

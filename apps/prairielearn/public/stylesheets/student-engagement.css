@@ -1328,13 +1328,33 @@ html[data-surface='student'][data-bs-theme='dark'] .sh-verified-craft-chip {
 .sh-crown-chip {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  font-size: 0.71rem;
+  gap: 0.3rem;
+  font-size: 0.74rem;
   font-weight: 600;
-  padding: 0.15rem 0.5rem;
+  padding: 0.2rem 0.55rem;
   border-radius: 999px;
   border: 1px solid transparent;
   white-space: nowrap;
+}
+
+.sh-crown-label {
+  font-weight: 500;
+  opacity: 0.86;
+}
+
+.sh-crown-owner {
+  font-weight: 700;
+}
+
+.sh-crown-metric {
+  font-size: 0.68rem;
+  font-weight: 500;
+  opacity: 0.82;
+  font-variant-numeric: tabular-nums;
+}
+
+.sh-crown-mine {
+  box-shadow: 0 0 0 1px currentColor;
 }
 
 .sh-crown-speed {

@@ -40,6 +40,7 @@ export interface SubmissionKudosItem {
 export interface CommunitySpotlightSolution {
   kudosId: string;
   studentDisplayName: string;
+  awarderDisplayName: string;
   kudosType: KudosType;
   note: string | null;
   fileName: string;
@@ -103,6 +104,7 @@ const SpotlightRowSchema = z.object({
   kudos_type: z.enum(['clean_code', 'creative_solution']),
   note: z.string().nullable(),
   student_display_name: z.string(),
+  awarder_display_name: z.string(),
   submitted_files: z.unknown().nullable(),
 });
 
@@ -204,7 +206,7 @@ export async function awardTaKudos({
   );
   if (!target) return false;
 
-  const trimmedNote = note?.trim() ? note.trim().slice(0, 180) : null;
+  const trimmedNote = note?.trim() ? note.trim().slice(0, 300) : null;
 
   await sqldb.execute(sql.upsert_submission_kudos, {
     course_instance_id: courseInstanceId,
@@ -282,6 +284,15 @@ function extractSpotlightCode(
   }
 }
 
+export async function isAssessmentDeadlinePassed(assessmentId: string): Promise<boolean> {
+  const row = await sqldb.queryOptionalRow(
+    sql.select_assessment_deadline_passed,
+    { assessment_id: assessmentId },
+    z.object({ deadline_passed: z.boolean() }),
+  );
+  return row?.deadline_passed ?? false;
+}
+
 export async function getCommunitySpotlightSolutions({
   courseInstanceId,
   assessmentQuestionId,
@@ -308,6 +319,7 @@ export async function getCommunitySpotlightSolutions({
     items.push({
       kudosId: row.kudos_id,
       studentDisplayName: row.student_display_name,
+      awarderDisplayName: row.awarder_display_name,
       kudosType: row.kudos_type,
       note: row.note,
       fileName: codeInfo.fileName,

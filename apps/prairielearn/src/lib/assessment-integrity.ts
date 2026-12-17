@@ -559,6 +559,7 @@ export interface IntegrityAuditLogRow {
 const AssessmentCleanCodeKudosDbRowSchema = z.object({
   submission_id: z.string(),
   student_user_id: z.string(),
+  kudos_type: z.enum(['clean_code', 'creative_solution']).default('clean_code'),
   note: z.string().nullable(),
   created_at: DateFromISOString,
   awarded_by_name: z.string().nullable(),
@@ -567,6 +568,7 @@ const AssessmentCleanCodeKudosDbRowSchema = z.object({
 export interface AssessmentCleanCodeKudosRow {
   submission_id: string;
   student_user_id: string;
+  kudos_type: 'clean_code' | 'creative_solution';
   note: string | null;
   created_at: string;
   awarded_by_name: string | null;
@@ -2544,18 +2546,28 @@ export async function awardCleanCodeKudos({
   submissionId,
   assessmentId,
   awardedByUserId,
+  kudosType = 'clean_code',
   note,
 }: {
   submissionId: string;
   assessmentId: string;
   awardedByUserId: string;
+  kudosType?: 'clean_code' | 'creative_solution';
   note: string | null;
 }): Promise<void> {
-  await sqldb.execute(sql.insert_clean_code_kudos, {
-    submission_id: submissionId,
-    assessment_id: assessmentId,
-    awarded_by_user_id: awardedByUserId,
-    note,
+  await sqldb.runInTransactionAsync(async () => {
+    await sqldb.execute(sql.delete_other_submission_kudos_type, {
+      submission_id: submissionId,
+      assessment_id: assessmentId,
+      kudos_type: kudosType,
+    });
+    await sqldb.execute(sql.insert_clean_code_kudos, {
+      submission_id: submissionId,
+      assessment_id: assessmentId,
+      awarded_by_user_id: awardedByUserId,
+      kudos_type: kudosType,
+      note,
+    });
   });
   const meta = await sqldb.queryOptionalRow(
     sql.select_assessment_module_name,

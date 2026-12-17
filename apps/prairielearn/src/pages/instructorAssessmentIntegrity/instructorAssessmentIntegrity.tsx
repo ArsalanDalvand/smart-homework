@@ -866,17 +866,42 @@ router.post(
       if (!pageContext.authz_data.has_course_instance_permission_edit) {
         throw new HttpStatusError(403, 'Access denied');
       }
-      const submissionId = IdSchema.parse(req.body.submission_id);
+      const parsed = z
+        .object({
+          submission_id: IdSchema,
+          kudos_type: z.enum(['clean_code', 'creative_solution']).default('clean_code'),
+          note: z
+            .string()
+            .trim()
+            .min(3, 'دلیل تحسین باید حداقل ۳ کاراکتر باشد.')
+            .max(300, 'دلیل تحسین نباید بیشتر از ۳۰۰ کاراکتر باشد.'),
+        })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          ok: false,
+          error:
+            parsed.error.issues[0]?.message ?? 'لطفاً دلیل دقیق تحسین (حداقل ۳ کاراکتر) را بنویسید.',
+        });
+        return;
+      }
       await awardCleanCodeKudos({
-        submissionId,
+        submissionId: parsed.data.submission_id,
         assessmentId: pageContext.assessment.id,
         awardedByUserId: pageContext.authz_data.authn_user.id,
-        note:
-          typeof req.body.note === 'string' && req.body.note.trim()
-            ? req.body.note.trim().slice(0, 300)
-            : 'کدنویسی اصیل و تمیز',
+        kudosType: parsed.data.kudos_type,
+        note: parsed.data.note,
       });
-      res.json({ ok: true });
+      const awardedByName =
+        pageContext.authz_data.authn_user.name?.trim() ||
+        pageContext.authz_data.authn_user.uid.split('@')[0];
+      res.json({
+        ok: true,
+        kudos_type: parsed.data.kudos_type,
+        note: parsed.data.note,
+        awarded_by_name: awardedByName,
+        created_at: new Date().toISOString(),
+      });
       return;
     }
 

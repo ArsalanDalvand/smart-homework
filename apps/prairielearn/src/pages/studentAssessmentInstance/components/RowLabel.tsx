@@ -222,48 +222,71 @@ export function RowLabel({
     ${
       efficiencyCrowns?.speedCrown
         ? html`<span
-            class="sh-crown-chip sh-crown-speed"
+            class="sh-crown-chip sh-crown-speed ${currentUserId &&
+            efficiencyCrowns.speedCrown.userId === currentUserId
+              ? 'sh-crown-mine'
+              : ''}"
             dir="rtl"
             title="سریع‌ترین کد: ${efficiencyCrowns.speedCrown.displayName} (${efficiencyCrowns.speedCrown.metricLabel})"
           >
-            <i class="bi bi-lightning-charge" aria-hidden="true"></i>
-            ${
-              currentUserId && efficiencyCrowns.speedCrown.userId === currentUserId
-                ? 'سریع‌ترین: شما'
-                : efficiencyCrowns.speedCrown.displayName
-            }
+            <i class="bi bi-speedometer2" aria-hidden="true"></i>
+            <span class="sh-crown-label">سریع‌ترین:</span>
+            <span class="sh-crown-owner"
+              >${
+                currentUserId && efficiencyCrowns.speedCrown.userId === currentUserId
+                  ? 'شما'
+                  : efficiencyCrowns.speedCrown.displayName
+              }</span
+            >
+            <bdi dir="ltr" class="sh-crown-metric">(${efficiencyCrowns.speedCrown.metricLabel})</bdi>
           </span>`
         : ''
     }
     ${
       efficiencyCrowns?.memoryCrown
         ? html`<span
-            class="sh-crown-chip sh-crown-memory"
+            class="sh-crown-chip sh-crown-memory ${currentUserId &&
+            efficiencyCrowns.memoryCrown.userId === currentUserId
+              ? 'sh-crown-mine'
+              : ''}"
             dir="rtl"
             title="کم‌مصرف‌ترین حافظه: ${efficiencyCrowns.memoryCrown.displayName} (${efficiencyCrowns.memoryCrown.metricLabel})"
           >
             <i class="bi bi-memory" aria-hidden="true"></i>
-            ${
-              currentUserId && efficiencyCrowns.memoryCrown.userId === currentUserId
-                ? 'کم‌مصرف‌ترین: شما'
-                : efficiencyCrowns.memoryCrown.displayName
-            }
+            <span class="sh-crown-label">کم‌مصرف‌ترین حافظه:</span>
+            <span class="sh-crown-owner"
+              >${
+                currentUserId && efficiencyCrowns.memoryCrown.userId === currentUserId
+                  ? 'شما'
+                  : efficiencyCrowns.memoryCrown.displayName
+              }</span
+            >
+            <bdi dir="ltr" class="sh-crown-metric"
+              >(${efficiencyCrowns.memoryCrown.metricLabel})</bdi
+            >
           </span>`
         : ''
     }
     ${
       efficiencyCrowns?.cleanCrown
         ? html`<span
-            class="sh-crown-chip sh-crown-clean"
+            class="sh-crown-chip sh-crown-clean ${currentUserId &&
+            efficiencyCrowns.cleanCrown.userId === currentUserId
+              ? 'sh-crown-mine'
+              : ''}"
             dir="rtl"
-            title="خواناترین کد: ${efficiencyCrowns.cleanCrown.displayName} (${efficiencyCrowns.cleanCrown.metricLabel})"
+            title="تمیزترین کد: ${efficiencyCrowns.cleanCrown.displayName} (${efficiencyCrowns.cleanCrown.metricLabel})"
           >
             <i class="bi bi-code-square" aria-hidden="true"></i>
-            ${
-              currentUserId && efficiencyCrowns.cleanCrown.userId === currentUserId
-                ? 'خواناترین: شما'
-                : efficiencyCrowns.cleanCrown.displayName
-            }
+            <span class="sh-crown-label">تمیزترین کد:</span>
+            <span class="sh-crown-owner"
+              >${
+                currentUserId && efficiencyCrowns.cleanCrown.userId === currentUserId
+                  ? 'شما'
+                  : efficiencyCrowns.cleanCrown.displayName
+              }</span
+            >
+            <bdi dir="ltr" class="sh-crown-metric">(${efficiencyCrowns.cleanCrown.metricLabel})</bdi>
           </span>`
         : ''
     }
